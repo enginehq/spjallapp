@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+spjalla-call = { path = "crates/call" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+env_logger = "0.11"
+log = "0.4"
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process"] }
+livekit = { version = "0.15.0", features = ["rustls-tls-native-roots"] }
+livekit-api = { version = "0.12.3", default-features = false, features = ["access-token"] }
+# Pre-release: pinned to one rev, moved by hand.
+rune = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
+
+# Third-party code is optimised in debug builds too: video is unusable otherwise.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = "line-tables-only"
+
+# LiveKit 0.15.0 with one fix, in src/rtc_engine/peer_transport.rs (set_remote_description): the
+# bitrate to start at was only put into the offer, but WebRTC reads it from the answer. Without
+# it a shared screen is seconds late at first. Drop this when LiveKit has it.
+[patch.crates-io]
+livekit = { path = "vendor/livekit" }
+webrtc-sys = { path = "vendor/webrtc-sys" }

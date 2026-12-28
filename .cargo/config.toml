@@ -1,0 +1,7 @@
+# libwebrtc's static library has Objective-C categories the linker drops without -ObjC,
+# and the process then aborts at start-up.
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-C", "link-args=-ObjC"]
+
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,18 @@
+[package]
+name = "spjalla-bench"
+description = "Measures a call between two participants on this machine, over a made-up bad network."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+spjalla-call.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+futures-util.workspace = true
+livekit.workspace = true
+log.workspace = true
+tokio.workspace = true
+libc = "0.2"

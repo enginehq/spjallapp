@@ -1,0 +1,19 @@
+[package]
+name = "spjalla-spike"
+description = "Phase 0: a Rune window with an end-to-end encrypted call in it."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+spjalla-call.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+futures-util.workspace = true
+livekit.workspace = true
+log.workspace = true
+# "tooling": pictures of the window without a window, and input played into it.
+rune = { workspace = true, features = ["tooling"] }
+tokio.workspace = true

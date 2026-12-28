@@ -1,0 +1,24 @@
+# On its own, not in the workspace: it brings some hundreds of crates that Spjalla does not use.
+[workspace]
+
+[package]
+name = "compare-iroh-live"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+iroh = { version = "1.7.0", default-features = false }
+iroh-live = { git = "https://github.com/n0-computer/iroh-live", rev = "f17a5d5", features = ["media"] }
+iroh-live-node = { git = "https://github.com/n0-computer/iroh-live", rev = "f17a5d5" }
+libc = "0.2"
+log = "0.4"
+font8x8 = "0.3"
+moq-net = { git = "https://github.com/moq-dev/moq", rev = "333b92575f" }
+moq-video = { git = "https://github.com/moq-dev/moq", rev = "333b92575f", default-features = false }
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+debug = "line-tables-only"
