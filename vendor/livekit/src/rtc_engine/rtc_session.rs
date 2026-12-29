@@ -48,6 +48,7 @@ use crate::{
     id::ParticipantSid,
     options::{FecProtection, TrackPublishOptions},
     prelude::TrackKind,
+    publication::check_info,
     room::{
         e2ee::manager::E2eeManager,
         participant::{configure_sender, prepare_publish},
@@ -121,12 +122,34 @@ enum NegotiationState {
     PendingRetry,
 }
 
+// Spjalla: whether a negotiation runs is decided by this one value, under its
+// lock. It used to be asked of two flags beside it, which were lowered a moment
+// after the task had looked here for the last time. A request in that moment
+// was left for a task that never looked again, and so was every one after it:
+// a track that somebody sent never arrived.
+impl NegotiationState {
+    /// Somebody asks for a negotiation. Says whether a task has to be started
+    /// for it; otherwise the one that runs does it once more.
+    fn ask(&mut self) -> bool {
+        let start = matches!(self, Self::Idle);
+        *self = if start { Self::InProgress } else { Self::PendingRetry };
+        start
+    }
+
+    /// The task is through with one negotiation. Says whether it has to do
+    /// another; if not, it must not count on being asked again.
+    fn done(&mut self) -> bool {
+        let again = matches!(self, Self::PendingRetry);
+        *self = if again { Self::InProgress } else { Self::Idle };
+        again
+    }
+}
+
 struct NegotiationQueue {
     state: Arc<Mutex<NegotiationState>>,
     waker: Arc<Notify>,
     /// Taken and joined by [`RtcSession::close`] to release the task's session reference.
     task: Mutex<Option<JoinHandle<()>>>,
-    task_running: AtomicBool,
     waiting_for_answer: AtomicBool,
 }
 
@@ -136,7 +159,6 @@ impl NegotiationQueue {
             state: Arc::new(Mutex::new(NegotiationState::Idle)),
             waker: Arc::new(Notify::new()),
             task: Mutex::new(None),
-            task_running: AtomicBool::new(false),
             waiting_for_answer: AtomicBool::new(false),
         }
     }
@@ -1321,7 +1343,10 @@ impl SessionInner {
                         }
                     }
 
-                    task.await.expect("rtc event handler panicked");
+                    // One event that could not be handled must not be the last one.
+                    if let Err(err) = task.await {
+                        log::error!("an rtc event could not be handled: {err}");
+                    }
                 },
                 _ = close_rx.changed() => {
                     break;
@@ -1362,7 +1387,10 @@ impl SessionInner {
                                 }
                             }
 
-                            task.await.expect("signal event handler panicked");
+                            // One that could not be handled must not be the last one.
+                            if let Err(err) = task.await {
+                                log::error!("a signal event could not be handled: {err}");
+                            }
                         }
                         SignalEvent::Close(reason) => {
                             closes_received += 1;
@@ -1605,8 +1633,7 @@ impl SessionInner {
                 self.max_message_size.store(max_message_size, Ordering::Release);
                 log::debug!("negotiated data channel max message size: {} bytes", max_message_size);
 
-                let answer =
-                    SessionDescription::parse(&answer.sdp, answer.r#type.parse().unwrap()).unwrap(); // Unwrap is ok, the server shouldn't give us an invalid sdp
+                let answer = parse_description(&answer)?;
                 self.publisher_pc.set_remote_description(answer).await?;
                 let _ = self.emitter.send(SessionEvent::RefreshPublishingLayers);
 
@@ -1631,13 +1658,12 @@ impl SessionInner {
 
                 // Dual PC mode: handle offer on subscriber PC
                 log::debug!("received subscriber offer: {:?}", offer);
-                let offer_sdp =
-                    SessionDescription::parse(&offer.sdp, offer.r#type.parse().unwrap()).unwrap();
+                let offer_sdp = parse_description(&offer)?;
 
                 let answer = self
                     .subscriber_pc
                     .as_ref()
-                    .unwrap()
+                    .ok_or_else(|| unusable("offer", "nobody to answer it"))?
                     .create_anwser(offer_sdp, AnswerOptions::default(), self.options.flex_fec)
                     .await?;
 
@@ -1653,10 +1679,10 @@ impl SessionInner {
             proto::signal_response::Message::Trickle(trickle) => {
                 let target = trickle.target();
                 let ice_candidate = {
-                    let json =
-                        serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init).unwrap();
+                    let json = serde_json::from_str::<IceCandidateJson>(&trickle.candidate_init)
+                        .map_err(|err| unusable("ice candidate", err))?;
                     IceCandidate::parse(&json.sdp_mid, json.sdp_m_line_index, &json.candidate)
-                        .unwrap()
+                        .map_err(|err| unusable("ice candidate", err))?
                 };
 
                 log::debug!("remote ice_candidate {:?} {:?}", ice_candidate, target);
@@ -1666,8 +1692,8 @@ impl SessionInner {
                 } else if self.single_pc_mode {
                     // In single PC mode, all ICE candidates go to publisher
                     self.publisher_pc.add_ice_candidate(ice_candidate).await?;
-                } else {
-                    self.subscriber_pc.as_ref().unwrap().add_ice_candidate(ice_candidate).await?;
+                } else if let Some(subscriber_pc) = &self.subscriber_pc {
+                    subscriber_pc.add_ice_candidate(ice_candidate).await?;
                 }
             }
             proto::signal_response::Message::Leave(leave) => {
@@ -1718,12 +1744,15 @@ impl SessionInner {
             proto::signal_response::Message::TrackPublished(publish_res) => {
                 let mut pending_tracks = self.pending_tracks.lock();
                 if let Some(tx) = pending_tracks.remove(&publish_res.cid) {
-                    let _ = tx.send(Ok(publish_res.track.unwrap()));
+                    let track = publish_res.track.ok_or_else(|| "none".to_string());
+                    let track = track.and_then(|info| check_info(&info).map(|()| info));
+                    let _ = tx.send(track.map_err(|err| unusable("published track", err)));
                 }
             }
             proto::signal_response::Message::RoomUpdate(room_update) => {
-                let _ =
-                    self.emitter.send(SessionEvent::RoomUpdate { room: room_update.room.unwrap() });
+                if let Some(room) = room_update.room {
+                    let _ = self.emitter.send(SessionEvent::RoomUpdate { room });
+                }
             }
             proto::signal_response::Message::RoomMoved(room_moved) => {
                 let _ = self.emitter.send(SessionEvent::RoomMoved { moved: room_moved });
@@ -2289,6 +2318,8 @@ impl SessionInner {
             send_encodings: encodings,
         };
 
+        // Until the transceiver is as it should be, no offer may have it.
+        let _offers = publisher_pc.hold_offers().await;
         let transceiver =
             publisher_pc.peer_connection().add_transceiver(track.rtc_track(), init)?;
 
@@ -2835,12 +2866,6 @@ impl SessionInner {
         log::debug!("publisher_negotiation_needed: fast_publish={}", fast_publish);
 
         if fast_publish {
-            if self.negotiation_queue.waiting_for_answer.load(Ordering::Acquire) {
-                log::debug!("already waiting for answer, marking for retry");
-                let mut state = self.negotiation_queue.state.lock();
-                *state = NegotiationState::PendingRetry;
-                return;
-            }
             self.queue_negotiation();
         } else {
             self.debounce_negotiation();
@@ -2852,45 +2877,30 @@ impl SessionInner {
         if self.closed.load(Ordering::Acquire) {
             return;
         }
-        let mut state = self.negotiation_queue.state.lock();
-
-        match *state {
-            NegotiationState::Idle => {
-                if self.negotiation_queue.task_running.swap(true, Ordering::AcqRel) {
-                    log::debug!("queue_negotiation: task already running, marking for retry");
-                    *state = NegotiationState::PendingRetry;
-                    return;
-                }
-
-                log::debug!("queue_negotiation: starting new negotiation");
-                *state = NegotiationState::InProgress;
-                drop(state);
-
-                let session = self.clone();
-                let mut close_rx = self.close_rx.clone();
-                *task = Some(tokio::spawn(async move {
-                    let completed =
-                        cancel_on_close(&mut close_rx, session.execute_negotiation_with_retry())
-                            .await
-                            .is_some();
-                    if !completed {
-                        session
-                            .negotiation_queue
-                            .waiting_for_answer
-                            .store(false, Ordering::Release);
-                        *session.negotiation_queue.state.lock() = NegotiationState::Idle;
-                    }
-                    session.negotiation_queue.task_running.store(false, Ordering::Release);
-                }));
-            }
-            NegotiationState::InProgress => {
-                log::debug!("queue_negotiation: marking for retry");
-                *state = NegotiationState::PendingRetry;
-            }
-            NegotiationState::PendingRetry => {
-                log::debug!("queue_negotiation: already pending retry");
-            }
+        if !self.negotiation_queue.state.lock().ask() {
+            log::debug!("queue_negotiation: marked for retry");
+            return;
         }
+
+        log::debug!("queue_negotiation: starting new negotiation");
+        let session = self.clone();
+        let mut close_rx = self.close_rx.clone();
+        // The one before has nothing more to do but may not be gone yet. This one
+        // waits for it, so that joining this one is enough for `close`.
+        let before = task.take();
+        *task = Some(tokio::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            let completed =
+                cancel_on_close(&mut close_rx, session.execute_negotiation_with_retry())
+                    .await
+                    .is_some();
+            if !completed {
+                session.negotiation_queue.waiting_for_answer.store(false, Ordering::Release);
+                *session.negotiation_queue.state.lock() = NegotiationState::Idle;
+            }
+        }));
     }
 
     async fn execute_negotiation_with_retry(self: &Arc<Self>) {
@@ -2909,31 +2919,52 @@ impl SessionInner {
                 let timeout = tokio::time::sleep(Duration::from_secs(10));
                 tokio::pin!(timeout);
 
-                tokio::select! {
-                    _ = self.negotiation_queue.waker.notified() => {
-                        log::debug!("answer received successfully");
-                    }
-                    _ = &mut timeout => {
-                        log::debug!("timeout waiting for answer");
-                        self.negotiation_queue.waiting_for_answer.store(false, Ordering::Release);
+                loop {
+                    tokio::select! {
+                        _ = self.negotiation_queue.waker.notified() => {
+                            // It may have been the answer to an offer before this one, such as after
+                            // the connection was lost: this one goes out when that has come.
+                            self.negotiation_queue.waiting_for_answer.store(true, Ordering::Release);
+                            let state = self.publisher_pc.peer_connection().signaling_state();
+                            if state == SignalingState::HaveLocalOffer {
+                                let later = tokio::time::Instant::now() + Duration::from_secs(10);
+                                timeout.as_mut().reset(later);
+                                continue;
+                            }
+                            self.negotiation_queue.waiting_for_answer.store(false, Ordering::Release);
+                            log::debug!("answer received successfully");
+                            break;
+                        }
+                        _ = &mut timeout => {
+                            log::debug!("timeout waiting for answer");
+                            self.negotiation_queue.waiting_for_answer.store(false, Ordering::Release);
+                            // None came, or one that could not be used. Until there is one, there can be
+                            // no other offer, and nothing new would ever be sent. When the connection is
+                            // lost as well, it is being made again already.
+                            let pc = &self.publisher_pc;
+                            let waits = pc.peer_connection().signaling_state()
+                                == SignalingState::HaveLocalOffer;
+                            if waits && pc.is_connected() {
+                                self.on_session_disconnected(
+                                    "no answer to an offer",
+                                    DisconnectReason::UnknownReason,
+                                    proto::ReconnectReason::RrPublisherFailed,
+                                    proto::leave_request::Action::Reconnect,
+                                    true,
+                                    None,
+                                );
+                            }
+                            break;
+                        }
                     }
                 }
             }
 
-            let mut state = self.negotiation_queue.state.lock();
-            match *state {
-                NegotiationState::PendingRetry => {
-                    log::debug!("retrying negotiation");
-                    *state = NegotiationState::InProgress;
-                    drop(state);
-                    continue;
-                }
-                _ => {
-                    log::debug!("negotiation completed");
-                    *state = NegotiationState::Idle;
-                    break;
-                }
+            if !self.negotiation_queue.state.lock().done() {
+                log::debug!("negotiation completed");
+                break;
             }
+            log::debug!("retrying negotiation");
         }
     }
 
@@ -3195,6 +3226,17 @@ macro_rules! make_rtc_config {
 make_rtc_config!(make_rtc_config_join, proto::JoinResponse);
 make_rtc_config!(make_rtc_config_reconnect, proto::ReconnectResponse);
 
+fn parse_description(description: &proto::SessionDescription) -> EngineResult<SessionDescription> {
+    let sdp_type = description.r#type.parse().map_err(|err| unusable("description", err))?;
+    SessionDescription::parse(&description.sdp, sdp_type)
+        .map_err(|err| unusable("description", err))
+}
+
+/// The server sent something that cannot be what it should.
+fn unusable(what: &str, why: impl std::fmt::Display) -> EngineError {
+    EngineError::Internal(format!("the server sent an unusable {what}: {why}").into())
+}
+
 /// Whether the data channels are created as negotiated rather than opened in-band.
 ///
 /// Both sides must speak [`NEGOTIATED_DATA_CHANNELS_PROTOCOL`]: the server decides from the
@@ -3301,6 +3343,20 @@ mod tests {
         assert!(owner_dropped.upgrade().is_none());
     }
 
+    /// Nobody may be left waiting for a task that has already looked for the last time.
+    #[test]
+    fn whoever_asks_is_always_served() {
+        use super::NegotiationState;
+
+        let mut state = NegotiationState::Idle;
+        assert!(state.ask(), "nothing runs, so it has to be started");
+        assert!(!state.ask(), "the one that runs does it");
+        assert!(!state.ask());
+        assert!(state.done(), "asked meanwhile: once more");
+        assert!(!state.done(), "nobody asked since");
+        assert!(state.ask(), "the task has looked for the last time: a new one");
+    }
+
     #[cfg(feature = "__lk-e2e-test")]
     mod negotiation_lifecycle {
         use std::{env, sync::atomic::Ordering};
@@ -3333,7 +3389,10 @@ mod tests {
             .unwrap();
 
             timeout(Duration::from_secs(5), async {
-                while session.inner.negotiation_queue.task_running.load(Ordering::Acquire) {
+                while !matches!(
+                    *session.inner.negotiation_queue.state.lock(),
+                    NegotiationState::Idle
+                ) {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             })

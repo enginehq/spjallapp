@@ -15,20 +15,21 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Debug,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use libwebrtc::prelude::*;
 use livekit_protocol as proto;
 use parking_lot::Mutex;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
 use super::{
     ClientCapability, ConnectionQuality, ParticipantInner, ParticipantKind, ParticipantKindDetail,
     ParticipantState, TrackKind,
 };
-use crate::{prelude::*, rtc_engine::RtcEngine, track::TrackError};
+use crate::{prelude::*, publication::check_info, rtc_engine::RtcEngine, track::TrackError};
 
 const ADD_TRACK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -55,6 +56,8 @@ struct RemoteInfo {
     adaptive_stream: bool,
     /// Serializes publication mutation with teardown; true permanently rejects new updates.
     closed: Mutex<bool>,
+    /// What to tell the server of which tracks are wanted, see `subscriptions`.
+    subscriptions: OnceLock<UnboundedSender<(ParticipantSid, TrackSid, bool)>>,
 }
 
 #[derive(Clone)]
@@ -113,6 +116,7 @@ impl RemoteParticipant {
                 auto_subscribe,
                 adaptive_stream,
                 closed: Mutex::new(false),
+                subscriptions: OnceLock::new(),
             }),
         }
     }
@@ -186,30 +190,17 @@ impl RemoteParticipant {
             if *closed {
                 return;
             }
-            let track = match remote_publication.kind() {
-                TrackKind::Audio => {
-                    if let MediaStreamTrack::Audio(rtc_track) = media_track {
-                        let audio_track = RemoteAudioTrack::new(
-                            remote_publication.sid(),
-                            remote_publication.name(),
-                            rtc_track,
-                        );
-                        RemoteTrack::Audio(audio_track)
-                    } else {
-                        unreachable!();
-                    }
+            let (sid, name) = (remote_publication.sid(), remote_publication.name());
+            let track = match (remote_publication.kind(), media_track) {
+                (TrackKind::Audio, MediaStreamTrack::Audio(rtc_track)) => {
+                    RemoteTrack::Audio(RemoteAudioTrack::new(sid, name, rtc_track))
                 }
-                TrackKind::Video => {
-                    if let MediaStreamTrack::Video(rtc_track) = media_track {
-                        let video_track = RemoteVideoTrack::new(
-                            remote_publication.sid(),
-                            remote_publication.name(),
-                            rtc_track,
-                        );
-                        RemoteTrack::Video(video_track)
-                    } else {
-                        unreachable!()
-                    }
+                (TrackKind::Video, MediaStreamTrack::Video(rtc_track)) => {
+                    RemoteTrack::Video(RemoteVideoTrack::new(sid, name, rtc_track))
+                }
+                (kind, _) => {
+                    log::error!("track {sid} was announced as {kind:?} and is something else");
+                    return;
                 }
             };
 
@@ -226,7 +217,12 @@ impl RemoteParticipant {
             });
 
             self.add_publication_inner(TrackPublication::Remote(remote_publication.clone()));
-            track.enable();
+            // A publication that was switched off before this track came stays so.
+            if remote_publication.forwarding_enabled() {
+                track.enable();
+            } else {
+                track.disable();
+            }
 
             remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
                                                        // publication
@@ -283,7 +279,11 @@ impl RemoteParticipant {
 
         let mut valid_tracks = HashSet::<TrackSid>::new();
         for track in info.tracks {
-            let track_sid = track.sid.clone().try_into().unwrap();
+            if let Err(err) = check_info(&track) {
+                log::error!("ignoring a track of {}: {err}", self.identity());
+                continue;
+            }
+            let Ok(track_sid) = TrackSid::try_from(track.sid.clone()) else { continue };
             if let Some(publication) = self.get_track_publication(&track_sid) {
                 publication.update_info(track.clone());
             } else {
@@ -413,6 +413,35 @@ impl RemoteParticipant {
         super::set_connection_quality(&self.inner, &Participant::Remote(self.clone()), quality);
     }
 
+    /// Where it is said which tracks of this participant are wanted. One task tells the server, in
+    /// the order it was said, since the last word is what counts there. It ends with the
+    /// participant.
+    fn subscriptions(&self) -> &UnboundedSender<(ParticipantSid, TrackSid, bool)> {
+        self.remote.subscriptions.get_or_init(|| {
+            let rtc_engine = self.inner.rtc_engine.clone();
+            let (updates, mut update) = unbounded_channel::<(ParticipantSid, TrackSid, bool)>();
+            tokio::spawn(async move {
+                while let Some((psid, tsid, subscribe)) = update.recv().await {
+                    let tsid: String = tsid.into();
+                    let update_subscription = proto::UpdateSubscription {
+                        track_sids: vec![tsid.clone()],
+                        subscribe,
+                        participant_tracks: vec![proto::ParticipantTracks {
+                            participant_sid: psid.into(),
+                            track_sids: vec![tsid],
+                        }],
+                    };
+                    let _ = rtc_engine
+                        .send_request(proto::signal_request::Message::Subscription(
+                            update_subscription,
+                        ))
+                        .await;
+                }
+            });
+            updates
+        })
+    }
+
     /// Installs callbacks while the caller holds the publication mutation lock.
     fn add_publication_inner(&self, publication: TrackPublication) {
         super::add_publication(
@@ -426,28 +455,10 @@ impl RemoteParticipant {
         };
 
         publication.on_subscription_update_needed({
-            let rtc_engine = self.inner.rtc_engine.clone();
+            let updates = self.subscriptions().clone();
             let psid = self.sid();
-            move |publication, subscribed| {
-                let rtc_engine = rtc_engine.clone();
-                let psid = psid.clone();
-                tokio::spawn(async move {
-                    let tsid: String = publication.sid().into();
-                    let update_subscription = proto::UpdateSubscription {
-                        track_sids: vec![tsid.clone()],
-                        subscribe: subscribed,
-                        participant_tracks: vec![proto::ParticipantTracks {
-                            participant_sid: psid.into(),
-                            track_sids: vec![tsid],
-                        }],
-                    };
-
-                    let _ = rtc_engine
-                        .send_request(proto::signal_request::Message::Subscription(
-                            update_subscription,
-                        ))
-                        .await;
-                });
+            move |publication: RemoteTrackPublication, subscribed| {
+                let _ = updates.send((psid.clone(), publication.sid(), subscribed));
             }
         });
 

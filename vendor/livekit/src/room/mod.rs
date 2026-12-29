@@ -751,7 +751,9 @@ impl Room {
             key_provider.set_sif_trailer(join_response.sif_trailer);
         }
 
-        let pi = join_response.participant.unwrap();
+        let missing = |what: &str| RoomError::Internal(format!("the server's answer has no {what}"));
+        let pi = join_response.participant.ok_or_else(|| missing("participant"))?;
+        let room_info = join_response.room.ok_or_else(|| missing("room"))?;
         let pi_kind = pi.kind().into();
         let pi_kind_details = crate::utils::convert_kind_details(&pi.kind_details);
         let pi_state = pi.state().into();
@@ -759,7 +761,7 @@ impl Room {
             rtc_engine.clone(),
             pi_kind,
             pi_kind_details,
-            pi.sid.try_into().unwrap(),
+            pi.sid.try_into().map_err(|_| missing("usable participant"))?,
             pi.identity.into(),
             pi.name,
             pi_state,
@@ -876,7 +878,6 @@ impl Room {
             ds::incoming::Manager::new(options.data_stream.max_payload_byte_length);
         let (outgoing_stream_manager, packet_rx) = ds::outgoing::Manager::new();
 
-        let room_info = join_response.room.unwrap();
         let inner = Arc::new(RoomSession {
             sid_promise: Promise::new(),
             info: RwLock::new(RoomInfo {
@@ -946,13 +947,14 @@ impl Room {
         for pi in join_response.other_participants {
             let participant = {
                 let pi = pi.clone();
+                let Some(sid) = to_participant_sid(&pi.sid) else { continue };
                 let pi_kind = pi.kind().into();
                 let pi_kind_details = crate::utils::convert_kind_details(&pi.kind_details);
                 let pi_state = pi.state().into();
                 inner.create_participant(
                     pi_kind,
                     pi_kind_details,
-                    pi.sid.try_into().unwrap(),
+                    sid,
                     pi.identity.into(),
                     pi.name,
                     pi_state,
@@ -1305,7 +1307,10 @@ impl RoomSession {
                         }
                     }
 
-                    task.await.expect("engine event handler panicked");
+                    // One event that could not be handled must not be the last one.
+                    if let Err(err) = task.await {
+                        log::error!("an engine event could not be handled: {err}");
+                    }
                 },
                 _ = close_rx.recv() => {
                     break;
@@ -1563,7 +1568,7 @@ impl RoomSession {
         // only update non-disconnected participants to refresh info
         let mut participants: Vec<Participant> = Vec::new();
         for pi in updates {
-            let participant_sid = pi.sid.clone().try_into().unwrap();
+            let Some(participant_sid) = to_participant_sid(&pi.sid) else { continue };
             let participant_identity: ParticipantIdentity = pi.identity.clone().into();
 
             if participant_sid == self.local_participant.sid()
@@ -1612,7 +1617,7 @@ impl RoomSession {
                     self.create_participant(
                         pi_kind,
                         pi_kind_details,
-                        pi.sid.try_into().unwrap(),
+                        participant_sid,
                         pi.identity.into(),
                         pi.name,
                         pi_state,
@@ -1696,7 +1701,7 @@ impl RoomSession {
             );
         }
 
-        let participant_sid: ParticipantSid = participant_sid.to_owned().try_into().unwrap();
+        let Some(participant_sid) = to_participant_sid(participant_sid) else { return };
         let track_id: TrackSid = match track_id.to_owned().try_into() {
             Ok(track_id) => track_id,
             Err(err) => {
@@ -1734,7 +1739,7 @@ impl RoomSession {
         let mut speakers = Vec::new();
 
         for speaker in speakers_info {
-            let sid: ParticipantSid = speaker.sid.try_into().unwrap();
+            let Some(sid) = to_participant_sid(&speaker.sid) else { continue };
             let participant = {
                 if sid == self.local_participant.sid() {
                     Participant::Local(self.local_participant.clone())
@@ -1753,7 +1758,7 @@ impl RoomSession {
             }
         }
 
-        speakers.sort_by(|a, b| a.audio_level().partial_cmp(&b.audio_level()).unwrap());
+        speakers.sort_by(|a, b| a.audio_level().total_cmp(&b.audio_level()));
         *self.active_speakers.write() = speakers.clone();
 
         self.dispatcher.dispatch(&RoomEvent::ActiveSpeakersChanged { speakers });
@@ -1764,7 +1769,7 @@ impl RoomSession {
     fn handle_connection_quality_update(&self, updates: Vec<proto::ConnectionQualityInfo>) {
         for update in updates {
             let quality: ConnectionQuality = update.quality().into();
-            let sid: ParticipantSid = update.participant_sid.try_into().unwrap();
+            let Some(sid) = to_participant_sid(&update.participant_sid) else { continue };
             let participant = {
                 if sid == self.local_participant.sid() {
                     Participant::Local(self.local_participant.clone())
@@ -1815,11 +1820,10 @@ impl RoomSession {
     /// Handle the first time a participant subscribes to a track
     /// Pass this event forward
     fn handle_track_subscribed(&self, track_sid: String) {
-        let publications = self.local_participant.track_publications().clone();
-        let publication = publications.get(&track_sid.to_owned().try_into().unwrap());
-        if let Some(publication) = publication {
-            self.dispatcher
-                .dispatch(&RoomEvent::LocalTrackSubscribed { track: publication.track().unwrap() });
+        let Ok(track_sid) = TrackSid::try_from(track_sid) else { return };
+        let publication = self.local_participant.get_track_publication(&track_sid);
+        if let Some(track) = publication.and_then(|publication| publication.track()) {
+            self.dispatcher.dispatch(&RoomEvent::LocalTrackSubscribed { track });
         }
     }
 
@@ -2157,10 +2161,13 @@ impl RoomSession {
         join_response: proto::JoinResponse,
         tx: oneshot::Sender<()>,
     ) {
-        self.local_participant.update_info(join_response.participant.unwrap()); // The sid may have changed
-
+        if let Some(participant) = join_response.participant {
+            self.local_participant.update_info(participant); // The sid may have changed
+        }
         self.handle_participant_update(join_response.other_participants);
-        self.handle_room_update(join_response.room.unwrap());
+        if let Some(room) = join_response.room {
+            self.handle_room_update(room);
+        }
 
         let _ = tx.send(());
     }
@@ -2385,8 +2392,10 @@ impl RoomSession {
         if let Some(publication) = self.local_participant.get_track_publication(&track_sid) {
             if muted {
                 publication.mute();
-            } else {
-                publication.unmute();
+            } else if publication.is_muted() {
+                // Whoever muted a microphone decides when it is on again, not the server.
+                log::warn!("the server asked to unmute {}: refused", sid_for_log);
+                publication.signal_muted();
             }
             return;
         }
@@ -2906,6 +2915,15 @@ async fn outgoing_data_stream_task(
             }
         }
     }
+}
+
+/// The server's name for somebody, unless it cannot be one.
+fn to_participant_sid(sid: &str) -> Option<ParticipantSid> {
+    let known = ParticipantSid::try_from(sid.to_owned());
+    if known.is_err() {
+        log::error!("not the id of a participant: {sid}");
+    }
+    known.ok()
 }
 
 fn unpack_stream_id(stream_id: &str) -> Option<(&str, &str)> {

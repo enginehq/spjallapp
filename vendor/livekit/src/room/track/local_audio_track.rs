@@ -116,8 +116,13 @@ impl LocalAudioTrack {
         self.inner.rtc_track.enabled()
     }
 
+    /// Does nothing while the track is muted, or being published encrypted.
     pub fn enable(&self) {
-        self.inner.rtc_track.set_enabled(true);
+        super::enable_unless_muted(&self.inner);
+    }
+
+    pub(crate) fn hold(&self, hold: bool) {
+        super::hold(&self.inner, hold);
     }
 
     pub fn disable(&self) {

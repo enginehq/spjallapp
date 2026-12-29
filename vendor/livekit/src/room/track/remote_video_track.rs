@@ -90,6 +90,12 @@ impl RemoteVideoTrack {
         self.inner.info.read().sid.clone()
     }
 
+    /// Tells this track from an earlier or later one of the same publication, which has the same
+    /// sid but gives its pictures elsewhere.
+    pub fn number(&self) -> u64 {
+        self.inner.number
+    }
+
     pub fn name(&self) -> String {
         self.inner.info.read().name.clone()
     }

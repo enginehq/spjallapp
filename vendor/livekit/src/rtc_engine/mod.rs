@@ -756,7 +756,10 @@ impl EngineInner {
                         }
                     }
 
-                    task.await.expect("session event handler panicked");
+                    // One event that could not be handled must not be the last one.
+                    if let Err(err) = task.await {
+                        log::error!("a session event could not be handled: {err}");
+                    }
                 },
                  _ = &mut close_rx => {
                     break;

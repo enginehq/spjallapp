@@ -16,6 +16,7 @@
 
 #include "livekit/desktop_capturer.h"
 
+#include "modules/desktop_capture/desktop_and_cursor_composer.h"
 #include "modules/desktop_capture/desktop_capture_options.h"
 
 using SourceList = webrtc::DesktopCapturer::SourceList;
@@ -71,6 +72,14 @@ std::unique_ptr<DesktopCapturer> new_desktop_capturer(
   if (!capturer) {
     return nullptr;
   }
+#if defined(WEBRTC_LINUX) && !defined(WEBRTC_ANDROID)
+  // X11 gives a screen without the pointer, whatever is asked for above, so it is drawn in here.
+  // On Wayland the portal does it.
+  if (options.include_cursor && !webrtc::DesktopCapturer::IsRunningUnderWayland()) {
+    capturer = std::make_unique<webrtc::DesktopAndCursorComposer>(std::move(capturer),
+                                                                  webrtc_options);
+  }
+#endif
   return std::make_unique<DesktopCapturer>(std::move(capturer));
 }
 

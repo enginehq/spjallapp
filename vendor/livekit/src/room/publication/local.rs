@@ -159,6 +159,15 @@ impl LocalTrackPublication {
         }
     }
 
+    /// Tells the server and the listeners whether the track is muted, without touching it.
+    pub(crate) fn signal_muted(&self) {
+        let events = &self.inner.events;
+        let handler = if self.is_muted() { &events.muted } else { &events.unmuted };
+        if let Some(handler) = handler.lock().as_ref() {
+            handler(TrackPublication::Local(self.clone()))
+        }
+    }
+
     pub fn sid(&self) -> TrackSid {
         self.inner.info.read().sid.clone()
     }

@@ -304,13 +304,15 @@ void AdmProxy::SwitchPlayoutMode() {
 }
 
 void AdmProxy::SwitchRecordingAdm() {
-  if (!recording_) return;
+  // One that nobody wants any more may not have stopped when it was told to.
+  const bool wanted = recording_;
+  if (!wanted && !(platform_adm_ && platform_adm_->Recording())) return;
 
   // Stop platform ADM recording (only one that supports recording)
   if (platform_adm_) platform_adm_->StopRecording();
 
   // Start if new ADM supports recording
-  auto* adm = RecordingAdm();
+  auto* adm = wanted ? RecordingAdm() : nullptr;
   if (adm) {
     adm->InitRecording();
     adm->StartRecording();
@@ -585,9 +587,10 @@ int32_t AdmProxy::StopRecording() {
     RTC_DCHECK_RUN_ON(worker_thread_);
     recording_ = false;
 
-    auto* adm = RecordingAdm();
-    if (adm) {
-      return adm->StopRecording();
+    // Also when it may not record any more: it may not have stopped then.
+    if (platform_adm_ && platform_adm_ref_count_ > 0 &&
+        (recording_enabled_ || platform_adm_->Recording())) {
+      return platform_adm_->StopRecording();
     }
     return 0;
   });

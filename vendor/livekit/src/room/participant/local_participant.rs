@@ -543,8 +543,17 @@ impl LocalParticipant {
 
         let (req, encodings) =
             prepare_publish(&track, &options, self.local.encryption_type, video_send_encodings);
+        let asked = (req.r#type(), req.source());
         let track_info = self.inner.rtc_engine.add_track(req).await?;
+        // Whoever looks for the microphone finds it by what it is here, to mute it for one.
+        if (track_info.r#type(), track_info.source()) != asked {
+            let what = format!("the server has another track than {asked:?}");
+            return Err(RoomError::Engine(EngineError::Internal(what.into())));
+        }
 
+        // Nothing of it is sent before it has a cryptor. Without one it stays so.
+        let encrypted = self.local.encryption_type != EncryptionType::None;
+        track.hold(encrypted);
         let transceiver =
             self.inner.rtc_engine.create_sender(track.clone(), options.clone(), encodings).await?;
         track.set_transceiver(Some(transceiver));
@@ -577,18 +586,18 @@ impl LocalParticipant {
             local_track_published(self.clone(), publication.clone());
         }
 
-        // The track may have been (un)muted after its AddTrackRequest was built, before the
-        // publication existed to signal it.
-        let muted = track.is_muted();
-        if !muted {
-            track.enable();
+        if self.local.encryption_type == EncryptionType::None
+            || publication.encryption_type() != EncryptionType::None
+        {
+            track.hold(false);
         }
-        if muted != server_muted {
-            if muted {
-                publication.mute();
-            } else {
-                publication.unmute();
-            }
+
+        // The track may have been (un)muted after its AddTrackRequest was built, before the
+        // publication existed to signal it. The server is told; the track is left as it is, since it
+        // may be muted between any two lines here.
+        track.enable();
+        if track.is_muted() != server_muted {
+            publication.signal_muted();
         }
 
         publication
@@ -777,8 +786,10 @@ impl LocalParticipant {
         publication: &LocalTrackPublication,
         track: &LocalTrack,
     ) -> EngineResult<()> {
-        let sender = track.transceiver().unwrap().sender();
-        let remove_result = self.inner.rtc_engine.remove_track(sender);
+        let remove_result = match track.transceiver() {
+            Some(transceiver) => self.inner.rtc_engine.remove_track(transceiver.sender()),
+            None => Err(EngineError::Internal("the track has no sender".into())),
+        };
 
         // Release the local publication and track even if the peer connection already closed.
         track.set_transceiver(None);

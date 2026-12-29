@@ -84,8 +84,14 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
   int16_t count = adm_proxy_->PlayoutDevices();
   std::string target_guid = std::string(guid.c_str());
 
+  // Nothing is whatever the system uses.
   if (target_guid.empty()) {
-    return false;
+#if defined(WEBRTC_WIN)
+    return adm_proxy_->SetPlayoutDevice(
+               webrtc::AudioDeviceModule::kDefaultCommunicationDevice) == 0;
+#else
+    return adm_proxy_->SetPlayoutDevice(0) == 0;
+#endif
   }
 
   // Handle synthetic index-based GUIDs (e.g. "index:1")
@@ -137,8 +143,14 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
   int16_t count = adm_proxy_->RecordingDevices();
   std::string target_guid = std::string(guid.c_str());
 
+  // Nothing is whatever the system uses.
   if (target_guid.empty()) {
-    return false;
+#if defined(WEBRTC_WIN)
+    return adm_proxy_->SetRecordingDevice(
+               webrtc::AudioDeviceModule::kDefaultCommunicationDevice) == 0;
+#else
+    return adm_proxy_->SetRecordingDevice(0) == 0;
+#endif
   }
 
   // Handle synthetic index-based GUIDs (e.g. "index:1")

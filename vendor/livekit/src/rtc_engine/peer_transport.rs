@@ -137,6 +137,15 @@ impl PeerTransport {
         self.peer_connection.clone()
     }
 
+    /// Keeps offers from being made as long as the result lives.
+    ///
+    /// A transceiver is added first and set up after. An offer made in between for another track
+    /// would have the new one in it with every codec there is, VP8 first: the server then takes it
+    /// for a VP8 track, and drops everything once the next offer has the right codec.
+    pub async fn hold_offers(&self) -> impl Drop + Send + use<> {
+        self.inner.clone().lock_owned().await
+    }
+
     pub fn signal_target(&self) -> proto::SignalTarget {
         self.signal_target
     }
@@ -950,6 +959,45 @@ mod tests {
             "the deferred renegotiation should emit a follow-up offer"
         );
         assert_eq!(transport.peer_connection().signaling_state(), SignalingState::HaveLocalOffer);
+    }
+
+    /// A transceiver that is being set up is in no offer before it is ready: with every codec in it,
+    /// the server took a track for another kind than it became.
+    #[tokio::test]
+    async fn no_offer_is_made_while_a_sender_is_set_up() {
+        use libwebrtc::prelude::*;
+        use livekit_protocol as proto;
+
+        let factory = PeerConnectionFactory::default();
+        let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+        let transport = Arc::new(PeerTransport::new(pc, proto::SignalTarget::Publisher, true));
+        let offers = Arc::new(Mutex::new(Vec::new()));
+        let emitted = offers.clone();
+        transport.on_offer(Some(Box::new(move |offer| emitted.lock().push(offer.to_string()))));
+
+        let held = transport.hold_offers().await;
+        let offering = tokio::spawn({
+            let transport = transport.clone();
+            async move { transport.create_and_send_offer(OfferOptions::default()).await }
+        });
+        let init = RtpTransceiverInit {
+            direction: RtpTransceiverDirection::SendOnly,
+            stream_ids: vec![],
+            send_encodings: vec![],
+        };
+        let pc = transport.peer_connection();
+        let transceiver = pc.add_transceiver_for_media(MediaType::Video, init).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(offers.lock().is_empty());
+        let there = factory.get_rtp_sender_capabilities(MediaType::Video).codecs;
+        let vp9 = there.into_iter().filter(|codec| codec.mime_type == "video/VP9").collect();
+        transceiver.set_codec_preferences(vp9).unwrap();
+        drop(held);
+        offering.await.unwrap().unwrap();
+        let offers = offers.lock();
+        assert_eq!(offers.len(), 1);
+        assert!(offers[0].contains("VP9/90000") && !offers[0].contains("VP8/90000"));
+        pc.close();
     }
 
     /// Join-time video makes the initial offer carry the start bitrate hint, which is consumed

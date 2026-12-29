@@ -609,11 +609,11 @@ impl PlatformAudio {
     }
 
     fn recording_device_count(&self) -> usize {
-        self.handle.runtime.recording_devices() as usize
+        counted(self.handle.runtime.recording_devices())
     }
 
     fn playout_device_count(&self) -> usize {
-        self.handle.runtime.playout_devices() as usize
+        counted(self.handle.runtime.playout_devices())
     }
 
     fn recording_device_info(&self, index: usize) -> Option<RecordingDeviceInfo> {
@@ -880,44 +880,24 @@ impl PlatformAudio {
     ///
     /// [`set_recording_device`]: Self::set_recording_device
     pub fn switch_recording_device(&self, id: &RecordingDeviceId) -> AudioResult<()> {
+        // An empty id is whatever the system uses.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        Self::ensure_device_exists(self.recording_devices(), |device| &device.id == id)?;
+        if !id.as_str().is_empty() {
+            Self::ensure_device_exists(self.recording_devices(), |device| &device.id == id)?;
+        }
 
         let runtime = &self.handle.runtime;
-        let was_initialized = runtime.recording_is_initialized();
-
-        if was_initialized {
-            if !runtime.stop_recording() {
-                return Err(AudioError::OperationFailed("stop_recording failed".to_string()));
-            }
-        }
-
         let guid = id.as_str();
-        let success = if let Some(idx_str) = guid.strip_prefix("index:") {
-            if let Ok(idx) = idx_str.parse::<u16>() {
-                runtime.set_recording_device(idx)
-            } else {
-                runtime.set_recording_device_by_guid(guid)
-            }
-        } else {
-            runtime.set_recording_device_by_guid(guid)
+        let select = || match guid.strip_prefix("index:").map(str::parse::<u16>) {
+            Some(Ok(index)) => runtime.set_recording_device(index),
+            _ => runtime.set_recording_device_by_guid(guid),
         };
-
-        if !success {
-            return Err(AudioError::DeviceNotFound);
-        }
-
-        if was_initialized {
-            if !runtime.init_recording() {
-                return Err(AudioError::OperationFailed("init_recording failed".to_string()));
-            }
-
-            if !runtime.start_recording() {
-                return Err(AudioError::OperationFailed("start_recording failed".to_string()));
-            }
-        }
-
-        Ok(())
+        hot_swap(
+            runtime.recording_is_initialized(),
+            || runtime.stop_recording(),
+            select,
+            || self.start_recording(),
+        )
     }
 
     /// Switches the recording device by index while audio is active (hot-swap).
@@ -975,40 +955,17 @@ impl PlatformAudio {
     /// [`set_playout_device`]: Self::set_playout_device
     pub fn switch_playout_device(&self, id: &PlayoutDeviceId) -> AudioResult<()> {
         let runtime = &self.handle.runtime;
-        let was_initialized = runtime.playout_is_initialized();
-
-        if was_initialized {
-            if !runtime.stop_playout() {
-                return Err(AudioError::OperationFailed("stop_playout failed".to_string()));
-            }
-        }
-
         let guid = id.as_str();
-        let success = if let Some(idx_str) = guid.strip_prefix("index:") {
-            if let Ok(idx) = idx_str.parse::<u16>() {
-                runtime.set_playout_device(idx)
-            } else {
-                runtime.set_playout_device_by_guid(guid)
-            }
-        } else {
-            runtime.set_playout_device_by_guid(guid)
+        let select = || match guid.strip_prefix("index:").map(str::parse::<u16>) {
+            Some(Ok(index)) => runtime.set_playout_device(index),
+            _ => runtime.set_playout_device_by_guid(guid),
         };
-
-        if !success {
-            return Err(AudioError::DeviceNotFound);
-        }
-
-        if was_initialized {
-            if !runtime.init_playout() {
-                return Err(AudioError::OperationFailed("init_playout failed".to_string()));
-            }
-
-            if !runtime.start_playout() {
-                return Err(AudioError::OperationFailed("start_playout failed".to_string()));
-            }
-        }
-
-        Ok(())
+        hot_swap(
+            runtime.playout_is_initialized(),
+            || runtime.stop_playout(),
+            select,
+            || self.start_playout(),
+        )
     }
 
     /// Switches the playout device by index while audio is active (hot-swap).
@@ -1067,20 +1024,55 @@ impl PlatformAudio {
     /// [`stop_recording`]: Self::stop_recording
     pub fn start_recording(&self) -> AudioResult<()> {
         let runtime = &self.handle.runtime;
+        start(
+            "recording",
+            || runtime.recording_is_initialized() || runtime.init_recording(),
+            || runtime.start_recording(),
+            || runtime.stop_recording(),
+        )
+    }
 
-        // Initialize recording if not already initialized
-        if !runtime.recording_is_initialized() {
-            if !runtime.init_recording() {
-                return Err(AudioError::OperationFailed("init_recording failed".to_string()));
+    /// Whether the microphone may record. While it may not, nothing WebRTC does starts it, such as
+    /// sending a track anew after the connection was lost, and what is sent is silent. Playing goes
+    /// on. A microphone that is not to be heard is really off like that, and with it the light that
+    /// the system shows for it.
+    ///
+    /// When it may, it is started as well: WebRTC only does that when it begins to send a track. It
+    /// can be asked for again to see whether it still runs. When it does not start, it may not record
+    /// either. When it does not stop, what is sent is silent all the same, and this can be asked for
+    /// again.
+    pub fn allow_recording(&self, allowed: bool) -> AudioResult<()> {
+        let runtime = &self.handle.runtime;
+        let started = if allowed {
+            runtime.set_adm_recording_enabled(true);
+            self.start_recording()
+        } else {
+            Ok(())
+        };
+        if !allowed || started.is_err() {
+            let stopped = runtime.stop_recording();
+            runtime.set_adm_recording_enabled(false);
+            if !allowed && !stopped {
+                return Err(AudioError::OperationFailed("the microphone stays on".to_string()));
             }
         }
+        started
+    }
 
-        if runtime.start_recording() {
-            log::info!("PlatformAudio: started recording");
-            Ok(())
-        } else {
-            Err(AudioError::OperationFailed("start_recording failed".to_string()))
-        }
+    /// Starts playing what the others send, as WebRTC does by itself when somebody begins to.
+    pub fn start_playout(&self) -> AudioResult<()> {
+        let runtime = &self.handle.runtime;
+        start(
+            "playout",
+            || runtime.playout_is_initialized() || runtime.init_playout(),
+            || runtime.start_playout(),
+            || runtime.stop_playout(),
+        )
+    }
+
+    /// Whether the others are played, or were about to be.
+    pub fn is_playout_initialized(&self) -> bool {
+        self.handle.runtime.playout_is_initialized()
     }
 
     /// Stops recording from the microphone.
@@ -1387,6 +1379,46 @@ impl PlatformAudio {
     }
 }
 
+/// WebRTC says -1 when it cannot count them.
+fn counted(devices: i16) -> usize {
+    usize::try_from(devices).unwrap_or(0)
+}
+
+/// Starts recording or playing. WebRTC may do the same at this moment, and then a step fails
+/// although all is well: that shows when it is looked at again.
+fn start(
+    what: &str,
+    prepare: impl Fn() -> bool,
+    run: impl Fn() -> bool,
+    stop: impl Fn() -> bool,
+) -> AudioResult<()> {
+    if (0..2).any(|_| prepare() && run()) {
+        log::info!("PlatformAudio: started {what}");
+        return Ok(());
+    }
+    // What is only half started would be taken for running.
+    stop();
+    Err(AudioError::OperationFailed(format!("{what} does not start")))
+}
+
+/// Has another device used. What ran before runs again afterwards, also when the other one is not
+/// there: then with the one it had. An error with nothing running any more means that this did not
+/// work either.
+fn hot_swap(
+    was_running: bool,
+    stop: impl Fn() -> bool,
+    select: impl Fn() -> bool,
+    start: impl Fn() -> AudioResult<()>,
+) -> AudioResult<()> {
+    if was_running && !stop() {
+        start()?;
+        return Err(AudioError::OperationFailed("the device does not stop".to_string()));
+    }
+    let selected = select();
+    let started = if was_running { start() } else { Ok(()) };
+    if selected { started } else { Err(AudioError::DeviceNotFound) }
+}
+
 impl fmt::Debug for PlatformAudio {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlatformAudio")
@@ -1422,6 +1454,52 @@ pub fn reset_platform_audio() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_cannot_be_counted_is_nothing() {
+        assert_eq!([-1, 0, 3].map(counted), [0, 0, 3]);
+    }
+
+    /// WebRTC starts it between our two steps: the first fails, and yet it runs.
+    #[test]
+    fn who_is_started_by_somebody_else_runs() {
+        let tried = std::cell::Cell::new(0);
+        let prepare = || {
+            tried.set(tried.get() + 1);
+            tried.get() > 1
+        };
+        assert!(start("it", prepare, || true, || panic!("it runs")).is_ok());
+        let stopped = std::cell::Cell::new(false);
+        let stop = || {
+            stopped.set(true);
+            true
+        };
+        assert!(start("it", || true, || false, stop).is_err());
+        assert!(stopped.get(), "it is taken for running");
+    }
+
+    #[test]
+    fn what_ran_runs_again_after_a_switch_that_failed() {
+        let running = std::cell::Cell::new(true);
+        let stop = || {
+            running.set(false);
+            true
+        };
+        let start = || {
+            running.set(true);
+            Ok(())
+        };
+        assert!(hot_swap(true, stop, || false, start).is_err());
+        assert!(running.get(), "it was left stopped");
+        assert!(hot_swap(true, stop, || true, start).is_ok());
+        assert!(running.get());
+        assert!(hot_swap(true, || false, || true, start).is_err());
+        assert!(running.get());
+        // What did not run stays off.
+        running.set(false);
+        assert!(hot_swap(false, stop, || true, start).is_ok());
+        assert!(!running.get(), "choosing another one switched it on");
+    }
 
     #[test]
     fn rtc_audio_source_device_variant() {

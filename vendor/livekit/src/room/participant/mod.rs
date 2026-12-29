@@ -238,7 +238,10 @@ pub(super) fn update_info(
     info.disconnect_reason = new_info.disconnect_reason().into();
     info.kind = new_info.kind().into();
     info.kind_details = crate::utils::convert_kind_details(&new_info.kind_details);
-    info.sid = new_info.sid.try_into().unwrap();
+    match new_info.sid.try_into() {
+        Ok(sid) => info.sid = sid,
+        Err(sid) => log::error!("not the id of a participant: {sid}"),
+    }
     info.identity = new_info.identity.into();
     info.joined_at = new_info.joined_at_ms;
 
@@ -458,7 +461,8 @@ pub(super) fn add_publication(
                         let engine_request = rtc_engine
                             .mute_track(proto::MuteTrackRequest {
                                 sid: publication_cloned.sid().to_string(),
-                                muted: true,
+                                // As it is by now: these tasks can overtake each other.
+                                muted: publication_cloned.is_muted(),
                             })
                             .await;
                         if let Err(e) = engine_request {
@@ -484,7 +488,8 @@ pub(super) fn add_publication(
                         let engine_request = rtc_engine
                             .mute_track(proto::MuteTrackRequest {
                                 sid: publication_cloned.sid().to_string(),
-                                muted: false,
+                                // As it is by now: these tasks can overtake each other.
+                                muted: publication_cloned.is_muted(),
                             })
                             .await;
                         if let Err(e) = engine_request {

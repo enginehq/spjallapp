@@ -124,6 +124,14 @@ fn is_simulcasted(info: &proto::TrackInfo) -> bool {
     info.simulcast || info.layers.len() > 1 || info.codecs.iter().any(|c| c.layers.len() > 1)
 }
 
+/// Whether a server's `info` is of a track that there can be. The rest of the room takes it for
+/// granted, so whatever comes from a server goes through here first.
+pub(crate) fn check_info(info: &proto::TrackInfo) -> Result<(), String> {
+    TrackSid::try_from(info.sid.clone()).map_err(|sid| format!("not the id of a track: {sid}"))?;
+    TrackKind::try_from(info.r#type()).map_err(|e| format!("track {}: {e}", info.sid))?;
+    Ok(())
+}
+
 pub(super) fn new_inner(
     info: proto::TrackInfo,
     track: Option<Track>,
@@ -161,8 +169,7 @@ pub(super) fn update_info(
     new_info: proto::TrackInfo,
 ) {
     let mut info = inner.info.write();
-    info.kind = TrackKind::try_from(new_info.r#type()).unwrap();
-    info.source = TrackSource::from(new_info.source());
+    // Not the kind and the source: a track stays what it was, whatever the server says of it later.
     info.encryption_type = new_info.encryption().into();
     info.proto_info = new_info.clone();
     info.name = new_info.name.clone();
@@ -213,5 +220,23 @@ pub(super) fn set_track(
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_cannot_be_a_track_is_refused() {
+        let info = |sid: &str, kind: proto::TrackType| proto::TrackInfo {
+            sid: sid.into(),
+            r#type: kind as i32,
+            ..Default::default()
+        };
+        assert!(check_info(&info("TR_one", proto::TrackType::Video)).is_ok());
+        assert!(check_info(&info("", proto::TrackType::Video)).is_err());
+        assert!(check_info(&info("PA_one", proto::TrackType::Audio)).is_err());
+        assert!(check_info(&info("TR_one", proto::TrackType::Data)).is_err());
     }
 }

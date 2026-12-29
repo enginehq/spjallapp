@@ -1,0 +1,176 @@
+# matrix-sdk-crypto of matrix-rust-sdk at 1278a0d747d772b387fd301afbf7ac788c3dfae8, with the fix that the workspace's
+# Cargo.toml tells of. The workspace below is what this crate uses of the one it comes from.
+
+[package]
+authors = ["Damir Jelić <poljar@termina.org.uk>"]
+description = "Matrix encryption library"
+edition = "2024"
+keywords = ["matrix", "chat", "messaging", "ruma", "nio"]
+license = "Apache-2.0"
+name = "matrix-sdk-crypto"
+repository = "https://github.com/matrix-org/matrix-rust-sdk"
+rust-version = { workspace = true }
+version = "0.19.1"
+include = [".cargo/mermaid.html", "**/*.rs"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs", "--generate-link-to-definition"]
+
+# rustls-wbpki: `cargo-machete` doesn't consider lib renames unless
+# `--with-metadata` is passed, but this errors CI further.
+
+# rustls-pki-types: this is an indirect dependency, but we need to add this to
+# control its feature flags.
+# See https://github.com/bnjbvr/cargo-machete/issues/170
+[package.metadata.cargo-machete]
+ignored = ["rustls-webpki", "rustls-pki-types"]
+
+[features]
+default = []
+automatic-room-key-forwarding = []
+experimental-send-custom-to-device = []
+
+# Enable experimental support for encrypting state events; see
+# https://github.com/matrix-org/matrix-rust-sdk/issues/5397.
+experimental-encrypted-state-events = [
+    "matrix-sdk-common/experimental-encrypted-state-events",
+    "ruma/unstable-msc4362"
+]
+
+js = ["ruma/js", "vodozemac/wasm_js", "matrix-sdk-common/js"]
+qrcode = ["dep:matrix-sdk-qrcode"]
+experimental-algorithms = []
+uniffi = ["dep:uniffi"]
+_disable-minimum-rotation-period-ms = []
+
+# Private feature, see
+# https://github.com/matrix-org/matrix-rust-sdk/pull/3749#issuecomment-2312939823 for the gory
+# details.
+test-send-sync = []
+
+# Testing helpers for implementations based upon this
+testing = ["matrix-sdk-test"]
+
+# Enable experimental support for pushing secrets; see
+# https://github.com/matrix-org/matrix-spec-proposals/pull/4385
+experimental-push-secrets = []
+
+# Enable experimental support for verifying user identities via X.509 certificates
+experimental-x509-identity-verification = ["dep:cms", "dep:pkcs1", "dep:sha2_0_10"]
+
+# Enable a pure-rust implementation of the X.509 signer and verifier, via `rustls`.
+rust-x509-verifier-impl = ["experimental-x509-identity-verification", "dep:rustls", "dep:rustls-pki-types", "dep:rustls-webpki", "dep:ring"]
+
+[dependencies]
+aes = { version = "0.9.3", default-features = false }
+as_variant.workspace = true
+async-trait.workspace = true
+bs58 = { version = "0.5.1", default-features = false, features = ["std"] }
+byteorder.workspace = true
+cms = { version = "0.2.3", default-features = false, features = ["std"], optional = true }
+ctr = { version = "0.10.1", default-features = false }
+eyeball.workspace = true
+futures-core.workspace = true
+futures-util.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+itertools.workspace = true
+js_option = { version = "0.2.0", default-features = false }
+matrix-sdk-common.workspace = true
+matrix-sdk-qrcode = { workspace = true, optional = true }
+matrix-sdk-test = { workspace = true, optional = true }  # feature = testing only
+pbkdf2.workspace = true
+pkcs1 = { version = "0.7.5", default-features = false, optional = true }
+rand.workspace = true
+ring = { version = "0.17.14", optional = true, features = ["wasm32_unknown_unknown_js"] }
+rmp-serde.workspace = true
+ruma = { workspace = true, features = ["rand", "unstable-msc3814"] }
+rustls = { workspace = true, optional = true, default-features = false, features = ["std", "ring"] }
+rustls-pki-types = { version = "1.15.1", optional = true, default-features = false, features = ["alloc", "web"] }
+rustls-webpki = { version = "0.103.16", default-features = false, optional = true }
+serde = { workspace = true, features = ["derive", "rc"] }
+serde_json.workspace = true
+sha2.workspace = true
+# This copy of the sha2 crate is necessary because we require an older version
+# of the const-oid crate for it to be compatible with the rest of the x509 deps
+sha2_0_10 = { package = "sha2", version = "0.10.9", features = ["oid"], optional = true }
+subtle = { version = "2.6.1", default-features = false, features = ["std", "i128"] }
+thiserror.workspace = true
+time = { version = "0.3.55", default-features = false, features = ["std", "formatting"] }
+tokio.workspace = true
+tokio-stream = { workspace = true, features = ["sync"] }
+tracing = { workspace = true, features = ["attributes"] }
+ulid = { version = "3.0.0", default-features = false, features = ["std"] }
+uniffi = { workspace = true, optional = true }
+url.workspace = true
+vodozemac.workspace = true
+zeroize = { workspace = true, features = ["zeroize_derive"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+tokio.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = [] }
+
+[workspace]
+
+[workspace.package]
+rust-version = "1.96"
+
+[workspace.dependencies]
+as_variant = { version = "1.3.0", default-features = false }
+async-trait = { version = "0.1.92", default-features = false }
+byteorder = { version = "1.5.0", default-features = false, features = ["std"] }
+eyeball = { version = "0.8.8", default-features = false, features = ["tracing"] }
+futures-core = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+hkdf = "0.13.0"
+hmac = "0.13.0"
+itertools = { version = "0.15.0", default-features = false, features = ["use_std"] }
+pbkdf2 = { version = "0.13.0", default-features = false }
+rand = "0.10.2"
+rmp-serde = { version = "1.3.1", default-features = false }
+ruma = { git = "https://github.com/ruma/ruma", rev = "5133d4ec2846884b1d80a3769004524c34273c02", features = [
+    "client-api-c",
+    "compat-unset-avatar",
+    "compat-upload-signatures",
+    "compat-arbitrary-length-ids",
+    "compat-tag-info",
+    "compat-encrypted-stickers",
+    "compat-lax-room-create-deser",
+    "compat-lax-room-topic-deser",
+    "unstable-msc1763",
+    "unstable-msc3230",
+    "unstable-msc3401",
+    "unstable-msc3417",
+    "unstable-msc3488",
+    "unstable-msc3489",
+    "unstable-msc4075",
+    "unstable-msc4140",
+    "unstable-msc4143",
+    "unstable-msc4171",
+    "unstable-msc4195",
+    "unstable-msc4278",
+    "unstable-msc4286",
+    "unstable-msc4306",
+    "unstable-msc4308",
+    "unstable-msc4310",
+] }
+rustls = { version = "0.23.46", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = ["std", "rc", "derive"] }
+serde_json = { version = "1.0.151", default-features = false, features = ["std"] }
+sha2 = "0.11.0"
+thiserror = { version = "2.0.20", default-features = false }
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
+tokio-stream = { version = "0.1.19", default-features = false }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+uniffi = { version = "0.32.1", default-features = false, features = ["cargo-metadata"] }
+url = { version = "2.5.8", default-features = false }
+vodozemac = { version = "0.11.2", features = ["insecure-pk-encryption", "experimental-session-config"] }
+zeroize = "1.9.0"
+matrix-sdk-common = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }
+matrix-sdk-qrcode = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }
+matrix-sdk-test = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }

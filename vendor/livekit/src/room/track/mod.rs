@@ -12,7 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::{fmt::Debug, sync::Arc};
+use std::{
+    fmt::Debug,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
 
 use libwebrtc::enum_dispatch;
 use libwebrtc::{prelude::*, stats::RtcStats};
@@ -182,6 +188,11 @@ pub(super) struct TrackInner {
     info: RwLock<TrackInfo>,
     rtc_track: MediaStreamTrack,
     events: Mutex<TrackEvents>,
+    /// Locked while the track is switched on or off, so that `muted` and the track never disagree.
+    /// Says whether the track is held: see [`hold`].
+    switching: Mutex<bool>,
+    /// Tells this track from another one with the same sid.
+    number: u64,
 }
 
 pub(super) fn new_inner(
@@ -203,24 +214,29 @@ pub(super) fn new_inner(
         }),
         rtc_track,
         events: Default::default(),
+        switching: Default::default(),
+        number: {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        },
     }
 }
 
 /// This is only called for local tracks
 pub(super) fn set_muted(inner: &Arc<TrackInner>, track: &Track, muted: bool) {
-    let info = inner.info.read();
-    if info.muted == muted {
-        return;
+    {
+        let held = inner.switching.lock();
+        let changes = inner.info.read().muted != muted;
+        // Muting is always said to the track, whatever switched it on in the meantime. Unmuting one
+        // that is not muted is not: somebody else may have switched it off.
+        if muted || changes {
+            inner.rtc_track.set_enabled(!muted && !*held);
+        }
+        if !changes {
+            return;
+        }
+        inner.info.write().muted = muted;
     }
-    drop(info);
-
-    if muted {
-        inner.rtc_track.set_enabled(false);
-    } else {
-        inner.rtc_track.set_enabled(true);
-    }
-
-    inner.info.write().muted = muted;
 
     if muted {
         if let Some(on_mute) = inner.events.lock().muted.as_ref() {
@@ -228,6 +244,27 @@ pub(super) fn set_muted(inner: &Arc<TrackInner>, track: &Track, muted: bool) {
         }
     } else if let Some(on_unmute) = inner.events.lock().unmuted.as_ref() {
         on_unmute(track.clone());
+    }
+}
+
+/// Switches a local track on, unless it is muted or held: only what began that ends it.
+pub(super) fn enable_unless_muted(inner: &TrackInner) {
+    let held = inner.switching.lock();
+    if !*held && !inner.info.read().muted {
+        inner.rtc_track.set_enabled(true);
+    }
+}
+
+/// Keeps a local track off whatever is said to it, until it is let go again.
+///
+/// A track that is to be encrypted gets its cryptor only after its sender, and an offer that is
+/// under way for another track may have the sender sending before that. Then it is silent and black
+/// instead of in the clear.
+pub(super) fn hold(inner: &TrackInner, hold: bool) {
+    let mut held = inner.switching.lock();
+    *held = hold;
+    if hold {
+        inner.rtc_track.set_enabled(false);
     }
 }
 
@@ -239,4 +276,39 @@ pub(super) fn update_info(inner: &Arc<TrackInner>, _track: &Track, new_info: pro
     info.sid = new_info.sid.clone().try_into().unwrap();
     info.audio_features =
         new_info.audio_features().into_iter().map(|item| item.try_into().unwrap()).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use libwebrtc::audio_source::{native::NativeAudioSource, AudioSourceOptions};
+
+    use super::*;
+
+    fn track() -> LocalAudioTrack {
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        LocalAudioTrack::create_audio_track("audio", RtcAudioSource::Native(source))
+    }
+
+    /// Until a track has its cryptor nothing may switch it on, and then it is as it was meant to be.
+    #[test]
+    fn a_held_track_stays_off() {
+        let track = track();
+        track.hold(true);
+        track.enable();
+        assert!(!track.is_enabled());
+        track.mute();
+        track.unmute();
+        assert!(!track.is_enabled());
+        track.hold(false);
+        track.enable();
+        assert!(track.is_enabled());
+
+        track.hold(true);
+        track.mute();
+        track.hold(false);
+        track.enable();
+        assert!(!track.is_enabled(), "it was muted meanwhile");
+        track.unmute();
+        assert!(track.is_enabled());
+    }
 }
