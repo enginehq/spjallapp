@@ -13,7 +13,7 @@ use crate::call::{self, CallAsk, DeviceKind, MyLink};
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{icons, settings};
+use crate::{icons, settings, welcome};
 
 pub fn view(
     s: &Window,
@@ -52,6 +52,7 @@ pub fn view(
                 settings::view(s, look, me, server, wide, over);
             }
         }
+        Some(Sheet::Welcome) => welcome::view(s, look, wide, over),
         Some(Sheet::EnterKey) => enter_key(s, look, wide, over),
         Some(Sheet::RemoveDevice(device)) => {
             let id = device.id.to_string();

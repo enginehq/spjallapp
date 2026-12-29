@@ -36,8 +36,6 @@ pub struct Told {
     pub read: Vec<About>,
     /// How many chats have something unread, when that has changed.
     pub waiting: Option<u32>,
-    /// Somebody has just signed in: the time to ask whether notices are wanted.
-    pub ask: bool,
 }
 
 /// What a notice is about. A newer one about the same takes its place.
@@ -99,7 +97,7 @@ impl Notices {
                 ..Told::default()
             };
         }
-        let mut told = Told { ask: self.waiting.is_none(), ..Told::default() };
+        let mut told = Told::default();
         let mut waiting = 0;
         for chat in view.chats.iter() {
             let invited = matches!(chat.standing, Standing::Invited { .. });
@@ -241,7 +239,7 @@ mod tests {
     fn quiet() -> Seen {
         let mut seen = Seen(Notices::default());
         let told = seen.look(&view(vec![chat("a", Kind::Private, 0, NOW - 9)]), false);
-        assert!(told.ask && told.new.is_empty());
+        assert!(told.new.is_empty());
         seen.settle();
         seen
     }
@@ -254,7 +252,6 @@ mod tests {
         assert_eq!(told.new.len(), 1);
         assert_eq!(told.new[0].text, "Hello");
         assert_eq!(told.waiting, Some(1));
-        assert!(!told.ask);
         assert!(seen.look(&unread, false).is_empty());
         let told = seen.look(&view(vec![chat("a", Kind::Private, 0, NOW)]), true);
         assert_eq!(told.read, [About::Messages("a".into())]);

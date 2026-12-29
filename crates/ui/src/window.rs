@@ -14,6 +14,7 @@ use spjalla_model::*;
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::pictures::Pictures;
 use crate::style;
+use crate::welcome::{AllowAsk, May, Need};
 use crate::words::Lang;
 
 const TYPED: WakeKey = WakeKey::new(1);
@@ -32,6 +33,11 @@ pub struct Window {
     pub(crate) view: View,
     send: Box<dyn Fn(Ask)>,
     send_call: Box<dyn Fn(CallAsk)>,
+    send_allow: Box<dyn Fn(AllowAsk)>,
+    /// What the system asks about. Nothing where it does not.
+    pub(crate) needs: Vec<(Need, May)>,
+    /// They are to be shown as soon as there is a moment for it.
+    greet: bool,
     pub(crate) theme: KitTheme,
     lang: Option<Lang>,
     pub(crate) calls: Calls,
@@ -134,6 +140,8 @@ pub enum Sheet {
     AddPeople,
     Rename,
     Settings,
+    /// What the system lets us use.
+    Welcome,
     EnterKey,
     /// With my password: what cannot be done by whoever finds the window open.
     RemoveDevice(MyDevice),
@@ -233,6 +241,9 @@ impl Window {
             view: View::default(),
             send: Box::new(send),
             send_call: Box::new(|_| ()),
+            send_allow: Box::new(|_| ()),
+            needs: Vec::new(),
+            greet: false,
             theme: style::theme(),
             lang: None,
             calls: Calls::default(),
@@ -289,6 +300,12 @@ impl Window {
     /// Where what is asked of a call goes. Without this, it goes nowhere.
     pub fn on_call(mut self, send: impl Fn(CallAsk) + 'static) -> Self {
         self.send_call = Box::new(send);
+        self
+    }
+
+    /// Where what is asked of the system's permissions goes.
+    pub fn on_allow(mut self, send: impl Fn(AllowAsk) + 'static) -> Self {
+        self.send_allow = Box::new(send);
         self
     }
 
@@ -362,6 +379,26 @@ impl Window {
         (self.send_call)(ask);
     }
 
+    pub(crate) fn ask_allow(&self, ask: AllowAsk) {
+        (self.send_allow)(ask);
+    }
+
+    /// What the system lets us use now. To `greet` is to show it by itself: the first time, and when
+    /// somebody comes back from the system's settings to an app that had to start again.
+    pub fn set_needs(&mut self, needs: Vec<(Need, May)>, greet: bool) {
+        self.needs = needs;
+        self.greet |= greet && !self.needs.is_empty();
+        self.greet_now();
+    }
+
+    fn greet_now(&mut self) {
+        let free = self.sheet.is_none() && self.calls.current.is_none();
+        if self.greet && free && matches!(self.view.stage, Stage::Ready { .. }) {
+            self.greet = false;
+            self.show(Sheet::Welcome);
+        }
+    }
+
     /// The calls there are now.
     pub fn set_calls(&mut self, calls: Calls) {
         self.call_big &= calls.current.is_some();
@@ -385,6 +422,7 @@ impl Window {
             }
             self.show_link_call();
         }
+        self.greet_now();
         self.look_at_lines();
     }
 
@@ -437,6 +475,7 @@ impl Window {
         {
             self.leaving = Leaving::No;
         }
+        self.greet_now();
         self.name_draft();
         self.pictures.refresh(&self.view.media);
         self.want_faces();
@@ -449,6 +488,8 @@ impl Window {
         self.view = old.view;
         self.send = old.send;
         self.send_call = old.send_call;
+        self.send_allow = old.send_allow;
+        (self.needs, self.greet) = (old.needs, old.greet);
         self.on_look = old.on_look;
         self.reads_link = old.reads_link;
         self.on_secret = old.on_secret;
@@ -766,6 +807,8 @@ impl Window {
         if !active {
             self.keep_drafts();
         }
+        // Perhaps they were in the system's settings.
+        self.ask_allow(AllowAsk::Look);
         self.look_at_lines();
     }
 
@@ -1163,6 +1206,7 @@ impl Window {
                 self.form.name = field("")
             }
             Sheet::CallDevices => self.ask_call(CallAsk::FindDevices),
+            Sheet::Welcome => self.ask_allow(AllowAsk::Look),
             Sheet::Picture { media, .. } => {
                 self.zoom = ImageZoom::new();
                 if self.pictures.enlarge(media, &self.view.media) {
@@ -1180,7 +1224,9 @@ impl Window {
         if self.leaving == Leaving::Waiting {
             return;
         }
-        self.sheet = None;
+        if self.sheet.take() == Some(Sheet::Welcome) {
+            self.ask_allow(AllowAsk::Seen);
+        }
         self.tell_secret();
         self.find = None;
         self.form = Form::default();

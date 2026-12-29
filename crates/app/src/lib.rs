@@ -1,5 +1,6 @@
 //! Spjallapp: the windows and the chats put together. A library, as Android starts an app that way.
 
+mod allowed;
 mod calls;
 #[cfg(all(windows, not(debug_assertions)))]
 mod console;
@@ -19,7 +20,7 @@ mod words;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -33,6 +34,7 @@ use spjalla_model::{Ask, ChatId, NewAccount, Stage};
 use spjalla_ui::{Lang, Window, call as ui};
 use tokio::sync::Notify;
 
+use allowed::Allowed;
 use calls::{Calls, Tone};
 use devices::Chosen;
 use links::ByLink;
@@ -141,6 +143,7 @@ fn run(mut args: Args) -> Result<()> {
     }
     let _alone = alone(&home)?;
     let choice = home.join("devices");
+    let welcome = home.join("welcome");
 
     let lang = args
         .language
@@ -231,6 +234,8 @@ fn run(mut args: Args) -> Result<()> {
     }
 
     let read = Arc::new(Mutex::new(None));
+    // It is there before what answers it, which needs the window.
+    let allowed = Arc::new(OnceLock::<Allowed>::new());
     let window = Window::new({
         let (chat, meet) = (chat.clone(), meet.clone());
         let by_link = by_link.clone();
@@ -249,6 +254,14 @@ fn run(mut args: Args) -> Result<()> {
             ui::CallAsk::FindDevices => devices.find(),
             ui::CallAsk::Use(kind, device) => devices.choose(kind, device),
             ask => by_link.ask(ask),
+        }
+    })
+    .on_allow({
+        let allowed = allowed.clone();
+        move |ask| {
+            if let Some(allowed) = allowed.get() {
+                allowed.asked(ask);
+            }
         }
     })
     .reads_link(links::server)
@@ -298,8 +311,7 @@ fn run(mut args: Args) -> Result<()> {
     // An iPhone's Rune says it only this way, which takes nothing along.
     #[cfg(target_os = "ios")]
     let app = {
-        static TELLS: std::sync::OnceLock<(Arc<AtomicBool>, Arc<Notify>)> =
-            std::sync::OnceLock::new();
+        static TELLS: OnceLock<(Arc<AtomicBool>, Arc<Notify>)> = OnceLock::new();
         let _ = TELLS.set((focused.clone(), changed.clone()));
         app.on_focus(|window, on, _| {
             // At once: the view would hear of it with the next picture, and an app that was left
@@ -336,6 +348,13 @@ fn run(mut args: Args) -> Result<()> {
     };
 
     let handle = app.handle();
+    // Tests use nothing of the system's, so there is nothing to ask about.
+    if !args.made_up {
+        let handle = handle.clone();
+        let _ = allowed.set(Allowed::new(allowed::Real, welcome, move |needs, greet| {
+            handle.update(move |window, _| window.set_needs(needs, greet));
+        }));
+    }
     let tell = tell::start(&id, {
         let handle = handle.clone();
         move |id| {
@@ -422,7 +441,7 @@ pub fn sorry(error: &anyhow::Error) {
 }
 
 #[cfg(target_os = "android")]
-static BYE: std::sync::OnceLock<Box<dyn Fn(Duration) + Send + Sync>> = std::sync::OnceLock::new();
+static BYE: OnceLock<Box<dyn Fn(Duration) + Send + Sync>> = OnceLock::new();
 
 /// Leaves the call and closes the chats, before the process ends. Blocks for a few seconds at the
 /// most: Android gives an app that is closed no longer.

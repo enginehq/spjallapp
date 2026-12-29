@@ -71,9 +71,6 @@ fn tell(
             }
         });
     }
-    if told.ask {
-        rune_notify::request_permission(|answer| log::info!("notices: {answer:?}"));
-    }
     for notice in told.new {
         let call = matches!(notice.about, About::Call(_));
         let urgency = if call { Urgency::Critical } else { Urgency::Normal };

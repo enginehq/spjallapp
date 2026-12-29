@@ -6,6 +6,7 @@ use rune::NativeSurface;
 use spjalla_model::*;
 
 use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, Shows, Tile};
+use crate::welcome::{May, Need};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window};
 
 /// For `AppSpec::scenes`.
@@ -97,6 +98,14 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     ("settings", |s| {
         s.set_view(view());
         s.show(Sheet::Settings);
+    }),
+    ("welcome", |s| {
+        s.set_view(view());
+        s.set_needs(needs([May::Yes, May::Unasked, May::No]), true);
+    }),
+    ("welcome-all", |s| {
+        s.set_view(view());
+        s.set_needs(needs([May::Yes; 3]), true);
     }),
     ("sign-out", |s| {
         s.set_view(view());
@@ -246,6 +255,15 @@ const LINK: &str = "https://spjalla.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBB
 static HOUSE: LazyLock<Arc<[u8]>> = LazyLock::new(|| house(800, 534).into());
 
 /// The made-up view, with its picture there.
+pub(crate) fn needs([microphone, camera, notices]: [May; 3]) -> Vec<(Need, May)> {
+    vec![
+        (Need::Microphone, microphone),
+        (Need::Camera, camera),
+        (Need::Notices, notices),
+        (Need::Screen, May::Yes),
+    ]
+}
+
 pub fn view() -> View {
     let mut view = made_up::view();
     view.media = Arc::new([(MediaId::from("house"), Media::Ready(HOUSE.clone()))].into());

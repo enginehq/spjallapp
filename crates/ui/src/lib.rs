@@ -30,6 +30,7 @@ mod style;
 mod tests;
 mod time;
 mod view;
+pub mod welcome;
 mod window;
 mod words;
 

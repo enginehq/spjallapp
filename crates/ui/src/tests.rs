@@ -8,6 +8,7 @@ use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 use spjalla_model::*;
 
 use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
+use crate::welcome::{AllowAsk, May, Need};
 use crate::window::{Sheet, Window};
 use crate::{Lang, scenes};
 
@@ -1373,4 +1374,51 @@ fn the_recovery_key_is_told_of_before_it_is_drawn() {
     window.show(Sheet::EnterKey);
     window.hide();
     assert_eq!(told.take(), [true, false]);
+}
+
+#[test]
+fn what_the_system_asks_about_is_shown_once_and_can_be_skipped() {
+    let asks = Rc::new(RefCell::new(vec![]));
+    let mut app = App::wide();
+    let to = asks.clone();
+    app.rt.update(|s, _| {
+        let window = std::mem::replace(s, Window::new(|_| ()));
+        *s = window.on_allow(move |ask| to.borrow_mut().push(ask));
+    });
+    let some = scenes::needs([May::Unasked, May::Yes, May::No]);
+    // Not over the sign-in: the person has other things to do there.
+    let ready = app.rt.state.view.clone();
+    app.show(View::default());
+    app.rt.update(|s, _| s.set_needs(some.clone(), true));
+    app.wait(0.3);
+    assert!(app.rt.find("go-on").is_none());
+    app.show(ready);
+    app.press("need-microphone-allow");
+    app.press("need-notices-settings");
+    assert!(app.rt.find("need-camera-allow").is_none() && app.rt.find("need-camera").is_some());
+    let asked = asks.take();
+    assert!(asked.contains(&AllowAsk::Allow(Need::Microphone)), "{asked:?}");
+    assert!(asked.contains(&AllowAsk::Settings(Need::Notices)), "{asked:?}");
+    app.press("go-on");
+    assert!(app.rt.find("go-on").is_none());
+    assert_eq!(asks.take(), [AllowAsk::Seen]);
+    // What is new later does not open it again.
+    app.rt.update(|s, _| s.set_needs(some, false));
+    app.wait(0.3);
+    assert!(app.rt.find("go-on").is_none());
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.3);
+    app.press("permissions");
+    assert!(app.rt.find("need-microphone-allow").is_some());
+}
+
+#[test]
+fn it_waits_until_a_call_is_over() {
+    let mut app = App::wide();
+    app.calls_are(scenes::by_link());
+    app.rt.update(|s, _| s.set_needs(scenes::needs([May::Yes; 3]), true));
+    app.wait(0.3);
+    assert!(app.rt.find("go-on").is_none());
+    app.calls_are(Calls::default());
+    assert!(app.rt.find("go-on").is_some());
 }

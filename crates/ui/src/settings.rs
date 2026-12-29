@@ -66,15 +66,23 @@ pub fn view(s: &Window, look: &Look, me: &Person, server: &str, width: f32, over
         )
         .children(devices(s, look))
         .child(look.line())
-        // A phone has its own ways to choose.
-        .children((!look.touch).then(|| {
-            row().w_full().child(
+        .children((!look.touch || !s.needs.is_empty()).then(|| {
+            // A phone has its own ways to choose.
+            let devices = (!look.touch).then(|| {
                 look.button(w.call_devices)
                     .icon(&icons::SETTINGS)
                     .on_press(|s: &mut Window| s.show(Sheet::CallDevices))
                     .build(k)
-                    .key("call-devices"),
-            )
+                    .key("call-devices")
+            });
+            let permissions = (!s.needs.is_empty()).then(|| {
+                look.button(w.permissions)
+                    .icon(&icons::SHIELD_CHECK)
+                    .on_press(|s: &mut Window| s.show(Sheet::Welcome))
+                    .build(k)
+                    .key("permissions")
+            });
+            row().w_full().flex_wrap().gap(8.0).children(devices).children(permissions)
         }))
         .child(
             row()
