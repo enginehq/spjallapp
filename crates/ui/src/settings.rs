@@ -1,7 +1,7 @@
 //! My name and picture, and how well my messages are protected.
 
 use rune::{El, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use spjalla_model::{Ask, Backup, Device, Person};
 
 use crate::icons;
@@ -27,87 +27,63 @@ pub fn view(s: &Window, look: &Look, me: &Person, server: &str, width: f32, over
         .build(k)
         .key("my-name");
     let title = w.change_picture;
-    let who = row().w_full().gap(16.0).items_center().child(look.person(s, me, 64.0)).child(
-        col()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(6.0)
-            .child(look.small(&*me.id.0).truncate_middle())
-            .child(
-                row().child(
-                    look.button(title)
-                        .control_size(rune_kit::ControlSize::Small)
-                        .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_my_picture(title, tx))
-                        .build(k)
-                        .key("my-picture"),
-                ),
-            ),
-    );
-    let save = look.primary(w.save).disabled(!changed).on_press(call_me).build(k).key("save-name");
-    let name = look.labelled(
-        w.your_name,
-        row().w_full().gap(8.0).child(name.grow(1.0).shrink().min_w(0.0)).child(save),
-    );
+    let who = col()
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .child(look.person(s, me, if look.phone { 88.0 } else { 72.0 }))
+        .child(
+            look.button(title)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_my_picture(title, tx))
+                .build(k)
+                .key("my-picture"),
+        );
+    // Nothing to press until there is something to save.
+    let save = changed.then(|| look.primary(w.save).on_press(call_me).build(k).key("save-name"));
+    let name = look
+        .labelled(
+            w.your_name,
+            row().w_full().gap(8.0).child(name.grow(1.0).shrink().min_w(0.0)).children(save),
+        )
+        .child(look.small(&*me.id.0).truncate_middle());
 
+    // A phone has its own ways to choose.
+    let devices_of_calls = (!look.touch).then(|| {
+        look.leads(&icons::MIC, w.call_devices, false, |s| s.show(Sheet::CallDevices))
+            .key("call-devices")
+    });
+    let permissions = (!s.needs.is_empty()).then(|| {
+        look.leads(&icons::SHIELD_CHECK, w.permissions, false, |s| s.show(Sheet::Welcome))
+            .key("permissions")
+    });
+    let password = look
+        .leads(&icons::LOCK, w.change_password, false, |s| s.show(Sheet::ChangePassword))
+        .key("change-password");
+    let more = [devices_of_calls, permissions, Some(password)];
+    let leave =
+        look.leads(&icons::LEAVE, w.sign_out, true, |s| s.show(Sheet::SignOut)).key("sign-out");
+
+    let safety = look.group([device(s, look), backup(s, look)]);
     let body = col()
         .w_full()
-        .gap(16.0)
-        .child(who)
-        .child(name)
-        .child(look.line())
-        .child(
-            col()
-                .w_full()
-                .gap(10.0)
-                .child(look.section(w.safety))
-                .child(device(s, look))
-                .child(backup(s, look)),
-        )
+        .gap(24.0)
+        .child(col().w_full().gap(12.0).child(who).child(name))
+        .child(part(look, w.safety, safety))
         .children(devices(s, look))
-        .child(look.line())
-        .children((!look.touch || !s.needs.is_empty()).then(|| {
-            // A phone has its own ways to choose.
-            let devices = (!look.touch).then(|| {
-                look.button(w.call_devices)
-                    .icon(&icons::SETTINGS)
-                    .on_press(|s: &mut Window| s.show(Sheet::CallDevices))
-                    .build(k)
-                    .key("call-devices")
-            });
-            let permissions = (!s.needs.is_empty()).then(|| {
-                look.button(w.permissions)
-                    .icon(&icons::SHIELD_CHECK)
-                    .on_press(|s: &mut Window| s.show(Sheet::Welcome))
-                    .build(k)
-                    .key("permissions")
-            });
-            row().w_full().flex_wrap().gap(8.0).children(devices).children(permissions)
-        }))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(look.small(server).truncate().grow(1.0).shrink())
-                .child(
-                    look.button(w.change_password)
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut Window| s.show(Sheet::ChangePassword))
-                        .build(k)
-                        .key("change-password"),
-                )
-                .child(
-                    look.quiet_danger(w.sign_out)
-                        .icon(&icons::LEAVE)
-                        .on_press(|s: &mut Window| s.show(Sheet::SignOut))
-                        .build(k)
-                        .key("sign-out"),
-                ),
-        );
+        .child(look.group(more.into_iter().flatten()))
+        .child(look.group([leave]))
+        .child(row().w_full().justify_center().child(look.small(server).truncate().shrink()));
     look.sheet("settings", w.settings, width.min(460.0), Some(Window::hide))
+        .page()
         .child(body)
         .build(k, over);
+}
+
+/// A group with its name above it.
+fn part(look: &Look, name: &str, group: El) -> El {
+    col().w_full().gap(8.0).child(look.section(name)).child(group)
 }
 
 /// A thing that is well, or not, with what to do about it.
@@ -126,26 +102,21 @@ fn state(
     };
     let buttons = buttons
         .into_iter()
-        .map(|(key, b)| b.control_size(rune_kit::ControlSize::Small).build(&look.k).key(key));
-    let mut words = col()
+        .map(|(key, b)| b.control_size(ControlSize::Small).build(&look.k).key(key));
+    let mut about = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .gap(2.0)
-        .child(look.strong(title))
-        .child(look.quiet(words).wrap());
+        .child(look.body(title))
+        .child(look.small(words).wrap());
     if buttons.len() > 0 {
-        words = words.child(row().flex_wrap().gap(8.0).pt(6.0).children(buttons));
+        about = about.child(row().w_full().flex_wrap().gap(8.0).pt(8.0).children(buttons));
     }
-    row()
-        .w_full()
-        .padding(12.0)
-        .gap(12.0)
+    look.row()
         .items_start()
-        .radius(look.k.radius.lg)
-        .fill(look.bubble(false))
-        .child(look.icon(icon, 20.0, color).a11y_hidden())
-        .child(words)
+        .child(look.icon(icon, look.k.text_size(20.0), color).a11y_hidden())
+        .child(about)
 }
 
 fn device(s: &Window, look: &Look) -> El {
@@ -185,7 +156,7 @@ fn devices(s: &Window, look: &Look) -> Option<El> {
         if !device.confirmed {
             about.push(w.device_not_confirmed.to_string());
         }
-        let line = row().role("listitem").w_full().gap(12.0).items_center().child(
+        let line = look.row().role("listitem").child(
             col()
                 .grow(1.0)
                 .shrink()
@@ -199,15 +170,13 @@ fn devices(s: &Window, look: &Look) -> Option<El> {
         let removed = device.clone();
         line.child(
             look.quiet_danger(w.device_remove)
-                .control_size(rune_kit::ControlSize::Small)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut Window| s.show(Sheet::RemoveDevice(removed.clone())))
                 .build(k)
                 .key(format!("remove-device-{i}")),
         )
     });
-    (rows.len() > 0).then(|| {
-        col().w_full().gap(10.0).role("list").child(look.section(w.devices)).children(rows)
-    })
+    (rows.len() > 0).then(|| part(look, w.devices, look.group(rows).role("list")))
 }
 
 fn backup(s: &Window, look: &Look) -> El {

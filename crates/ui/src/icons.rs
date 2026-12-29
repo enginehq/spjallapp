@@ -10,6 +10,7 @@ macro_rules! icons {
 
 icons! {
     BACK "back" r#"<path d="M12 4.5L6.5 10L12 15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    FORWARD "forward" r#"<path d="M8 4.5L13.5 10L8 15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#;
     CLOSE "close" r#"<path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     PLUS "plus" r#"<path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     SEARCH "search" r#"<circle cx="9" cy="9" r="5" stroke="currentColor" stroke-width="1.5"/><path d="M12.8 12.8L16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;

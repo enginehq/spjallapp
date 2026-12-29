@@ -2,6 +2,7 @@
 //! signed in, can be put away with nothing allowed, and is in the settings after that.
 
 use rune::{Color, El, col, el, row};
+use rune_kit::ControlSize;
 
 use crate::icons;
 use crate::style::Look;
@@ -42,16 +43,16 @@ pub fn view(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     let (k, w) = (&look.k, look.w);
     let all = s.needs.iter().all(|(_, may)| *may == May::Yes);
     let rows = s.needs.iter().map(|(need, may)| line(look, *need, *may));
-    let go = look.primary(w.go_on).on_press(|s: &mut Window| s.hide()).build(k).key("go-on");
-    look.sheet("welcome", w.welcome, wide.min(460.0), Some(Window::hide))
+    let go = look.primary(w.go_on).on_press(|s: &mut Window| s.back()).build(k).key("go-on");
+    look.sheet("welcome", w.welcome, wide.min(460.0), Some(Window::back))
         .child(
             col()
                 .w_full()
                 .gap(16.0)
                 .child(look.quiet(if all { w.all_allowed } else { w.welcome_help }).wrap())
-                .child(col().w_full().gap(8.0).role("list").children(rows)),
+                .child(look.group(rows).role("list")),
         )
-        .child(look.buttons([go]))
+        .buttons([go])
         .build(k, over);
 }
 
@@ -72,34 +73,32 @@ fn line(look: &Look, need: Need, may: May) -> El {
         }
         May::Unasked => look
             .button(w.allow)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut Window| s.ask_allow(AllowAsk::Allow(need)))
             .build(k)
             .key(format!("{key}-allow")),
         May::No => look
             .button(w.open_settings)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut Window| s.ask_allow(AllowAsk::Settings(need)))
             .build(k)
             .key(format!("{key}-settings")),
     };
-    let help = if may == May::No { look.quiet(w.not_allowed) } else { look.quiet(help) };
-    row()
+    let help = if may == May::No { w.not_allowed } else { help };
+    let about = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(2.0)
+        .child(look.body(title))
+        .child(look.small(help).wrap());
+    // The longest of them takes the room of the words on a phone.
+    let (under, beside) =
+        if look.phone && may == May::No { (Some(what), None) } else { (None, Some(what)) };
+    look.row()
         .key(key)
         .role("listitem")
-        .w_full()
-        .padding(12.0)
-        .gap(12.0)
-        .items_center()
-        .radius(k.radius.lg)
-        .fill(look.bubble(false))
-        .child(look.icon(icon, 22.0, k.c.icon_muted).a11y_hidden())
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(2.0)
-                .child(look.strong(title))
-                .child(help.wrap()),
-        )
-        .child(what)
+        .child(look.icon(icon, k.text_size(22.0), k.c.icon_muted).a11y_hidden())
+        .child(about.children(under.map(|button| row().pt(6.0).child(button))))
+        .children(beside)
 }

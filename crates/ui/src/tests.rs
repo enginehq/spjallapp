@@ -1157,7 +1157,7 @@ fn a_phone_keeps_clear_of_its_edges_and_has_room_for_fingers() {
             .unwrap_or_else(|| panic!("no {key}"))
             .rect
     };
-    for key in ["back", "call", "details-button", "attach", "emoji-button", "send"] {
+    for key in ["back", "call", "video-call", "attach", "emoji-button", "send"] {
         let [_, y, w, h] = rect(&app, key);
         assert!(w > 43.5 && h > 43.5, "{key} is {w} by {h}");
         assert!(y >= 59.0 && y + h <= 844.0 - 34.0, "{key} is at {y}");
@@ -1260,19 +1260,6 @@ fn rect(app: &App, key: &str) -> [f32; 4] {
 }
 
 #[test]
-fn an_empty_field_on_a_phone_shows_how_to_paste_into_it() {
-    let mut app = phone((390.0, 844.0), [0.0; 4]);
-    app.rt.use_clipboard(&rune::clipboard::memory());
-    app.rt.update(|_, tx| tx.copy(" example.org:8450\n"));
-    app.show(View { stage: Stage::SignedOut { busy: false, why: None }, ..View::default() });
-    app.wait(0.3);
-    app.press("paste");
-    app.wait(0.3);
-    assert_eq!(app.rt.state.sign.server.text, "example.org:8450");
-    assert!(app.rt.find("paste").is_none());
-}
-
-#[test]
 fn a_chat_opens_on_a_phone_without_its_keyboard() {
     let open = |app: &mut App| {
         let id = app.rt.state.picked.clone().unwrap();
@@ -1350,12 +1337,51 @@ fn a_phone_has_its_own_ways_to_choose_in_a_call() {
 }
 
 #[test]
-fn a_tall_sheet_keeps_clear_of_a_phones_clock() {
-    let mut app = phone((390.0, 500.0), [59.0, 0.0, 34.0, 0.0]);
+fn what_stands_over_a_phone_keeps_clear_of_its_edges() {
+    let edges = [59.0, 0.0, 34.0, 0.0];
+    let mut app = phone((390.0, 700.0), edges);
+    app.rt.set_system_text_scale(1.65);
     app.rt.update(|s, _| s.show(Sheet::Settings));
-    app.wait(0.4);
-    let [_, y, _, height] = rect(&app, "settings-dialog");
-    assert!(y >= 59.0 && y + height <= 500.0 - 34.0, "{y} {height}");
+    app.wait(0.6);
+    let [x, y, w, h] = rect(&app, "settings-dialog");
+    assert!(x == 0.0 && y.abs() < 0.5 && (w, h) == (390.0, 700.0), "{y} {w} {h}");
+    assert!(rect(&app, "sheet-close")[1] >= 59.0);
+    // The question is under the thumb, as wide as the screen, and over the keyboard.
+    app.rt.update(|s, _| s.show(Sheet::ChangePassword));
+    for keyboard in [0.0, 300.0] {
+        app.rt.set_keyboard_inset(keyboard);
+        app.wait(0.6);
+        let [x, y, w, h] = rect(&app, "password-sheet-dialog");
+        assert!(x == 0.0 && w == 390.0 && y >= 59.0, "{x} {y} {w} {h}");
+        assert!((y + h - 700.0).abs() < 0.5, "{y} {h}");
+        let [_, y, _, h] = rect(&app, "body");
+        assert!(y + h <= 700.5);
+        if keyboard == 0.0 {
+            let [x, y, w, h] = rect(&app, "cancel");
+            assert!(x == 16.0 && w == 390.0 - 32.0, "{x} {w}");
+            assert!(y + h <= 700.0 - 34.0, "{y} {h}");
+        }
+    }
+}
+
+#[test]
+fn what_is_opened_from_the_settings_leads_back_to_them() {
+    for mut app in [App::wide(), phone((390.0, 844.0), [59.0, 0.0, 34.0, 0.0])] {
+        app.rt.update(|s, _| s.show(Sheet::Settings));
+        app.rt.update(|s, _| s.show(Sheet::ChangePassword));
+        app.wait(0.6);
+        app.rt.update(|s, _| s.form.name = rune::TextEdit::new("secret"));
+        app.press("cancel");
+        assert!(app.rt.state.sheet == Some(Sheet::Settings));
+        assert!(app.rt.state.form.name.text != "secret");
+        app.press("sheet-close");
+        assert!(app.rt.state.sheet.is_none());
+        // By itself it leads nowhere.
+        app.rt.update(|s, _| s.show(Sheet::ChangePassword));
+        app.wait(0.6);
+        app.press("cancel");
+        assert!(app.rt.state.sheet.is_none());
+    }
 }
 
 #[test]
@@ -1412,6 +1438,12 @@ fn what_the_system_asks_about_is_shown_once_and_can_be_skipped() {
     assert!(app.rt.find("go-on").is_none());
     app.rt.update(|s, _| s.show(Sheet::Settings));
     app.wait(0.3);
+    // They are far down.
+    for _ in 0..20 {
+        app.rt.wheel(540.0, 380.0, -120.0);
+        app.wait(0.02);
+    }
+    app.wait(0.5);
     app.press("permissions");
     assert!(app.rt.find("need-microphone-allow").is_some());
 }

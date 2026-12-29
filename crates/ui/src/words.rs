@@ -319,7 +319,6 @@ words! {
     making_link: "Making a link…", "Bý til hlekk…";
     copy_link: "Copy link", "Afrita hlekk";
     join_own: "Go into the call", "Fara í símtalið";
-    paste: "Paste", "Líma";
     welcome: "Welcome to Spjallapp", "Velkomin í Spjallapp";
     welcome_help: "Allow what you want to use. You can skip this and change it later in the settings.", "Leyfðu það sem þú vilt nota. Þú getur sleppt þessu og breytt því síðar í stillingum.";
     all_allowed: "Everything is ready.", "Allt er tilbúið.";
@@ -334,7 +333,7 @@ words! {
     not_allowed: "Turned off in the system’s settings.", "Slökkt í stillingum kerfisins.";
     open_settings: "Open settings", "Opna stillingar";
     go_on: "Continue", "Halda áfram";
-    paste_link: "Paste a link that you were sent", "Límdu inn hlekk sem þú fékkst";
+    paste_link: "Paste a link", "Límdu inn hlekk";
     not_a_link: "This is not a whole call link.", "Þetta er ekki heill símtalshlekkur.";
     end_links: "End all my links", "Loka öllum mínum hlekkjum";
     end_links_help: "Calls that are on with them end too.", "Símtöl sem eru í gangi með þeim enda líka.";

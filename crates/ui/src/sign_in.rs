@@ -15,7 +15,8 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
         .w_full()
         .h_full()
         .fill(look.k.c.bg_deep)
-        .child(el().w_full().h(TOP + edges.top).window_drag());
+        // Only a desktop has a titlebar.
+        .child(el().w_full().h(edges.top + if look.phone { 0.0 } else { TOP }).window_drag());
     let Stage::SignedOut { busy, why } = &s.view.stage else {
         let waiting = row()
             .gap(10.0)
@@ -25,7 +26,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
         return page.child(el().w_full().grow(1.0).center().pb(TOP).child(waiting));
     };
     let form = form(s, look, *busy, why.as_deref());
-    let form = form.w((width - 32.0 - edges.left - edges.right).min(380.0));
+    let form = form.w((width - 40.0 - edges.left - edges.right).min(380.0));
     page.child(
         col()
             .key("sign-in-page")
@@ -60,11 +61,7 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
             .autocapitalize(rune::Autocapitalize::None)
             .spellcheck(false)
     };
-    let mut server =
-        field(w.server, &sign.server, |s| &mut s.sign.server).placeholder("example.org");
-    if let Some(paste) = look.paste(&sign.server, |s| &mut s.sign.server).filter(|_| !busy) {
-        server = server.trailing(paste);
-    }
+    let server = field(w.server, &sign.server, |s| &mut s.sign.server).placeholder("example.org");
     let name =
         field(w.user_name, &sign.name, |s| &mut s.sign.name).autofill(rune::Autofill::Username);
     let reveal = sign.reveal;
@@ -97,11 +94,8 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
         .child(look.labelled(w.user_name, name.build(k).key("name")))
         .child(look.labelled(w.password, password.build(k).key("password")));
     if sign.create {
-        let mut invite = field(w.invite_code, &sign.invite, |s| &mut s.sign.invite)
+        let invite = field(w.invite_code, &sign.invite, |s| &mut s.sign.invite)
             .description(w.invite_code_help);
-        if let Some(paste) = look.paste(&sign.invite, |s| &mut s.sign.invite).filter(|_| !busy) {
-            invite = invite.trailing(paste);
-        }
         form = form.child(
             look.labelled(w.invite_code, invite.build(k).key("invite"))
                 .child(look.small(w.invite_code_help).wrap()),
@@ -154,7 +148,7 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
 /// The name, with two speech marks that lean on each other.
 pub fn mark(look: &Look) -> El {
     let c = look.k.c.text_accent;
-    let size = look.k.text_size(30.0);
+    let size = look.k.text_size(28.0);
     row()
         .items_center()
         .gap(10.0)

@@ -19,6 +19,7 @@ mod full;
 mod icons;
 mod line;
 mod list;
+mod panel;
 mod people;
 mod pictures;
 #[cfg(any(test, feature = "tooling"))]

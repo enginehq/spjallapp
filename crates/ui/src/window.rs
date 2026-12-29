@@ -42,6 +42,8 @@ pub struct Window {
     /// They are to be shown as soon as there is a moment for it.
     greet: bool,
     pub(crate) theme: KitTheme,
+    /// For pictures: whatever this is, it looks as it does on a phone.
+    pub(crate) as_phone: bool,
     lang: Option<Lang>,
     pub(crate) calls: Calls,
     /// The call fills the pane, and the chat under it is hidden.
@@ -65,6 +67,7 @@ pub struct Window {
     pub(crate) filter: TextEdit,
     pub(crate) details: bool,
     pub(crate) sheet: Option<Sheet>,
+    over_settings: bool,
     pub(crate) form: Form,
     pub(crate) sign: Sign,
     pub(crate) menu: Option<LineMenu>,
@@ -256,6 +259,7 @@ impl Window {
             needs: Vec::new(),
             greet: false,
             theme: style::theme(),
+            as_phone: false,
             lang: None,
             calls: Calls::default(),
             call_big: false,
@@ -272,6 +276,7 @@ impl Window {
             filter: TextEdit::default(),
             details: false,
             sheet: None,
+            over_settings: false,
             form: Form::default(),
             sign: Sign::default(),
             menu: None,
@@ -355,6 +360,12 @@ impl Window {
     /// Fills in the server on the sign-in screen.
     pub fn at_server(mut self, server: &str) -> Self {
         self.sign.server = TextEdit::new(server);
+        self
+    }
+
+    /// Look as on a phone, to take pictures of.
+    pub fn as_phone(mut self) -> Self {
+        (self.theme, self.as_phone) = (style::phone_theme(), true);
         self
     }
 
@@ -511,7 +522,7 @@ impl Window {
         self.reads_link = old.reads_link;
         self.on_secret = old.on_secret;
         self.secret = old.secret;
-        self.theme = old.theme;
+        (self.theme, self.as_phone) = (old.theme, old.as_phone);
         self.lang = old.lang;
         self.active = old.active;
         self.looking_at = old.looking_at;
@@ -1235,9 +1246,27 @@ impl Window {
             }
             _ => (),
         }
+        let settings = self.sheet == Some(Sheet::Settings) || self.over_settings();
+        self.over_settings = settings && sheet != Sheet::Settings;
         self.sheet = Some(sheet);
         self.tell_secret();
         self.look_at_lines();
+    }
+
+    /// Whether the settings are to be there again after what is shown now.
+    pub(crate) fn over_settings(&self) -> bool {
+        self.over_settings && self.sheet.is_some()
+    }
+
+    /// Puts away what is shown, for what it was opened from.
+    pub(crate) fn back(&mut self) {
+        if !self.over_settings() {
+            return self.hide();
+        }
+        if self.sheet == Some(Sheet::Welcome) {
+            self.ask_allow(AllowAsk::Seen);
+        }
+        self.show(Sheet::Settings);
     }
 
     pub(crate) fn hide(&mut self) {

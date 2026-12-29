@@ -182,6 +182,10 @@ fn top(
             );
         }
     }
+    if look.phone {
+        // The name leads there, and has the room.
+        return bar;
+    }
     bar.child(
         look.icon_button(&icons::INFO, w.details)
             .pressed(s.details)

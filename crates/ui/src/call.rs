@@ -380,7 +380,7 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
         Shows::Screen(None) => place.center().child(look.icon(&icons::SCREEN, 32.0, ink.faint)),
         Shows::Voice | Shows::Camera(None) | Shows::WaitingForKey | Shows::Untrusted => {
             let face = look.person(s, &t.person, (w.min(h) * 0.4).clamp(28.0, 96.0));
-            let words = locked.filter(|_| h > 170.0).map(|locked| {
+            let words = locked.filter(|_| h > 170.0 && w > 170.0).map(|locked| {
                 row()
                     .gap(6.0)
                     .items_center()
@@ -631,7 +631,7 @@ pub(crate) fn ringing(s: &Window, look: &Look, top: f32, width: f32, over: &mut 
         .label(format!("{what}. {}", from.name))
         .live_region(LiveRegion::Assertive)
         .pin(None, Some(top + 12.0), Some(12.0), None)
-        .w((width - 24.0).min(340.0))
+        .w((width - 24.0).min(if look.phone { width } else { 340.0 }))
         .padding(16.0)
         .gap(16.0)
         .radius(k.radius.xl)

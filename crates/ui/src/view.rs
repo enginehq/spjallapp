@@ -26,16 +26,21 @@ pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     cx.with_kit(&s.theme, |cx| {
         let w = s.lang(cx.system_languages()).words();
         cx.focus_ring(2.0, 1.0, cx.kit().c.border_focus);
-        let look = Rc::new(Look::new(cx, w));
-        whole(s, cx, &look)
+        let safe = if s.as_phone { [59.0, 0.0, 34.0, 0.0] } else { cx.safe_area() };
+        let look = Rc::new(Look::new(cx, w, safe));
+        whole(s, cx, &look, safe)
     })
 }
 
-fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
+fn whole(
+    s: &Window,
+    cx: &mut Cx<Window>,
+    look: &Rc<Look>,
+    [top, right, bottom, left]: [f32; 4],
+) -> El {
     let c = &look.k.c;
     let (width, height) = cx.window_size();
-    let [top, right, bottom, left] = cx.safe_area();
-    let chrome = cx.chrome_insets();
+    let chrome = if s.as_phone { Default::default() } else { cx.chrome_insets() };
     let edges = Edges {
         top,
         right,
@@ -102,7 +107,7 @@ fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
     let sheet = over.len() + 1;
     sheets::view(s, cx, look, (width, height), &mut over);
     // A tall one keeps clear of a phone's clock and camera. What comes first is the shade behind it.
-    if look.touch && sheet < over.len() {
+    if look.touch && !look.phone && sheet < over.len() {
         let layer = over.remove(sheet).pt(edges.top.max(16.0)).pb(edges.bottom.max(16.0));
         over.insert(sheet, layer);
     }

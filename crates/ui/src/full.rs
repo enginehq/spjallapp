@@ -220,7 +220,7 @@ fn video(look: &Look, tile: &Tile, (w, h): (f32, f32)) -> El {
 /// What is in a window of its own.
 pub(crate) fn video_window(s: &Window, cx: &mut Cx<Window>) -> El {
     cx.with_kit(&s.theme, |cx| {
-        let look = Look::new(cx, s.lang(cx.system_languages()).words());
+        let look = Look::new(cx, s.lang(cx.system_languages()).words(), [0.0; 4]);
         let size = cx.window_size();
         let tiles = s.calls.current.as_ref().map_or(&[][..], |call| &call.tiles);
         let id = cx.window_key().and_then(|key| key.strip_prefix(VIDEO));

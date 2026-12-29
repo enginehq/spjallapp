@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Dialog, Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextInput,
+    Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextInput,
 };
 use spjalla_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
 
 use crate::call::{self, CallAsk, DeviceKind, MyLink};
+use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
@@ -28,6 +29,13 @@ pub fn view(
     if s.sheet == Some(Sheet::SignOut) && s.leaving == Leaving::Waiting {
         return signing_out(s, look, wide, over);
     }
+    // What was opened from the settings stands over them where they are a page.
+    if look.phone
+        && (s.over_settings() || s.sheet == Some(Sheet::Settings))
+        && let Stage::Ready { me, server } = &s.view.stage
+    {
+        settings::view(s, look, me, server, wide, over);
+    }
     // These come by themselves, and what was open is there again after them.
     if let Some(key) = &s.view.safety.new_key {
         return new_key(look, key, wide, over);
@@ -38,15 +46,23 @@ pub fn view(
     if let Some(checking) = &s.view.safety.checking {
         return checks(s, look, checking, wide, over);
     }
-    let list = (height - 300.0).clamp(120.0, 320.0);
+    // A page has room for more people than a dialog.
+    let list = if look.phone {
+        (height - look.high - look.low - look.top - 180.0).max(120.0)
+    } else {
+        (height - 300.0).clamp(120.0, 320.0)
+    };
     let here = s.open().map(|open| open.id.clone());
     match &s.sheet {
         None => (),
         Some(Sheet::NewChat { group }) => new_chat(s, look, *group, wide, list, over),
         Some(Sheet::AddPeople) => dialog("add-people-sheet", w.add_people, wide, look)
+            .page()
             .child(finder(s, look, Pick::Invite, list))
             .build(&look.k, over),
         Some(Sheet::Rename) => rename(s, look, wide, over),
+        // It is there already.
+        Some(Sheet::Settings) if look.phone => (),
         Some(Sheet::Settings) => {
             if let Stage::Ready { me, server } = &s.view.stage {
                 settings::view(s, look, me, server, wide, over);
@@ -107,12 +123,12 @@ pub fn view(
     }
 }
 
-fn dialog(key: &str, title: &str, wide: f32, look: &Look) -> Dialog {
-    look.sheet(key, title, wide.min(420.0), Some(Window::hide))
+fn dialog<'a>(key: &str, title: &str, wide: f32, look: &'a Look) -> Panel<'a> {
+    look.sheet(key, title, wide.min(420.0), Some(Window::back))
 }
 
 fn cancel(look: &Look) -> El {
-    look.button(look.w.cancel).on_press(|s: &mut Window| s.hide()).build(&look.k).key("cancel")
+    look.button(look.w.cancel).on_press(|s: &mut Window| s.back()).build(&look.k).key("cancel")
 }
 
 fn confirm(
@@ -132,10 +148,10 @@ fn confirm(
         })
         .build(&look.k)
         .key("yes");
-    look.sheet("confirm", title, wide.min(380.0), Some(Window::hide))
+    look.sheet("confirm", title, wide.min(380.0), Some(Window::back))
         .role("alertdialog")
         .child(look.quiet(help).wrap())
-        .child(look.buttons([cancel(look), yes]))
+        .buttons([cancel(look), yes])
         .build(&look.k, over);
 }
 
@@ -149,6 +165,7 @@ fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over
     let mut body = col().key("new-chat").w_full().gap(12.0).child(kinds);
     if !group {
         return dialog("new-chat-sheet", w.new_chat, wide, look)
+            .page()
             .child(body.child(finder(s, look, Pick::Talk, list)))
             .build(k, over);
     }
@@ -199,8 +216,9 @@ fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over
         .key("create-group");
     body = body.child(finder(s, look, Pick::Gather, (list - 60.0).max(110.0)));
     dialog("new-chat-sheet", w.new_chat, wide, look)
+        .page()
         .child(body)
-        .child(look.buttons([cancel(look), create]))
+        .buttons([cancel(look), create])
         .build(k, over);
 }
 
@@ -230,7 +248,7 @@ fn rename(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         .key("yes");
     dialog("rename-sheet", w.rename, wide, look)
         .child(name.w_full())
-        .child(look.buttons([cancel(look), save]))
+        .buttons([cancel(look), save])
         .build(k, over);
 }
 
@@ -309,18 +327,16 @@ fn call_link(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     }
     let pasted = s.pasted_link();
     let wrong = pasted.is_none() && !s.form.find.text.trim().is_empty();
-    let mut field = TextInput::new(&s.form.find)
+    let field = TextInput::new(&s.form.find)
         .label(w.paste_link)
         .placeholder(w.paste_link)
         .autocorrect(false)
         .spellcheck(false)
         .autocapitalize(rune::Autocapitalize::None)
         .on_edit(|s: &mut Window| &mut s.form.find)
-        .on_submit(|s: &mut Window, _| s.join_pasted());
-    if let Some(paste) = look.paste(&s.form.find, |s| &mut s.form.find) {
-        field = field.trailing(paste);
-    }
-    let field = field.build(k).key("paste-link");
+        .on_submit(|s: &mut Window, _| s.join_pasted())
+        .build(k)
+        .key("paste-link");
     let join = look
         .button(w.join)
         .disabled(pasted.is_none())
@@ -365,7 +381,7 @@ fn join_link(look: &Look, address: &Arc<str>, server: &str, wide: f32, over: &mu
         .on_press(move |s: &mut Window| s.join_link(&address))
         .build(&look.k)
         .key("yes");
-    look.sheet("join-link", w.join_ask, wide.min(380.0), Some(Window::hide))
+    look.sheet("join-link", w.join_ask, wide.min(380.0), Some(Window::back))
         .child(
             col()
                 .w_full()
@@ -373,7 +389,7 @@ fn join_link(look: &Look, address: &Arc<str>, server: &str, wide: f32, over: &mu
                 .child(look.strong(w.call_on(server)).truncate())
                 .child(look.quiet(w.join_help).wrap()),
         )
-        .child(look.buttons([cancel(look), yes]))
+        .buttons([cancel(look), yes])
         .build(&look.k, over);
 }
 
@@ -383,7 +399,7 @@ fn enter_key(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         let key = s.form.name.text.trim().to_string();
         if !key.is_empty() {
             s.ask(Ask::UseRecoveryKey(key));
-            s.hide();
+            s.back();
         }
     };
     let field = TextInput::new(&s.form.name)
@@ -410,7 +426,7 @@ fn enter_key(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
                 .child(look.quiet(w.backup_locked).wrap())
                 .child(field.w_full()),
         )
-        .child(look.buttons([cancel(look), unlock]))
+        .buttons([cancel(look), unlock])
         .build(k, over);
 }
 
@@ -465,7 +481,7 @@ fn with_password(
                 .child(look.quiet(help).wrap())
                 .child(look.labelled(w.password_needed, field)),
         )
-        .child(look.buttons([cancel(look), yes]))
+        .buttons([cancel(look), yes])
         .build(k, over);
 }
 
@@ -500,7 +516,7 @@ fn change_password(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
                 .child(look.labelled(w.password_now, now))
                 .child(look.labelled(w.password_new, new)),
         )
-        .child(look.buttons([cancel(look), save]))
+        .buttons([cancel(look), save])
         .build(k, over);
 }
 
@@ -543,7 +559,7 @@ fn new_key(look: &Look, key: &str, wide: f32, over: &mut Vec<El>) {
                     .child(shown.shrink()),
             ),
         )
-        .child(look.buttons([copy, written]))
+        .buttons([copy, written])
         .build(k, over);
 }
 
@@ -559,7 +575,7 @@ fn other_backup(look: &Look, name: &std::sync::Arc<str>, wide: f32, over: &mut V
     look.sheet("other-backup", w.other_backup, wide.min(480.0), Some(close))
         .role("alertdialog")
         .child(look.note(&icons::WARNING, w.other_backup_help, true))
-        .child(look.buttons([keep, replace]))
+        .buttons([keep, replace])
         .build(k, over);
 }
 
@@ -592,10 +608,10 @@ fn sign_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     let yes = if safe { look.danger(w.sign_out) } else { look.quiet_danger(w.sign_out_anyway) };
     let yes = yes.on_press(|s: &mut Window| s.sign_out(false)).build(k).key("yes");
     let first = first.map(|b| b.build(k).key("safe-first"));
-    look.sheet("sign-out-sheet", w.sign_out_ask, wide.min(480.0), Some(Window::hide))
+    look.sheet("sign-out-sheet", w.sign_out_ask, wide.min(480.0), Some(Window::back))
         .role("alertdialog")
         .child(col().w_full().gap(12.0).child(words).child(look.quiet(w.sign_out_drafts).wrap()))
-        .child(look.buttons([Some(cancel(look)), Some(yes), first].into_iter().flatten()))
+        .buttons([Some(cancel(look)), Some(yes), first].into_iter().flatten())
         .build(k, over);
 }
 
@@ -603,7 +619,7 @@ fn sign_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
 fn signing_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     let (k, w) = (&look.k, look.w);
     // What would be written while it waits would be lost.
-    let close = (s.leaving == Leaving::Behind).then_some(Window::hide as fn(&mut Window));
+    let close = (s.leaving == Leaving::Behind).then_some(Window::back as fn(&mut Window));
     let sheet =
         look.sheet("sign-out-sheet", w.sign_out_ask, wide.min(480.0), close).role("alertdialog");
     let sheet = if s.leaving == Leaving::Waiting {
@@ -620,11 +636,11 @@ fn signing_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         };
         let anyway = press(look.quiet_danger(w.sign_out_anyway), true).key("anyway");
         let again = press(look.primary(w.again), false).key("wait-again");
-        sheet.child(look.note(&icons::WARNING, w.sign_out_behind, true)).child(look.buttons([
+        sheet.child(look.note(&icons::WARNING, w.sign_out_behind, true)).buttons([
             cancel(look),
             anyway,
             again,
-        ]))
+        ])
     };
     sheet.build(k, over);
 }
@@ -707,7 +723,7 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
     )
     .click_outside(false)
     .child(body)
-    .child(look.buttons(buttons))
+    .buttons(buttons)
     .build(k, over);
 }
 

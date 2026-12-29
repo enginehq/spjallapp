@@ -5,7 +5,8 @@
 //! cargo run -p spjalla-ui --bin look --features tooling -- --snap out.png --scene chat --theme dark
 //! ```
 //!
-//! `SPJALLA_LANG=is` speaks Icelandic whatever the system does.
+//! `SPJALLA_LANG=is` speaks Icelandic whatever the system does. `SPJALLA_PHONE=1` looks as on a phone:
+//! with `--size 402x874`, and `--text-scale 1.65` for large letters.
 
 use std::sync::{Arc, mpsc};
 
@@ -24,6 +25,9 @@ fn main() {
         Ok("is") => window = window.speak(Lang::Is),
         Ok("en") => window = window.speak(Lang::En),
         _ => (),
+    }
+    if std::env::var_os("SPJALLA_PHONE").is_some() {
+        window = window.as_phone();
     }
     window.set_view(made_up::view());
 

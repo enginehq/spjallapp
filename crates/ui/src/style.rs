@@ -2,15 +2,16 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cx, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, oklch, row, text};
+use rune::{Color, Cx, El, Icon, TextStyle, col, el, icon, oklch, row, text};
 use rune_kit::{
-    Button, ButtonMetrics, ButtonSkin, ButtonVariant, BySize, ControlSize, Dialog, FieldMetrics,
-    IconButton, IconButtonMetrics, IconButtonVariant, Kit, KitCx, KitEnv, KitTheme, PaletteFocus,
-    PaletteSeed, Radius, TextAreaMetrics,
+    Button, ButtonMetrics, ButtonSkin, ButtonVariant, BySize, FieldMetrics, IconButton,
+    IconButtonMetrics, IconButtonVariant, Kit, KitCx, KitEnv, KitTheme, PaletteFocus, PaletteSeed,
+    Radius, TextAreaMetrics,
 };
 use spjalla_model::Person;
 
 use crate::icons;
+use crate::panel::Panel;
 use crate::time::Now;
 use crate::window::Window;
 use crate::words::Words;
@@ -23,9 +24,21 @@ pub const NARROW: f32 = 640.0;
 pub const ROOMY: f32 = 1000.0;
 pub const LIST: f32 = 304.0;
 pub const DETAILS: f32 = 304.0;
+/// The room at the sides of a row in a group.
+const ROW: f32 = 14.0;
 
 pub fn theme() -> KitTheme {
     KitTheme::new(kit)
+}
+
+/// As on a phone, whatever this is.
+pub fn phone_theme() -> KitTheme {
+    KitTheme::new(|env| {
+        let mut env = *env;
+        env.touch_controls = true;
+        kit(&env)
+    })
+    .with_touch_controls(true)
 }
 
 fn kit(env: &KitEnv) -> Kit {
@@ -60,37 +73,52 @@ fn kit(env: &KitEnv) -> Kit {
     k.c.warning.fg = if env.dark { c(0xEBC177) } else { c(0x7A5200) };
     k.c.warning.icon = k.c.warning.fg;
     k.c.warning.bg = if env.dark { c(0x33290F) } else { c(0xFBF0D6) };
-    k.radius = Radius { xs: 4.0, sm: 6.0, md: 9.0, lg: 12.0, xl: 16.0 };
-    k.ty.ui = TextStyle::new(14.0, 400.0).lh(20.0);
-    k.ty.ui_medium = TextStyle::new(14.0, 550.0).lh(20.0);
-    k.ty.ui_compact = TextStyle::new(14.0, 400.0).lh(20.0);
-    k.ty.small = TextStyle::new(12.0, 400.0).lh(16.0);
-    k.ty.small_medium = TextStyle::new(12.0, 550.0).lh(16.0);
-
-    // Fingers need 44 points; a mouse does not.
     let touch = env.touch_controls;
-    let tall = if touch { 44.0 } else { 34.0 };
+    // A phone is held closer than a screen stands, but its letters are read in passing.
+    let (ui, line, small, small_line) =
+        if touch { (16.0, 22.0, 13.0, 18.0) } else { (14.0, 20.0, 12.0, 16.0) };
+    k.radius = if touch {
+        Radius { xs: 4.0, sm: 6.0, md: 12.0, lg: 14.0, xl: 22.0 }
+    } else {
+        Radius { xs: 4.0, sm: 6.0, md: 9.0, lg: 12.0, xl: 16.0 }
+    };
+    k.ty.ui = TextStyle::new(ui, 400.0).lh(line);
+    k.ty.ui_medium = TextStyle::new(ui, 550.0).lh(line);
+    k.ty.ui_compact = TextStyle::new(ui, 400.0).lh(line);
+    k.ty.small = TextStyle::new(small, 400.0).lh(small_line);
+    k.ty.small_medium = TextStyle::new(small, 550.0).lh(small_line);
+
+    // Letters that are large already need not grow as much to be as large as asked for.
+    let scale = if touch && env.text_scale > 1.0 {
+        1.0 + (env.text_scale - 1.0) * 0.6
+    } else {
+        env.text_scale
+    };
+    // Fingers need 44 points; a mouse does not. What grows is the line in it, and not the room
+    // around that.
+    let around = |room: f32| line + room / scale.max(1.0);
+    let tall = if touch { around(26.0) } else { 34.0 };
+    let short = if touch { around(18.0) } else { 30.0 };
     let button =
         |height: f32| ButtonMetrics { height, padding_x: 14.0, radius: k.radius.md, icon: 20.0 };
     k.metrics.button = Some(BySize {
-        mini: ButtonMetrics { padding_x: 10.0, ..button(if touch { 40.0 } else { 26.0 }) },
-        small: ButtonMetrics { padding_x: 12.0, ..button(if touch { 40.0 } else { 30.0 }) },
+        mini: ButtonMetrics { padding_x: 10.0, ..button(if touch { short } else { 26.0 }) },
+        small: ButtonMetrics { padding_x: 12.0, ..button(short) },
         regular: button(tall),
-        large: button(if touch { 48.0 } else { 40.0 }),
-        extra_large: button(48.0),
+        large: button(if touch { around(30.0) } else { 40.0 }),
+        extra_large: button(if touch { around(30.0) } else { 48.0 }),
     });
     let square = |size| IconButtonMetrics { size, radius: k.radius.md, icon: 20.0 };
     k.metrics.icon_button = Some(BySize {
         mini: IconButtonMetrics { icon: 16.0, ..square(24.0) },
         small: IconButtonMetrics { icon: 18.0, ..square(if touch { 40.0 } else { 28.0 }) },
-        regular: square(tall),
+        regular: square(if touch { 44.0 } else { 34.0 }),
         large: square(if touch { 48.0 } else { 40.0 }),
         extra_large: square(48.0),
     });
     k.metrics.field = Some(FieldMetrics {
-        // The letters grow in it, and the room around them need not as much.
-        height: if touch { 26.0 + 20.0 / env.text_scale.max(1.0) } else { 38.0 },
-        padding_x: 12.0,
+        height: if touch { tall } else { 38.0 },
+        padding_x: if touch { 14.0 } else { 12.0 },
         ..FieldMetrics::kit(&k)
     });
     k.metrics.text_area =
@@ -99,8 +127,8 @@ fn kit(env: &KitEnv) -> Kit {
     if env.increased_contrast {
         k = k.increased_contrast();
     }
-    if env.text_scale != 1.0 {
-        k = k.with_text_scale(env.text_scale);
+    if scale != 1.0 {
+        k = k.with_text_scale(scale);
     }
     k.legible_text()
 }
@@ -111,27 +139,41 @@ pub struct Look {
     pub w: &'static Words,
     pub now: Now,
     pub touch: bool,
+    /// Fingers, and no room for one thing beside another.
+    pub phone: bool,
     /// The height of a pane's top bar: [`TOP`], or more where fingers are and letters are large.
     pub top: f32,
+    /// What the system needs at the top and at the bottom, where the keyboard may be.
+    pub high: f32,
+    pub low: f32,
+    pub window: (f32, f32),
+    /// Nothing is to move.
+    pub calm: bool,
 }
 
 impl Look {
-    pub fn new(cx: &Cx<Window>, w: &'static Words) -> Self {
-        let (k, touch) = (cx.kit(), cx.touch_controls());
+    pub fn new(cx: &Cx<Window>, w: &'static Words, [high, _, low, _]: [f32; 4]) -> Self {
+        let k = cx.kit();
+        let (touch, window) = (k.touch_controls(), cx.window_size());
         // Two lines of letters, and room around them. A titlebar is as high as the window says.
-        let top = if touch { TOP.max(k.text_size(36.0) + 20.0) } else { TOP };
+        let top = if touch { TOP.max(k.text_size(40.0) + 16.0) } else { TOP };
         Self {
             k,
             w,
             now: Now { at: cx.unix_ms().max(0) as u64, day_clock: cx.uses_24_hour_time() },
             touch,
+            phone: touch && window.0 < NARROW,
             top,
+            high,
+            low: low.max(cx.keyboard_inset()),
+            window,
+            calm: cx.is_reduced_motion(),
         }
     }
 
     /// Whether letters are so large that something has to make room for them.
     pub fn big(&self) -> bool {
-        self.touch && self.k.text_scale() > 1.3
+        self.touch && self.k.ty.ui.size > 18.5
     }
 
     pub fn body(&self, s: impl Into<String>) -> El {
@@ -151,7 +193,7 @@ impl Look {
     }
 
     pub fn title(&self, s: impl Into<String>) -> El {
-        let size = self.k.text_size(16.0);
+        let size = self.k.text_size(if self.touch { 18.0 } else { 16.0 });
         text(s.into()).font(TextStyle::new(size, 650.0).lh(size * 1.35)).color(self.k.c.text_base)
     }
 
@@ -188,23 +230,6 @@ impl Look {
 
     pub fn button(&self, label: &str) -> Button {
         Button::new(label).press_on_return(true)
-    }
-
-    /// For the end of a field that is mostly pasted into. With fingers the system offers to paste
-    /// only after a long hold, and an empty field gives no hint of it. Gone once there is text.
-    pub fn paste(&self, edit: &TextEdit, to: fn(&mut Window) -> &mut TextEdit) -> Option<El> {
-        (self.touch && edit.text.is_empty()).then(|| {
-            self.button(self.w.paste)
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |_: &mut Window, tx: &mut Tx| {
-                    tx.read_clipboard(move |s: &mut Window, content, _| {
-                        *to(s) = TextEdit::new(content.text().trim());
-                    });
-                })
-                .build(&self.k)
-                .key("paste")
-        })
     }
 
     pub fn primary(&self, label: &str) -> Button {
@@ -266,30 +291,62 @@ impl Look {
         title: &str,
         width: f32,
         close: Option<fn(&mut Window)>,
-    ) -> Dialog {
-        let mut top = row()
+    ) -> Panel<'_> {
+        Panel::new(self, key, title, width, close)
+    }
+
+    /// Rows that belong together, on one ground with lines between them.
+    pub fn group(&self, rows: impl IntoIterator<Item = El>) -> El {
+        let mut group = col()
             .w_full()
-            .min_h(34.0)
-            .pb(12.0)
-            .gap(8.0)
-            .items_center()
-            .child(self.title(title).wrap().grow(1.0).shrink().role("heading").level(2));
-        let mut sheet = Dialog::new(key, title)
-            .open(true)
-            .width(width)
-            .fit()
-            .header(false)
-            .body_padded(true)
-            // A small window has no room for all of it.
-            .body_scrollable(true)
-            .click_outside(close.is_some());
-        if let Some(close) = close {
-            let button =
-                self.icon_button(&icons::CLOSE, self.w.close).control_size(ControlSize::Small);
-            top = top.child(button.on_press(close).build(&self.k).key("sheet-close"));
-            sheet = sheet.on_close(close);
+            .radius(self.k.radius.lg)
+            .clip_rounded(self.k.radius.lg)
+            .fill(self.bubble(false));
+        for (i, row) in rows.into_iter().enumerate() {
+            if i > 0 {
+                group = group.child(el().w_full().pl(ROW).child(self.line()));
+            }
+            group = group.child(row);
         }
-        sheet.child(top)
+        group
+    }
+
+    /// A row of a group that leads somewhere.
+    pub fn leads(
+        &self,
+        i: &'static Icon,
+        label: &str,
+        bad: bool,
+        to: impl Fn(&mut Window) + 'static,
+    ) -> El {
+        let c = &self.k.c;
+        let (ink, tint) =
+            if bad { (c.danger.fg, c.danger.icon) } else { (c.text_base, c.icon_muted) };
+        let row = self
+            .row()
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .hover(c.hover)
+            .press(c.pressed)
+            .on_press(to)
+            .child(self.icon(i, self.k.text_size(20.0), tint).a11y_hidden())
+            .child(self.body(label).color(ink).wrap().grow(1.0).shrink().min_w(0.0));
+        if bad {
+            return row;
+        }
+        row.child(self.icon(&icons::FORWARD, self.k.text_size(16.0), c.icon_faint).a11y_hidden())
+    }
+
+    pub fn row(&self) -> El {
+        row()
+            .w_full()
+            .min_h(if self.touch { 52.0 } else { 44.0 })
+            .px(ROW)
+            .py(10.0)
+            .gap(12.0)
+            .items_center()
     }
 
     /// For what cannot be taken back, where it is not what is meant to be pressed.
@@ -300,8 +357,14 @@ impl Look {
             .skin_with(move |skin| skin.ink(c.fg).icon(c.icon))
     }
 
-    /// A row of buttons at the end of a dialog.
+    /// The buttons at the end of a dialog, with what is meant to be pressed last. Under a thumb they
+    /// are as wide as there is room, and that one is on top.
     pub fn buttons(&self, buttons: impl IntoIterator<Item = El>) -> El {
+        if self.phone {
+            let mut all: Vec<_> = buttons.into_iter().map(|button| button.w_full()).collect();
+            all.reverse();
+            return col().key("buttons").w_full().pt(20.0).gap(8.0).children(all);
+        }
         row().key("buttons").w_full().pt(20.0).gap(8.0).justify_end().flex_wrap().children(buttons)
     }
 
@@ -326,7 +389,7 @@ impl Look {
             .items_start()
             .radius(self.k.radius.md)
             .fill(c.bg)
-            .child(icon(i, 18.0).color(c.icon).mt(1.0).a11y_hidden())
+            .child(icon(i, self.k.text_size(18.0)).color(c.icon).mt(1.0).a11y_hidden())
             .child(
                 col()
                     .grow(1.0)
@@ -377,7 +440,12 @@ mod tests {
                 w: crate::words::Lang::En.words(),
                 now: Now { at: 0, day_clock: true },
                 touch: false,
+                phone: false,
                 top: TOP,
+                high: 0.0,
+                low: 0.0,
+                window: (1080.0, 760.0),
+                calm: false,
             };
             let c = &look.k.c;
             assert!(look.k.text_short_of_floor().is_empty());
