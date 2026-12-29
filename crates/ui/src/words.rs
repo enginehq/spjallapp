@@ -1,0 +1,424 @@
+//! Every word a person reads, in each language, so that none are scattered over the views.
+//!
+//! Icelandic bends names by their place in a sentence, which a program cannot do for a name it
+//! does not know. So a sentence with a name in it is built to need the plain form, or the name
+//! stands on its own beside the words.
+
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Is,
+}
+
+impl Lang {
+    /// The first language in the person's own order that we speak; English when there is none.
+    pub fn from_system(tags: &[String]) -> Self {
+        tags.iter()
+            .find_map(|tag| match tag.split(['-', '_']).next()? {
+                "is" => Some(Lang::Is),
+                "en" => Some(Lang::En),
+                _ => None,
+            })
+            .unwrap_or(Lang::En)
+    }
+
+    pub fn words(self) -> &'static Words {
+        match self {
+            Lang::En => &EN,
+            Lang::Is => &IS,
+        }
+    }
+}
+
+macro_rules! words {
+    ($($name:ident: $en:literal, $is:literal;)*) => {
+        pub struct Words {
+            pub lang: Lang,
+            pub weekdays: [&'static str; 7],
+            pub weekdays_short: [&'static str; 7],
+            pub months: [&'static str; 12],
+            $(pub $name: &'static str,)*
+        }
+
+        static EN: Words = Words {
+            lang: Lang::En,
+            weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+            weekdays_short: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            months: [
+                "January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December",
+            ],
+            $($name: $en,)*
+        };
+
+        static IS: Words = Words {
+            lang: Lang::Is,
+            weekdays: [
+                "mánudagur", "þriðjudagur", "miðvikudagur", "fimmtudagur", "föstudagur",
+                "laugardagur", "sunnudagur",
+            ],
+            weekdays_short: ["mán.", "þri.", "mið.", "fim.", "fös.", "lau.", "sun."],
+            months: [
+                "janúar", "febrúar", "mars", "apríl", "maí", "júní", "júlí", "ágúst",
+                "september", "október", "nóvember", "desember",
+            ],
+            $($name: $is,)*
+        };
+    };
+}
+
+words! {
+    today: "Today", "Í dag";
+    yesterday: "Yesterday", "Í gær";
+
+    // Anywhere
+    cancel: "Cancel", "Hætta við";
+    close: "Close", "Loka";
+    done: "Done", "Lokið";
+    save: "Save", "Vista";
+    delete: "Delete", "Eyða";
+    again: "Try again", "Reyna aftur";
+    back: "Back", "Til baka";
+    copy: "Copy", "Afrita";
+    you: "You", "Þú";
+
+    // Signing in
+    tagline: "Private chat and calls. Nobody else can listen in.", "Spjall og símtöl sem enginn annar kemst í.";
+    sign_in: "Sign in", "Skrá mig inn";
+    create_account: "Create account", "Stofna aðgang";
+    server: "Server", "Netþjónn";
+    user_name: "Username", "Notandanafn";
+    password: "Password", "Lykilorð";
+    show_password: "Show password", "Sýna lykilorð";
+    hide_password: "Hide password", "Fela lykilorð";
+    invite_code: "Invite code", "Boðskóði";
+    invite_code_help: "You get it from whoever runs the server.", "Þú færð hann hjá þeim sem sér um netþjóninn.";
+    no_account_yet: "New here?", "Ertu ekki með aðgang?";
+    have_account: "Already have an account?", "Ertu með aðgang?";
+    signing_in: "Signing in…", "Skrái þig inn…";
+    creating_account: "Creating your account…", "Stofna aðganginn…";
+    starting: "Starting…", "Ræsi…";
+
+    // The list
+    chats: "Chats", "Samtöl";
+    find_chat: "Find a chat", "Finna samtal";
+    new_chat: "New chat", "Nýtt samtal";
+    no_chats: "No chats yet", "Engin samtöl enn";
+    no_chats_help: "Start one with somebody you know.", "Byrjaðu samtal við einhvern sem þú þekkir.";
+    nothing_found: "Nothing found", "Ekkert fannst";
+    muted: "Notifications are off", "Slökkt á tilkynningum";
+    invitation: "Invitation", "Boð";
+    accept: "Accept", "Þiggja";
+    decline: "Decline", "Afþakka";
+    in_call: "Call in progress", "Símtal í gangi";
+    names_you: "Mentions you", "Minnst á þig";
+    settings: "Settings", "Stillingar";
+    choose_chat: "Choose a chat to read it here.", "Veldu samtal til að lesa það hér.";
+
+    // Connection
+    connecting: "Connecting…", "Tengist…";
+    offline: "No connection. Trying again…", "Ekkert samband. Reyni aftur…";
+
+    // A chat
+    details: "Details", "Nánar";
+    call: "Call", "Hringja";
+    opening: "Opening…", "Opna…";
+    encrypted: "End-to-end encrypted", "Dulkóðað enda á milli";
+    encrypted_help: "Only the people in this chat can read it. The server cannot.", "Aðeins fólkið í samtalinu getur lesið það. Netþjónninn getur það ekki.";
+    not_encrypted: "This chat is not encrypted. Whoever runs the server can read it.", "Þetta samtal er ekki dulkóðað. Sá sem rekur netþjóninn getur lesið það.";
+    beginning: "The chat begins here", "Hér hefst samtalið";
+    load_older: "Load older messages", "Sækja eldri skilaboð";
+    loading_older: "Loading older messages…", "Sæki eldri skilaboð…";
+    new: "New", "Nýtt";
+    to_newest: "To the newest message", "Að nýjustu skilaboðum";
+    messages: "Messages", "Skilaboð";
+    edited: "edited", "breytt";
+    sending: "Sending…", "Sendi…";
+    not_sent: "Not sent", "Ekki sent";
+    deleted: "Message deleted", "Skilaboðum eytt";
+    file: "File", "Skrá";
+    sound: "Voice message", "Hljóðskilaboð";
+    video: "Video", "Myndband";
+    picture: "Picture", "Mynd";
+    play_later: "Cannot be played here yet. Save it to play it.", "Ekki er hægt að spila þetta hér enn. Vistaðu skrána til að spila hana.";
+    zoom_in: "Zoom in", "Stækka";
+    zoom_out: "Zoom out", "Minnka";
+    zoom_fit: "Fit", "Passa í glugga";
+
+    // Writing
+    write: "Write a message…", "Skrifa skilaboð…";
+    caption: "Add a caption…", "Skrifa texta með…";
+    send: "Send", "Senda";
+    attach: "Attach files", "Hengja við skrár";
+    remove_file: "Remove", "Fjarlægja";
+    drop_here: "Drop to attach", "Slepptu til að hengja við";
+    pasted: "Pasted picture", "Mynd af klemmuspjaldi";
+    emoji: "Emoji", "Tjákn";
+    replying: "Reply", "Svar";
+    editing: "Editing your message", "Breyta skilaboðum";
+
+    // What can be done with a message
+    reply: "Reply", "Svara";
+    react: "React", "Bregðast við";
+    copy_text: "Copy text", "Afrita texta";
+    edit: "Edit", "Breyta";
+    save_as: "Save as…", "Vista sem…";
+    more: "More", "Meira";
+    delete_message: "Delete this message?", "Eyða þessum skilaboðum?";
+    delete_message_help: "It disappears for everyone in the chat.", "Þau hverfa hjá öllum í samtalinu.";
+
+    // New chats and people
+    private_chat: "Private chat", "Einkasamtal";
+    group: "Group", "Hópur";
+    find_people: "Name or @name:server", "Nafn eða @nafn:netþjónn";
+    find_people_help: "Search for somebody by name.", "Leitaðu að fólki eftir nafni.";
+    group_name: "Group name", "Heiti hópsins";
+    create_group: "Create group", "Stofna hóp";
+    searching: "Searching…", "Leita…";
+    add_people: "Add people", "Bæta við fólki";
+    add: "Add", "Bæta við";
+    added: "Already here", "Þegar í hópnum";
+
+    // Details
+    members: "Members", "Meðlimir";
+    admin: "Admin", "Stjórnandi";
+    invited: "Invited", "Boð sent";
+    checked: "Identity checked", "Auðkenni staðfest";
+    unchecked: "Identity not checked", "Auðkenni óstaðfest";
+    changed: "Identity has changed", "Auðkenni hefur breyst";
+    changed_help: "They started over on a new device, or somebody is pretending to be them. Ask them another way before you trust this.", "Annaðhvort byrjaði viðkomandi upp á nýtt eða einhver annar villir á sér heimildir. Spurðu eftir öðrum leiðum áður en þú treystir þessu.";
+    accept_change: "I know about this", "Ég veit af þessu";
+    check: "Check", "Staðfesta";
+    remove: "Remove from group", "Fjarlægja úr hópnum";
+    remove_ask: "Remove from the group?", "Fjarlægja úr hópnum?";
+    remove_yes: "Remove", "Fjarlægja";
+    remove_help: "New messages can no longer be read by this person.", "Viðkomandi getur ekki lengur lesið ný skilaboð.";
+    rename: "Rename", "Breyta heiti";
+    notifications: "Notifications", "Tilkynningar";
+    leave: "Leave chat", "Yfirgefa samtal";
+    leave_ask: "Leave this chat?", "Yfirgefa þetta samtal?";
+    leave_help: "You need a new invitation to come back.", "Þú þarft nýtt boð til að koma aftur.";
+    leave_yes: "Leave", "Yfirgefa";
+
+    // Settings
+    your_name: "Your name", "Nafnið þitt";
+    change_picture: "Change picture", "Skipta um mynd";
+    safety: "Safety", "Öryggi";
+    this_device: "This device", "Þetta tæki";
+    device_trusted: "Confirmed. Others can see that it is yours.", "Staðfest. Aðrir sjá að það er þitt.";
+    device_unconfirmed: "Not confirmed yet. Others see a warning, and older messages stay locked. Compare with another device of yours, or enter your recovery key.", "Ekki staðfest enn. Aðrir sjá viðvörun og eldri skilaboð eru læst. Berðu það saman við annað tæki sem þú átt eða sláðu inn endurheimtarlykilinn.";
+    device_unknown: "Finding out…", "Athuga…";
+    check_device: "Compare with another device", "Bera saman við annað tæki";
+    recovery_key: "Recovery key", "Endurheimtarlykill";
+    backup_on: "You have a recovery key. It opens your messages on a new device.", "Þú átt endurheimtarlykil. Hann opnar skilaboðin þín í nýju tæki.";
+    backup_off: "You have no recovery key. If you lose your devices, your messages are lost too.", "Þú átt engan endurheimtarlykil. Ef þú týnir tækjunum þínum glatast skilaboðin líka.";
+    backup_locked: "Enter your recovery key to read older messages on this device.", "Sláðu inn endurheimtarlykilinn til að lesa eldri skilaboð í þessu tæki.";
+    make_key: "Make a recovery key", "Búa til endurheimtarlykil";
+    make_new_key: "Make a new one", "Búa til nýjan";
+    enter_key: "Enter recovery key", "Slá inn endurheimtarlykil";
+    use_key: "Unlock", "Opna";
+    key_title: "Your recovery key", "Endurheimtarlykillinn þinn";
+    key_help: "Write it down and keep it somewhere safe, away from this device. It is shown only this once, and nobody can make it again for you.", "Skrifaðu hann niður og geymdu á öruggum stað, annars staðar en í þessu tæki. Hann er aðeins sýndur í þetta eina skipti og enginn getur búið hann til aftur fyrir þig.";
+    key_written: "I have written it down", "Ég hef skrifað hann niður";
+    sign_out: "Sign out", "Skrá mig út";
+    sign_out_ask: "Sign out of this device?", "Skrá þig út úr þessu tæki?";
+    sign_out_safe: "Everything on this device is removed. You need your recovery key to read these messages again.", "Öllu í þessu tæki verður eytt. Þú þarft endurheimtarlykilinn til að lesa skilaboðin aftur.";
+    sign_out_lost: "You have no recovery key, so your messages will be lost for good. Make one first.", "Þú átt engan endurheimtarlykil og skilaboðin glatast því endanlega. Búðu til lykil fyrst.";
+    sign_out_locked: "This device has not used your recovery key. Without that key your older messages cannot be read again.", "Þetta tæki hefur ekki notað endurheimtarlykilinn. Án hans verður ekki hægt að lesa eldri skilaboð aftur.";
+    sign_out_unsure: "It is not known whether your messages are kept anywhere else. They may be lost for good.", "Ekki er vitað hvort skilaboðin þín séu geymd annars staðar. Þau gætu glatast endanlega.";
+    sign_out_anyway: "Sign out anyway", "Skrá mig samt út";
+
+    // Checking
+    check_own: "Compare your devices", "Bera saman tækin þín";
+    check_person: "Check identity", "Staðfesta auðkenni";
+    check_asked: "Both of you will see seven pictures. Compare them on a call or face to face.", "Þið sjáið sjö myndir hvort um sig. Berið þær saman í símtali eða augliti til auglitis.";
+    check_asked_own: "Both devices will show seven pictures for you to compare.", "Bæði tækin sýna sjö myndir sem þú berð saman.";
+    check_start: "Start", "Byrja";
+    check_waiting: "Waiting for the other side…", "Bíð eftir hinum aðilanum…";
+    check_waiting_own: "Waiting. Accept it on your other device.", "Bíð. Samþykktu á hinu tækinu.";
+    check_compare: "Does the other person see the same pictures, in the same order?", "Sér hinn aðilinn sömu myndir í sömu röð?";
+    check_compare_own: "Does your other device show the same pictures, in the same order?", "Sýnir hitt tækið sömu myndir í sömu röð?";
+    check_same: "They are the same", "Þær eru eins";
+    check_not_same: "They are not", "Þær eru ekki eins";
+    check_done: "Checked. You are talking to the right person and to nobody else.", "Staðfest. Þú ert að tala við réttan aðila og engan annan.";
+    check_done_own: "Checked. This device is yours, and others can see that.", "Staðfest. Þetta tæki er þitt og aðrir sjá það.";
+    check_stopped: "The check was stopped", "Staðfesting var stöðvuð";
+
+    // Calls
+    join: "Join", "Taka þátt";
+    answer: "Answer", "Svara";
+    hang_up: "Decline", "Hafna";
+    ringing: "Incoming call", "Símtal til þín";
+    ringing_video: "Incoming video call", "Myndsímtal til þín";
+    voice_call: "Voice call", "Símtal";
+    video_call: "Video call", "Myndsímtal";
+    mute: "Turn microphone off", "Slökkva á hljóðnema";
+    unmute: "Turn microphone on", "Kveikja á hljóðnema";
+    microphone_off: "Microphone is off", "Slökkt á hljóðnema";
+    camera_on: "Turn camera on", "Kveikja á myndavél";
+    camera_off: "Turn camera off", "Slökkva á myndavél";
+    share: "Share screen", "Deila skjá";
+    share_stop: "Stop sharing", "Hætta að deila skjá";
+    end_call: "Leave call", "Leggja á";
+    waiting_key: "Waiting for the key…", "Bíð eftir lyklinum…";
+    screen: "Screen", "Skjár";
+    alone: "Nobody else is here yet", "Enginn annar er kominn";
+    bigger: "Fill the window", "Stækka símtalið";
+    smaller: "Show the chat", "Sýna samtalið";
+    to_call: "Back to the call", "Aftur í símtalið";
+}
+
+impl Words {
+    fn pick(&self, en: String, is: String) -> String {
+        match self.lang {
+            Lang::En => en,
+            Lang::Is => is,
+        }
+    }
+
+    pub fn date(&self, weekday: usize, day: u32, month: u32, year: Option<i32>) -> String {
+        let (weekday, month) = (self.weekdays[weekday], self.months[month as usize - 1]);
+        let year = year.map(|y| format!(" {y}")).unwrap_or_default();
+        self.pick(
+            format!("{weekday} {day} {month}{year}"),
+            format!("{weekday} {day}. {month}{year}"),
+        )
+    }
+
+    pub fn short_date(&self, day: u32, month: u32, year: i32) -> String {
+        self.pick(
+            format!("{day}/{month}/{:02}", year % 100),
+            format!("{day}.{month}.{year}"),
+        )
+    }
+
+    pub fn members(&self, n: usize) -> String {
+        self.pick(
+            if n == 1 {
+                "1 member".into()
+            } else {
+                format!("{n} members")
+            },
+            if one(n) {
+                format!("{n} meðlimur")
+            } else {
+                format!("{n} meðlimir")
+            },
+        )
+    }
+
+    /// For a screen reader: the badge itself is only a number.
+    pub fn unread(&self, n: u32) -> String {
+        self.pick(format!("{n} unread"), format!("{n} ólesin skilaboð"))
+    }
+
+    pub fn typing(&self, who: &[Arc<str>]) -> String {
+        match who {
+            [] => String::new(),
+            [a] => self.pick(format!("{a} is typing…"), format!("{a} er að skrifa…")),
+            [a, b] => self.pick(
+                format!("{a} and {b} are typing…"),
+                format!("{a} og {b} eru að skrifa…"),
+            ),
+            _ => self.pick(
+                "Several people are typing…".into(),
+                "Nokkrir eru að skrifa…".into(),
+            ),
+        }
+    }
+
+    /// "Anna, Bjorn and Dora".
+    pub fn list(&self, names: &[Arc<str>]) -> String {
+        match names {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [first @ .., last] => format!("{} {} {last}", first.join(", "), self.and()),
+        }
+    }
+
+    fn and(&self) -> &'static str {
+        match self.lang {
+            Lang::En => "and",
+            Lang::Is => "og",
+        }
+    }
+
+    pub fn seen(&self, names: &[Arc<str>]) -> String {
+        let who = self.list(names);
+        let have = if names.len() == 1 { "hefur" } else { "hafa" };
+        self.pick(format!("Seen by {who}"), format!("{who} {have} séð þetta"))
+    }
+
+    pub fn invites_you(&self, who: Option<&str>) -> String {
+        match who {
+            Some(who) => self.pick(format!("{who} invites you"), format!("{who} býður þér")),
+            None => self.pick("You are invited".into(), "Þér er boðið".into()),
+        }
+    }
+
+    pub fn reacted(&self, key: &str, names: &[Arc<str>]) -> String {
+        format!("{key} {}", self.list(names))
+    }
+
+    pub fn in_call(&self, names: &[Arc<str>]) -> String {
+        let who = self.list(names);
+        let are = if names.len() == 1 { "er" } else { "eru" };
+        let is = if names.len() == 1 { "is" } else { "are" };
+        self.pick(
+            format!("{who} {is} in a call"),
+            format!("{who} {are} í símtali"),
+        )
+    }
+
+    pub fn bytes(&self, bytes: u64) -> String {
+        const UNITS: [&str; 4] = ["B", "kB", "MB", "GB"];
+        let (mut n, mut unit) = (bytes as f64, 0);
+        while n >= 999.5 && unit < UNITS.len() - 1 {
+            n /= 1000.0;
+            unit += 1;
+        }
+        let digits = if unit > 0 && n < 9.95 { 1 } else { 0 };
+        let number = format!("{n:.digits$}");
+        self.pick(number.clone(), number.replace('.', ",")) + " " + UNITS[unit]
+    }
+}
+
+/// Icelandic counts 1, 21, 31 and so on as one, but not 11.
+fn one(n: usize) -> bool {
+    n % 10 == 1 && n % 100 != 11
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_language_we_speak_wins() {
+        let pick = |tags: &[&str]| {
+            Lang::from_system(&tags.iter().map(|t| t.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(pick(&["is-IS", "en-US"]), Lang::Is);
+        assert_eq!(pick(&["de-DE", "is"]), Lang::Is);
+        assert_eq!(pick(&["en-GB", "is-IS"]), Lang::En);
+        assert_eq!(pick(&["de-DE"]), Lang::En);
+        assert_eq!(pick(&[]), Lang::En);
+    }
+
+    #[test]
+    fn numbers_and_names_read_right() {
+        let (en, is) = (Lang::En.words(), Lang::Is.words());
+        assert_eq!(en.members(1), "1 member");
+        assert_eq!(is.members(21), "21 meðlimur");
+        assert_eq!(is.members(11), "11 meðlimir");
+        assert_eq!(
+            is.list(&["Anna".into(), "Bjorn".into(), "Dora".into()]),
+            "Anna, Bjorn og Dora"
+        );
+        assert_eq!(en.bytes(2_400_000), "2.4 MB");
+        assert_eq!(is.bytes(2_400_000), "2,4 MB");
+        assert_eq!(en.bytes(48_200), "48 kB");
+        assert_eq!(en.bytes(12), "12 B");
+    }
+}

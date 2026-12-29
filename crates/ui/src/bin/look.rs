@@ -1,0 +1,325 @@
+//! The windows with made-up people in them, to look at and to click through:
+//!
+//! ```sh
+//! cargo run -p spjalla-ui --bin look
+//! cargo run -p spjalla-ui --bin look --features tooling -- --snap out.png --scene chat --theme dark
+//! ```
+//!
+//! `SPJALLA_LANG=is` speaks Icelandic whatever the system does.
+
+use std::sync::{Arc, mpsc};
+
+use rune::AppSpec;
+use spjalla_model::*;
+use spjalla_ui::call::{CallAsk, Calls, Current, Shows, Tile};
+use spjalla_ui::{Lang, Window};
+
+fn main() {
+    let (asks, asked) = mpsc::channel();
+    let (calls, called) = mpsc::channel();
+    let mut window = Window::new(move |ask| drop(asks.send(ask)))
+        .on_call(move |ask| drop(calls.send(ask)))
+        .at_server("example.org");
+    match std::env::var("SPJALLA_LANG").as_deref() {
+        Ok("is") => window = window.speak(Lang::Is),
+        Ok("en") => window = window.speak(Lang::En),
+        _ => (),
+    }
+    window.set_view(made_up::view());
+
+    #[cfg(feature = "tooling")]
+    let spec = AppSpec {
+        scenes: spjalla_ui::scenes::ALL,
+        ..spjalla_ui::spec()
+    };
+    #[cfg(not(feature = "tooling"))]
+    let spec: AppSpec<Window> = spjalla_ui::spec();
+    let app = spjalla_ui::dress(spec.with_state(window));
+
+    // Where the real app has its chat side: on another thread, one view after the other.
+    let handle = app.handle();
+    // A scene is a moment that stands still.
+    let still = std::env::args().any(|arg| arg == "--scene");
+    std::thread::spawn(move || {
+        if still {
+            return;
+        }
+        let mut view = made_up::view();
+        for (n, ask) in asked.iter().enumerate() {
+            answer(&mut view, ask, n);
+            let view = view.clone();
+            handle.update(move |window, _| window.set_view(view));
+        }
+    });
+    let handle = app.handle();
+    std::thread::spawn(move || {
+        let mut current = None;
+        for ask in called {
+            answer_call(&mut current, ask);
+            let current = current.clone();
+            handle.update(move |window, _| {
+                window.set_calls(Calls {
+                    current,
+                    ringing: None,
+                })
+            });
+        }
+    });
+    app.run();
+}
+
+fn answer(view: &mut View, ask: Ask, n: usize) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as Millis;
+    let Stage::Ready { me, .. } = view.stage.clone() else {
+        if let Ask::SignIn { .. } | Ask::SignUp(_) = ask {
+            *view = made_up::view();
+        }
+        return;
+    };
+    let say = |body, reply: Option<LineId>, open: &mut OpenChat| {
+        let quote = reply.and_then(|id| {
+            let row = open.lines.iter().find(|row| row.id == id)?;
+            let What::Message(m) = &row.what else {
+                return None;
+            };
+            let text = if let Body::Text(text) = &m.body {
+                text.clone()
+            } else {
+                "…".into()
+            };
+            Some(Quote {
+                line: Some(id),
+                from: m.from.name.clone(),
+                text,
+            })
+        });
+        let message = Message {
+            from: me.clone(),
+            mine: true,
+            at: now,
+            body,
+            reply: quote,
+            reactions: vec![],
+            edited: false,
+            sent: Sent::Yes,
+            seen: vec![],
+            doubt: None,
+            can_edit: true,
+            can_delete: true,
+        };
+        let row = Row {
+            id: format!("said {n}").as_str().into(),
+            what: What::Message(Arc::new(message)),
+        };
+        Arc::make_mut(&mut open.lines).push(row);
+    };
+    match ask {
+        Ask::Open(id) => {
+            let made = made_up::view().open.unwrap();
+            let Some(chat) = view.chats.iter().find(|chat| chat.id == id) else {
+                return;
+            };
+            view.open = Some(Arc::new(if chat.id == made.id {
+                (*made).clone()
+            } else {
+                OpenChat {
+                    id,
+                    name: chat.name.clone(),
+                    kind: chat.kind,
+                    lines: Arc::new(made.lines[..4].to_vec()),
+                    members: made.members[..2].to_vec(),
+                    typing: vec![],
+                    ..(*made).clone()
+                }
+            }));
+        }
+        Ask::Close => view.open = None,
+        Ask::SignOut => {
+            view.stage = Stage::SignedOut {
+                busy: false,
+                why: None,
+            }
+        }
+        Ask::Seen => {
+            let open = view.open.as_ref().map(|open| open.id.clone());
+            for chat in Arc::make_mut(&mut view.chats)
+                .iter_mut()
+                .filter(|chat| Some(&chat.id) == open.as_ref())
+            {
+                (chat.unread, chat.named) = (0, false);
+            }
+        }
+        Ask::Accept(id) => {
+            for chat in Arc::make_mut(&mut view.chats)
+                .iter_mut()
+                .filter(|chat| chat.id == id)
+            {
+                chat.standing = Standing::In;
+            }
+        }
+        Ask::Decline(id) | Ask::Leave(id) => {
+            Arc::make_mut(&mut view.chats).retain(|chat| chat.id != id);
+            view.open = view.open.take().filter(|open| open.id != id);
+        }
+        Ask::Mute(id, muted) => {
+            for chat in Arc::make_mut(&mut view.chats)
+                .iter_mut()
+                .filter(|chat| chat.id == id)
+            {
+                chat.muted = muted;
+            }
+        }
+        Ask::FindPeople(words) => {
+            let all = made_up::view().open.unwrap();
+            let people = all.members.iter().map(|m| m.person.clone());
+            let people = people
+                .filter(|p| p.name.to_lowercase().contains(&words.to_lowercase()))
+                .collect();
+            view.found = Arc::new(Found {
+                words: words.into(),
+                people,
+            });
+        }
+        Ask::CallMe(name) => {
+            if let Stage::Ready { me, .. } = &mut view.stage {
+                me.name = name.into();
+            }
+        }
+        Ask::MakeRecoveryKey => {
+            view.safety.new_key = Some("EsTc 5rr7 8Lkq m9Bh wXyF 2dPv 6NnA tGzJ".into())
+        }
+        Ask::KeyWrittenDown => (view.safety.new_key, view.safety.backup) = (None, Backup::On),
+        Ask::CheckPerson(id) => {
+            let with = view
+                .open
+                .as_ref()
+                .and_then(|open| open.members.iter().find(|m| m.person.id == id));
+            view.safety.checking = with.map(|m| Checking {
+                with: m.person.clone(),
+                own: false,
+                step: CheckStep::Asked,
+            });
+        }
+        Ask::CheckAccept | Ask::CheckSame => {
+            let seven = [
+                ("🐶", "Dog"),
+                ("🔑", "Key"),
+                ("☂️", "Umbrella"),
+                ("🎸", "Guitar"),
+                ("🌵", "Cactus"),
+                ("⏰", "Clock"),
+                ("🚀", "Rocket"),
+            ];
+            if let Some(checking) = &mut view.safety.checking {
+                checking.step = match ask {
+                    Ask::CheckSame => CheckStep::Done,
+                    _ => CheckStep::Compare(seven.map(|(a, b)| (a.into(), b.into())).to_vec()),
+                };
+            }
+        }
+        Ask::CheckCancel => view.safety.checking = None,
+        Ask::Dismiss => view.trouble = None,
+        Ask::Fetch(id) => {
+            Arc::make_mut(&mut view.media).insert(
+                id,
+                Media::Failed("There are no pictures in this made-up chat".into()),
+            );
+        }
+        ask => {
+            let Some(open) = &mut view.open else { return };
+            let open = Arc::make_mut(open);
+            let change = |open: &mut OpenChat, id: &LineId, f: &dyn Fn(&mut Message)| {
+                for row in Arc::make_mut(&mut open.lines)
+                    .iter_mut()
+                    .filter(|row| row.id == *id)
+                {
+                    if let What::Message(message) = &mut row.what {
+                        f(Arc::make_mut(message));
+                    }
+                }
+            };
+            match ask {
+                Ask::Say { text, reply } => say(Body::Text(text.into()), reply, open),
+                Ask::SendFiles {
+                    paths,
+                    caption,
+                    reply,
+                } => {
+                    for path in paths {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let file = File {
+                            media: name.as_str().into(),
+                            name: name.into(),
+                            caption: caption.clone().map(Into::into),
+                            bytes: None,
+                            size: None,
+                            millis: None,
+                        };
+                        say(Body::File(file), reply.clone(), open);
+                    }
+                }
+                Ask::Edit { line, text } => change(open, &line, &|m| {
+                    m.body = Body::Text(text.as_str().into());
+                    m.edited = true;
+                }),
+                Ask::Delete(line) => change(open, &line, &|m| m.body = Body::Deleted),
+                Ask::Again(line) => change(open, &line, &|m| m.sent = Sent::Yes),
+                Ask::React { line, key } => change(open, &line, &|m| match m
+                    .reactions
+                    .iter()
+                    .position(|r| *r.key == *key)
+                {
+                    Some(at) if m.reactions[at].mine => drop(m.reactions.remove(at)),
+                    Some(at) => {
+                        m.reactions[at].mine = true;
+                        m.reactions[at].who.push(me.name.clone());
+                    }
+                    None => m.reactions.push(Reaction {
+                        key: key.as_str().into(),
+                        who: vec![me.name.clone()],
+                        mine: true,
+                    }),
+                }),
+                Ask::Rename(name) => open.name = name.into(),
+                _ => (),
+            }
+        }
+    }
+}
+
+fn answer_call(current: &mut Option<Current>, ask: CallAsk) {
+    match (ask, current) {
+        (CallAsk::Start { chat, .. } | CallAsk::Join(chat) | CallAsk::Answer(chat), current) => {
+            let people = made_up::view().open.unwrap().members.clone();
+            let tiles = people.into_iter().take(3).enumerate().map(|(i, m)| Tile {
+                id: m.person.id.0.clone(),
+                person: m.person,
+                mine: i == 0,
+                muted: i == 2,
+                speaking: i == 1,
+                shows: Shows::Voice,
+            });
+            *current = Some(Current {
+                chat,
+                title: "Call".into(),
+                tiles: tiles.collect(),
+                muted: false,
+                camera: false,
+                sharing: false,
+                note: None,
+            });
+        }
+        (CallAsk::Leave, current) => *current = None,
+        (CallAsk::Mute(on), Some(call)) => (call.muted, call.tiles[0].muted) = (on, on),
+        (CallAsk::Camera(on), Some(call)) => call.camera = on,
+        (CallAsk::Share(on), Some(call)) => call.sharing = on,
+        _ => (),
+    }
+}

@@ -1,0 +1,176 @@
+//! The window as a whole: which panes there are and what stands over them.
+
+use std::rc::Rc;
+
+use rune::{Cx, El, LiveRegion, col, el, row};
+use rune_kit::KitCx;
+use spjalla_model::{Ask, Line, Stage};
+
+use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
+use crate::window::Window;
+use crate::{call, chat, details, emoji, icons, line, list, sheets, sign_in};
+
+/// Space that the system needs at the edges: rounded corners, a camera, the keyboard.
+#[derive(Clone, Copy, Default)]
+pub struct Edges {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+    /// The window's own buttons in the top bar.
+    pub leading: f32,
+    pub trailing: f32,
+}
+
+pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    cx.with_kit(&s.theme, |cx| {
+        let w = s.lang(cx.system_languages()).words();
+        cx.focus_ring(2.0, 1.0, cx.kit().c.border_focus);
+        let look = Rc::new(Look::new(cx, w));
+        whole(s, cx, &look)
+    })
+}
+
+fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
+    let c = &look.k.c;
+    let (width, height) = cx.window_size();
+    let [top, right, bottom, left] = cx.safe_area();
+    let chrome = cx.chrome_insets();
+    let edges = Edges {
+        top,
+        right,
+        bottom: bottom.max(cx.keyboard_inset()),
+        left,
+        leading: chrome.leading,
+        trailing: chrome.trailing,
+    };
+    let root = col()
+        .key("spjalla")
+        .w_full()
+        .h_full()
+        .fill(c.bg_base)
+        .on_window_focus(|s: &mut Window, on, _| s.became_active(on));
+
+    let Stage::Ready { me, .. } = &s.view.stage else {
+        return root.child(sign_in::view(s, look, edges, width));
+    };
+
+    let narrow = width < NARROW;
+    s.narrow.set(narrow);
+    let mut over = Vec::new();
+    let mut panes = row().key("panes").w_full().grow(1.0).min_h(0.0);
+    if !narrow || s.picked.is_none() {
+        let own = Edges {
+            right: if narrow { right } else { 0.0 },
+            trailing: if narrow { edges.trailing } else { 0.0 },
+            ..edges
+        };
+        let wide = if narrow { width } else { LIST + left };
+        panes = panes.child(list::view(s, look, me, own, wide));
+    }
+    if !narrow || s.picked.is_some() {
+        let beside = s.details && s.open().is_some() && width >= ROOMY;
+        let taken =
+            if narrow { 0.0 } else { LIST + left } + if beside { DETAILS + right } else { 0.0 };
+        let mut own = edges;
+        if !narrow {
+            (own.left, own.leading) = (0.0, 0.0);
+        }
+        if beside {
+            (own.right, own.trailing) = (0.0, 0.0);
+        }
+        let pane = (width - taken, height);
+        if s.details && !beside && s.open().is_some() {
+            panes = panes.child(details::view(s, look, own, pane.0, true));
+        } else {
+            panes = panes.child(chat::view(s, look, own, pane, narrow));
+        }
+        if beside {
+            let own = Edges {
+                left: 0.0,
+                leading: 0.0,
+                ..edges
+            };
+            panes = panes.child(details::view(s, look, own, DETAILS + right, false));
+        }
+    }
+    line::menu(s, look, &mut over);
+    emoji::picker(s, look, &mut over);
+    sheets::view(s, cx, look, (width, height), &mut over);
+    call::ringing(
+        s,
+        look,
+        edges.top + chrome.height.max(0.0),
+        width,
+        &mut over,
+    );
+
+    root.child(panes)
+        .children(trouble(s, look, edges))
+        .children(over)
+}
+
+/// Something went wrong that belongs to no message.
+fn trouble(s: &Window, look: &Look, edges: Edges) -> Option<El> {
+    let words = s.view.trouble.as_ref()?;
+    let k = &look.k;
+    let toast = row()
+        .key("trouble")
+        .role("alert")
+        .live_region(LiveRegion::Assertive)
+        .max_w(520.0)
+        .shrink()
+        .pl(14.0)
+        .pr(6.0)
+        .py(6.0)
+        .gap(10.0)
+        .items_center()
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.danger.border)
+        .shadow(6.0, 24.0, rune::Color::BLACK.alpha(0.22))
+        .child(
+            look.icon(&icons::WARNING, 20.0, k.c.danger.icon)
+                .a11y_hidden(),
+        )
+        .child(look.body(&**words).wrap().shrink())
+        .child(
+            look.icon_button(&icons::CLOSE, look.w.close)
+                .on_press(|s: &mut Window| s.ask(Ask::Dismiss))
+                .build(k)
+                .key("dismiss"),
+        );
+    Some(
+        el().key("trouble-place")
+            .pin(Some(16.0), None, Some(16.0), Some(edges.bottom + 88.0))
+            .justify_center()
+            .child(toast),
+    )
+}
+
+/// Whether the server is there, only while it is not.
+pub fn connection(s: &Window, look: &Look) -> Option<El> {
+    let (words, bad) = match s.view.line {
+        Line::Online => return None,
+        Line::Connecting => (look.w.connecting, false),
+        Line::Offline => (look.w.offline, true),
+    };
+    let c = if bad {
+        look.k.c.warning.fg
+    } else {
+        look.k.c.text_muted
+    };
+    Some(
+        row()
+            .key("connection")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .px(16.0)
+            .pb(8.0)
+            .gap(8.0)
+            .items_center()
+            .child(rune_kit::Spinner::new().size(14.0).color(c).build(&look.k))
+            .child(look.small(words).color(c)),
+    )
+}

@@ -1,0 +1,102 @@
+//! When something happened, as a person would say it.
+
+use rune::time::LocalTime;
+use spjalla_model::Millis;
+
+use crate::words::Words;
+
+const DAY: i64 = 86_400_000;
+
+/// The clock and the day it is, read once per drawing.
+#[derive(Clone, Copy)]
+pub struct Now {
+    pub at: Millis,
+    /// The person reads 14:05 rather than 2:05 PM.
+    pub day_clock: bool,
+}
+
+impl Now {
+    pub fn clock(&self, at: Millis) -> String {
+        let t = LocalTime::at(at as i64);
+        if self.day_clock {
+            return format!("{:02}:{:02}", t.hour, t.minute);
+        }
+        let half = if t.hour < 12 { "AM" } else { "PM" };
+        format!("{}:{:02} {half}", (t.hour + 11) % 12 + 1, t.minute)
+    }
+
+    /// For the divider above a day's messages.
+    pub fn day(&self, at: Millis, w: &Words) -> String {
+        match self.days_ago(at) {
+            0 => w.today.into(),
+            1 => w.yesterday.into(),
+            _ => {
+                let t = LocalTime::at(at as i64);
+                let year = (LocalTime::at(self.at as i64).year != t.year).then_some(t.year);
+                w.date(weekday(day_number(at)), t.day, t.month, year)
+            }
+        }
+    }
+
+    /// For the chat list: the clock today, then the weekday, then the date.
+    pub fn short(&self, at: Millis, w: &Words) -> String {
+        match self.days_ago(at) {
+            0 => self.clock(at),
+            1 => w.yesterday.into(),
+            2..=6 => w.weekdays_short[weekday(day_number(at))].into(),
+            _ => {
+                let t = LocalTime::at(at as i64);
+                w.short_date(t.day, t.month, t.year)
+            }
+        }
+    }
+
+    fn days_ago(&self, at: Millis) -> i64 {
+        day_number(self.at) - day_number(at)
+    }
+}
+
+fn day_number(at: Millis) -> i64 {
+    let at = at as i64;
+    (at + LocalTime::at(at).offset as i64 * 1000).div_euclid(DAY)
+}
+
+/// 0 is Monday; 1970 began on a Thursday.
+fn weekday(day: i64) -> usize {
+    (day + 3).rem_euclid(7) as usize
+}
+
+pub fn length(millis: u64) -> String {
+    let s = millis.div_ceil(1000);
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Lang;
+
+    #[test]
+    fn days_are_named_from_the_nearest() {
+        // 2026-12-28, a Monday, noon UTC: the same day anywhere this is run.
+        let monday = 1_798_459_200_000;
+        let now = Now {
+            at: monday,
+            day_clock: true,
+        };
+        let en = Lang::En.words();
+        assert_eq!(now.day(monday, en), "Today");
+        assert_eq!(now.day(monday - DAY as u64, en), "Yesterday");
+        assert_eq!(now.day(monday - 4 * DAY as u64, en), "Thursday 24 December");
+        assert_eq!(now.short(monday - 4 * DAY as u64, en), "Thu");
+        assert_eq!(
+            now.day(monday - 4 * DAY as u64, Lang::Is.words()),
+            "fimmtudagur 24. desember"
+        );
+        assert_eq!(
+            now.day(monday - 362 * DAY as u64, en),
+            "Wednesday 31 December 2025"
+        );
+        assert_eq!(length(14_000), "0:14");
+    }
+}
