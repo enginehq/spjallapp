@@ -11,6 +11,7 @@ pub mod made_up;
 pub use ask::{Ask, NewAccount};
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// A chat's id as the server knows it, `!abc:example.org`.
@@ -25,6 +26,14 @@ pub struct PersonId(pub Arc<str>);
 /// sent becomes a sent one, so a view can use it as its key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LineId(pub Arc<str>);
+
+impl LineId {
+    /// Whether it is a [`Message::event`], which means the same message for good. The id of a line
+    /// means nothing any more when the chat is opened the next time.
+    pub fn lasts(&self) -> bool {
+        self.0.starts_with('$')
+    }
+}
 
 /// A picture, file or recording in a message, or somebody's picture.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -57,8 +66,16 @@ pub struct View {
     /// Newest first.
     pub chats: Arc<Vec<Chat>>,
     pub open: Option<Arc<OpenChat>>,
+    /// The last chat that [`Ask::Open`] or [`Ask::Reach`] could not open. The number is another one
+    /// every time.
+    pub not_opened: Option<(ChatId, u64)>,
+    /// What could not even be put in line to be sent, each with its number, until
+    /// [`Ask::Resend`] or [`Ask::Drop`].
+    pub unsent: Arc<Vec<(u64, Unsent)>>,
     /// What [`Ask::FindPeople`] found, for the words it was asked with.
     pub found: Arc<Found>,
+    /// What [`Ask::FindMessages`] found, for the words it was asked with.
+    pub said: Arc<Said>,
     /// Pictures and files that have been fetched or are on their way.
     pub media: Arc<HashMap<MediaId, Media>>,
     pub safety: Safety,
@@ -160,10 +177,14 @@ pub struct OpenChat {
     /// Oldest first.
     pub lines: Arc<Vec<Row>>,
     pub older: Older,
+    /// The message that [`Ask::Reach`] wanted and its line, once it has one.
+    pub reached: Option<(Arc<str>, LineId)>,
     /// Who is writing now, not counting me.
     pub typing: Vec<Arc<str>>,
     pub call: Option<Call>,
     pub may: May,
+    /// What was being written in it the last time, see [`Ask::Draft`].
+    pub draft: Arc<str>,
 }
 
 /// What I am allowed to do in the open chat.
@@ -238,6 +259,9 @@ pub enum What {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
+    /// What the server calls it: the same after the chat was closed, unlike the line's id. Nothing
+    /// until it is sent.
+    pub event: Option<Arc<str>>,
     pub from: Person,
     pub mine: bool,
     pub at: Millis,
@@ -293,6 +317,26 @@ pub struct Quote {
     pub text: Arc<str>,
 }
 
+/// Something that was written but is on no line, so that it is not lost.
+#[derive(Clone, PartialEq)]
+pub struct Unsent {
+    pub chat: ChatId,
+    pub text: Option<String>,
+    pub reply: Option<LineId>,
+    /// The message that `text` was to take the place of.
+    pub edit: Option<LineId>,
+    pub files: Vec<PathBuf>,
+    /// A picture that is not a file: a PNG. Or what `called` is the name of, which was one.
+    pub picture: Option<Vec<u8>>,
+    pub called: Option<String>,
+}
+
+impl std::fmt::Debug for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unsent, {} files", self.files.len())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reaction {
     pub key: Arc<str>,
@@ -304,7 +348,8 @@ pub struct Reaction {
 pub enum Sent {
     /// On its way; a file says how much of it, 0 to 1.
     Sending(Option<f32>),
-    /// Not sent: why. [`Ask::Again`] or [`Ask::Delete`].
+    /// Not sent: why. [`Ask::Again`] or [`Ask::GiveUp`]. The message itself, or what I did with it
+    /// since: changed it, deleted it or answered with a picture.
     Failed(Arc<str>),
     Yes,
 }
@@ -325,15 +370,55 @@ pub struct Found {
     pub people: Vec<Person>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Said {
+    pub words: Arc<str>,
+    /// Newest first.
+    pub messages: Vec<Hit>,
+}
+
+/// A message that was looked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub chat: ChatId,
+    /// For [`Ask::Reach`]. It is no line: the chat may not be open.
+    pub message: Arc<str>,
+    pub from: Arc<str>,
+    pub mine: bool,
+    pub at: Millis,
+    pub text: Arc<str>,
+}
+
 /// How well this account and this device are protected.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Safety {
     pub device: Device,
     pub backup: Backup,
+    /// How many times signing out was given up because not every message was sent and in the backup.
+    pub behind: u32,
     pub checking: Option<Checking>,
     /// The recovery key that was just made. Shown once, to write down;
     /// gone after [`Ask::KeyWrittenDown`].
     pub new_key: Option<Arc<str>>,
+    /// A recovery key was asked for, but another device keeps a backup that this one cannot open:
+    /// [`Ask::ReplaceBackup`] or [`Ask::KeepBackup`].
+    /// This is its name.
+    pub other_backup: Option<Arc<str>>,
+    /// Where I am signed in, this device first. Filled by [`Ask::MyDevices`].
+    pub devices: Arc<Vec<MyDevice>>,
+}
+
+/// A device that is signed in to my account.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MyDevice {
+    pub id: Arc<str>,
+    /// What it called itself, or its id.
+    pub name: Arc<str>,
+    pub this: bool,
+    /// Another device of mine, or my recovery key, says that it is mine.
+    pub confirmed: bool,
+    /// When the server last heard from it.
+    pub seen: Option<Millis>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -363,6 +448,8 @@ pub enum Backup {
 /// both show seven pictures and the people compare them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checking {
+    /// Another one is another comparing.
+    pub id: Arc<str>,
     pub with: Person,
     /// Another device of mine, not another person.
     pub own: bool,

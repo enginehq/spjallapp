@@ -1,10 +1,11 @@
 //! Turns what the Matrix SDK keeps of a chat into the lines that are shown.
 
 use crate::files::Files;
+use crate::send::my_reactions;
 use crate::words::{Event, Words};
-use matrix_sdk::ruma::events::StateEventContentChange;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::{MessageLikeEventType, StateEventContentChange};
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, UserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
@@ -37,10 +38,7 @@ pub struct Made {
 /// The name in a profile, or what there is.
 pub fn name(id: &UserId, profile: &TimelineDetails<Profile>) -> Arc<str> {
     match profile {
-        TimelineDetails::Ready(Profile {
-            display_name: Some(name),
-            ..
-        }) => name.as_str().into(),
+        TimelineDetails::Ready(Profile { display_name: Some(name), .. }) => name.as_str().into(),
         _ => id.localpart().into(),
     }
 }
@@ -49,27 +47,27 @@ pub fn name(id: &UserId, profile: &TimelineDetails<Profile>) -> Arc<str> {
 pub fn summary(words: Words, content: &TimelineItemContent) -> Option<Arc<str>> {
     let content = content.as_msglike()?;
     Some(match &content.kind {
-        MsgLikeKind::Message(message) => match message.msgtype() {
-            MessageType::Image(it) => it.caption().map_or_else(|| words.picture(), Into::into),
-            MessageType::Video(it) => it.caption().map_or_else(|| words.video(), Into::into),
-            MessageType::Audio(it) => it.caption().map_or_else(|| words.sound(), Into::into),
-            MessageType::File(it) => it.caption().unwrap_or(it.filename()).into(),
-            MessageType::Location(_) => words.place(),
-            MessageType::VerificationRequest(_) => return None,
-            // The list shows one line of it.
-            _ => message
-                .body()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .into(),
-        },
+        MsgLikeKind::Message(message) => return in_short(words, message.msgtype()),
         MsgLikeKind::Sticker(sticker) => sticker.content().body.as_str().into(),
         MsgLikeKind::Poll(_) => words.poll(),
         MsgLikeKind::Redacted => words.deleted(),
         MsgLikeKind::UnableToDecrypt(_) => words.locked(),
         MsgLikeKind::LiveLocation(_) => words.place(),
         MsgLikeKind::Other(_) => return None,
+    })
+}
+
+/// The same for the message itself.
+pub fn in_short(words: Words, message: &MessageType) -> Option<Arc<str>> {
+    Some(match message {
+        MessageType::Image(it) => it.caption().map_or_else(|| words.picture(), Into::into),
+        MessageType::Video(it) => it.caption().map_or_else(|| words.video(), Into::into),
+        MessageType::Audio(it) => it.caption().map_or_else(|| words.sound(), Into::into),
+        MessageType::File(it) => it.caption().unwrap_or(it.filename()).into(),
+        MessageType::Location(_) => words.place(),
+        MessageType::VerificationRequest(_) => return None,
+        // The list shows one line of it.
+        _ => message.body().split_whitespace().collect::<Vec<_>>().join(" ").into(),
     })
 }
 
@@ -85,10 +83,7 @@ impl Maker<'_> {
             TimelineItemKind::Virtual(VirtualTimelineItem::TimelineStart) => return None,
             TimelineItemKind::Event(event) => match event.content() {
                 TimelineItemContent::MsgLike(content) => {
-                    answers = content
-                        .in_reply_to
-                        .as_ref()
-                        .map(|reply| reply.event_id.clone());
+                    answers = content.in_reply_to.as_ref().map(|reply| reply.event_id.clone());
                     What::Message(Arc::new(self.message(event, content)?))
                 }
                 content => What::Event {
@@ -97,10 +92,7 @@ impl Maker<'_> {
                 },
             },
         };
-        let row = Row {
-            id: LineId::from(item.unique_id().0.as_str()),
-            what,
-        };
+        let row = Row { id: LineId::from(item.unique_id().0.as_str()), what };
         Some(Made { row, answers })
     }
 
@@ -128,10 +120,9 @@ impl Maker<'_> {
                 self.body(message.msgtype())?
             }
             MsgLikeKind::Sticker(sticker) => Body::Unknown(sticker.content().body.as_str().into()),
-            MsgLikeKind::Poll(poll) => Body::Unknown(
-                poll.fallback_text()
-                    .map_or_else(|| self.words.poll(), Into::into),
-            ),
+            MsgLikeKind::Poll(poll) => {
+                Body::Unknown(poll.fallback_text().map_or_else(|| self.words.poll(), Into::into))
+            }
             MsgLikeKind::LiveLocation(_) => Body::Unknown(self.words.place()),
             MsgLikeKind::Redacted => Body::Deleted,
             MsgLikeKind::UnableToDecrypt(locked) => {
@@ -139,21 +130,14 @@ impl Maker<'_> {
             }
             MsgLikeKind::Other(_) => Body::Unknown(self.words.unknown()),
         };
-        let reply = content
-            .in_reply_to
-            .as_ref()
-            .map(|reply| match &reply.event {
-                TimelineDetails::Ready(quoted) => Quote {
-                    line: None,
-                    from: name(&quoted.sender, &quoted.sender_profile),
-                    text: summary(self.words, &quoted.content).unwrap_or_default(),
-                },
-                _ => Quote {
-                    line: None,
-                    from: "".into(),
-                    text: "…".into(),
-                },
-            });
+        let reply = content.in_reply_to.as_ref().map(|reply| match &reply.event {
+            TimelineDetails::Ready(quoted) => Quote {
+                line: None,
+                from: name(&quoted.sender, &quoted.sender_profile),
+                text: summary(self.words, &quoted.content).unwrap_or_default(),
+            },
+            _ => Quote { line: None, from: "".into(), text: "…".into() },
+        });
         let reactions = event
             .reactions()
             .iter()
@@ -171,6 +155,7 @@ impl Maker<'_> {
             .collect();
         let gone = matches!(body, Body::Deleted);
         Some(Message {
+            event: event.event_id().map(|id| id.as_str().into()),
             from,
             mine: event.is_own(),
             at: event.timestamp().get().into(),
@@ -217,11 +202,7 @@ impl Maker<'_> {
                 })
             }
             MessageType::File(it) => Body::File(File {
-                bytes: it
-                    .info
-                    .as_deref()
-                    .and_then(|info| info.size)
-                    .map(Into::into),
+                bytes: it.info.as_deref().and_then(|info| info.size).map(Into::into),
                 ..self.file(&it.source, it.filename(), it.caption())
             }),
             MessageType::Location(_) => Body::Unknown(self.words.place()),
@@ -243,11 +224,7 @@ impl Maker<'_> {
     }
 
     fn sent(&self, event: &EventTimelineItem) -> Sent {
-        let states = [
-            event.send_state(),
-            event.edit_send_state(),
-            event.redaction_send_state(),
-        ];
+        let states = [event.send_state(), event.edit_send_state(), event.redaction_send_state()];
         let mut sent = Sent::Yes;
         for state in states.into_iter().flatten() {
             match state {
@@ -259,14 +236,19 @@ impl Maker<'_> {
                     }));
                 }
                 // It goes by itself when the server is there again.
-                EventSendState::SendingFailed {
-                    is_recoverable: true,
-                    ..
-                } => sent = Sent::Sending(None),
+                EventSendState::SendingFailed { is_recoverable: true, .. } => {
+                    sent = Sent::Sending(None)
+                }
                 EventSendState::SendingFailed { error, .. } => {
                     return Sent::Failed(self.why_failed(error));
                 }
                 EventSendState::Sent { .. } => {}
+            }
+        }
+        // Nobody waits for a reaction to go, but one that was refused holds up everything after it.
+        for (_, state) in my_reactions(event, self.me) {
+            if let EventSendState::SendingFailed { is_recoverable: false, error } = state {
+                return Sent::Failed(self.why_failed(error));
             }
         }
         sent
@@ -349,14 +331,10 @@ impl Maker<'_> {
             }
             TimelineItemContent::ProfileChange(change) => {
                 if let Some(name) = change.displayname_change() {
-                    let old = name
-                        .old
-                        .clone()
-                        .unwrap_or_else(|| change.user_id().localpart().into());
-                    let new = name
-                        .new
-                        .clone()
-                        .unwrap_or_else(|| change.user_id().localpart().into());
+                    let old =
+                        name.old.clone().unwrap_or_else(|| change.user_id().localpart().into());
+                    let new =
+                        name.new.clone().unwrap_or_else(|| change.user_id().localpart().into());
                     if old == new {
                         return None;
                     }
@@ -380,6 +358,15 @@ impl Maker<'_> {
             TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => {
                 Event::CallStarted(&who).tell(self.words)
             }
+            // How calls ring has changed since the SDK learned to read it. What
+            // is not encrypted may be the server's own making.
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. }
+                if *event_type == MessageLikeEventType::RtcNotification
+                    && event.encryption_info().is_some()
+                    && rings(event) =>
+            {
+                Event::CallStarted(&who).tell(self.words)
+            }
             _ => return None,
         };
         Some(told)
@@ -396,12 +383,16 @@ type UInt = matrix_sdk::ruma::UInt;
 
 fn size(size: Option<(UInt, UInt)>) -> Option<(u32, u32)> {
     let (width, height) = size?;
-    Some((
-        u64::from(width).try_into().ok()?,
-        u64::from(height).try_into().ok()?,
-    ))
+    Some((u64::from(width).try_into().ok()?, u64::from(height).try_into().ok()?))
 }
 
 fn millis(duration: std::time::Duration) -> Millis {
     duration.as_millis().try_into().unwrap_or(Millis::MAX)
+}
+
+/// A ring is taken back with another one that has nothing in it.
+fn rings(event: &EventTimelineItem) -> bool {
+    let content =
+        event.latest_json().and_then(|raw| raw.get_field::<serde_json::Value>("content").ok()?);
+    content.is_some_and(|content| content.get("lifetime").is_some())
 }

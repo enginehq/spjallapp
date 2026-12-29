@@ -1,7 +1,9 @@
-use crate::{ChatId, LineId, MediaId, PersonId};
+use crate::{Backup, ChatId, LineId, MediaId, PersonId};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-/// What a person wants done.
+/// What a person wants done. Where a line is asked for, [`Message::event`](crate::Message) will do
+/// too.
 #[derive(Clone, PartialEq)]
 pub enum Ask {
     SignIn {
@@ -10,15 +12,26 @@ pub enum Ask {
         password: String,
     },
     SignUp(NewAccount),
-    /// Also removes everything this device keeps.
-    SignOut,
+    /// Also removes everything this device keeps. Unless it is done `anyway`, it waits until every
+    /// message is sent and in the backup, and does not happen when that takes too long: see
+    /// `Safety::behind`.
+    SignOut {
+        anyway: bool,
+        /// What the person who wants it was told about the backup. It does not happen either when
+        /// there was one then and is none by now.
+        told: Backup,
+    },
 
     Open(ChatId),
     Close,
+    /// Do this in that chat, whichever is open by now. It has to be the open one, or the one that
+    /// was before it.
+    In(ChatId, Box<Ask>),
     /// Load more of the open chat's past.
     Older,
     /// The end of the open chat is on the screen.
-    Seen,
+    /// Up to this line.
+    Seen(LineId),
     Typing(bool),
 
     /// Markdown, to the open chat.
@@ -34,7 +47,6 @@ pub enum Ask {
     /// A picture that is not a file, such as one from the clipboard: a PNG.
     SendPicture {
         png: Vec<u8>,
-        name: String,
         caption: Option<String>,
         reply: Option<LineId>,
     },
@@ -42,6 +54,14 @@ pub enum Ask {
         line: LineId,
         text: String,
     },
+    /// Keeps what is being written in a chat, for when the app is started again.
+    Draft {
+        chat: ChatId,
+        text: String,
+    },
+    /// Try once more to send this one of `View::unsent`, or let it be.
+    Resend(u64),
+    Drop(u64),
     /// Adds the reaction, or takes it back.
     React {
         line: LineId,
@@ -50,9 +70,13 @@ pub enum Ask {
     Delete(LineId),
     /// Send a message that failed once more.
     Again(LineId),
+    /// Or not to try any more: a message goes away, a change of one is undone.
+    GiveUp(LineId),
 
     /// Fetch a picture or file so that it is in `View::media`.
     Fetch(MediaId),
+    /// The same from the server, whatever is kept here: what came could not be read.
+    FetchAgain(MediaId),
     /// Write a file from a message to disk, in the clear.
     Save {
         media: MediaId,
@@ -60,6 +84,13 @@ pub enum Ask {
     },
 
     FindPeople(String),
+    /// In all chats, on this device.
+    FindMessages(String),
+    /// Opens the chat where a message from `View::said` is, and shows it there.
+    Reach {
+        chat: ChatId,
+        message: Arc<str>,
+    },
     /// Opens the chat there is, or starts one.
     StartPrivate(PersonId),
     StartGroup {
@@ -81,6 +112,10 @@ pub enum Ask {
     MyPicture(PathBuf),
 
     MakeRecoveryKey,
+    /// The same when there is a backup that this device cannot open: a new one takes its place.
+    ReplaceBackup(Arc<str>),
+    /// Or not. See [`Safety::other_backup`](crate::Safety::other_backup).
+    KeepBackup,
     KeyWrittenDown,
     UseRecoveryKey(String),
     /// Compare pictures with my other devices.
@@ -89,9 +124,29 @@ pub enum Ask {
     CheckPerson(PersonId),
     /// Their identity changed, and I know why or do not mind.
     AcceptChange(PersonId),
-    CheckAccept,
-    CheckSame,
-    CheckCancel,
+    /// These are about the comparing with this `Checking::id`, and do nothing when there is another
+    /// one by now.
+    CheckAccept(Arc<str>),
+    CheckSame(Arc<str>),
+    CheckCancel(Arc<str>),
+
+    /// Look again which devices are signed in, for `Safety::devices`.
+    MyDevices,
+    /// Signs another device of mine out for good: a lost one, or one that is
+    /// not mine at all.
+    RemoveDevice {
+        device: String,
+        password: String,
+    },
+    /// Every other device and the recovery key are gone: make a new identity.
+    /// Old messages stay locked, and others are told that I changed.
+    StartOver {
+        password: String,
+    },
+    ChangePassword {
+        old: String,
+        new: String,
+    },
 
     Dismiss,
 }
@@ -111,22 +166,30 @@ impl std::fmt::Debug for Ask {
         let name = match self {
             Self::SignIn { .. } => "SignIn",
             Self::SignUp(_) => "SignUp",
-            Self::SignOut => "SignOut",
+            Self::SignOut { .. } => "SignOut",
             Self::Open(_) => "Open",
             Self::Close => "Close",
+            Self::In(_, ask) => return write!(f, "In({ask:?})"),
             Self::Older => "Older",
-            Self::Seen => "Seen",
+            Self::Seen(_) => "Seen",
             Self::Typing(_) => "Typing",
             Self::Say { .. } => "Say",
             Self::SendFiles { .. } => "SendFiles",
             Self::SendPicture { .. } => "SendPicture",
             Self::Edit { .. } => "Edit",
+            Self::Draft { .. } => "Draft",
+            Self::Resend(_) => "Resend",
+            Self::Drop(_) => "Drop",
             Self::React { .. } => "React",
             Self::Delete(_) => "Delete",
             Self::Again(_) => "Again",
+            Self::GiveUp(_) => "GiveUp",
             Self::Fetch(_) => "Fetch",
+            Self::FetchAgain(_) => "FetchAgain",
             Self::Save { .. } => "Save",
             Self::FindPeople(_) => "FindPeople",
+            Self::FindMessages(_) => "FindMessages",
+            Self::Reach { .. } => "Reach",
             Self::StartPrivate(_) => "StartPrivate",
             Self::StartGroup { .. } => "StartGroup",
             Self::Accept(_) => "Accept",
@@ -139,14 +202,20 @@ impl std::fmt::Debug for Ask {
             Self::CallMe(_) => "CallMe",
             Self::MyPicture(_) => "MyPicture",
             Self::MakeRecoveryKey => "MakeRecoveryKey",
+            Self::ReplaceBackup(_) => "ReplaceBackup",
+            Self::KeepBackup => "KeepBackup",
             Self::KeyWrittenDown => "KeyWrittenDown",
             Self::UseRecoveryKey(_) => "UseRecoveryKey",
             Self::CheckMyDevice => "CheckMyDevice",
             Self::CheckPerson(_) => "CheckPerson",
             Self::AcceptChange(_) => "AcceptChange",
-            Self::CheckAccept => "CheckAccept",
-            Self::CheckSame => "CheckSame",
-            Self::CheckCancel => "CheckCancel",
+            Self::CheckAccept(_) => "CheckAccept",
+            Self::CheckSame(_) => "CheckSame",
+            Self::CheckCancel(_) => "CheckCancel",
+            Self::MyDevices => "MyDevices",
+            Self::RemoveDevice { .. } => "RemoveDevice",
+            Self::StartOver { .. } => "StartOver",
+            Self::ChangePassword { .. } => "ChangePassword",
             Self::Dismiss => "Dismiss",
         };
         f.write_str(name)

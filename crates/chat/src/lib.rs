@@ -3,6 +3,7 @@
 //! about windows.
 
 mod account;
+mod devices;
 mod files;
 mod jpeg;
 mod keep;
@@ -11,20 +12,28 @@ mod list;
 mod open;
 mod people;
 mod safety;
+mod search;
 mod send;
+mod shelf;
+mod unsent;
 mod words;
 
-pub use keep::{InFile, Keychain, Secrets};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use keep::Keychain;
+pub use keep::{InFile, Secrets};
 pub use matrix_sdk;
 pub use words::Language;
 
 use account::House;
+use futures_util::future::BoxFuture;
 use matrix_sdk::Client;
-use spjalla_model::{Ask, View};
+use spjalla_model::{Ask, ChatId, Person, PersonId, View};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 use words::Words;
 
 pub struct Options {
@@ -39,11 +48,11 @@ pub struct Options {
     pub wake: Box<dyn Fn() + Send + Sync>,
 }
 
-/// Runs until it is dropped.
+/// Runs until it is dropped, or better [`Chat::close`]d.
 pub struct Chat {
     desk: Arc<Desk>,
-    asks: mpsc::UnboundedSender<Ask>,
-    work: tokio::task::JoinHandle<()>,
+    asks: mpsc::UnboundedSender<Option<Ask>>,
+    work: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Chat {
@@ -53,10 +62,12 @@ impl Chat {
             client: watch::channel(None).0,
             words: Words(options.language),
             options,
+            house: Mutex::default(),
+            before_sign_out: OnceLock::new(),
         });
         let (asks, waiting) = mpsc::unbounded_channel();
         let work = runtime.spawn(work(desk.clone(), waiting));
-        Self { desk, asks, work }
+        Self { desk, asks, work: Mutex::new(Some(work)) }
     }
 
     pub fn view(&self) -> View {
@@ -65,7 +76,35 @@ impl Chat {
 
     pub fn ask(&self, ask: Ask) {
         // Fails only when the work is over, and then nobody waits for it.
-        let _ = self.asks.send(ask);
+        let _ = self.asks.send(Some(ask));
+    }
+
+    /// Somebody in a chat, whether or not it is open.
+    pub async fn person(&self, chat: &ChatId, who: &PersonId) -> Person {
+        let house = self.desk.house.lock().unwrap().upgrade();
+        match house {
+            Some(house) => house.somebody(chat, who).await,
+            None => people::unknown(who),
+        }
+    }
+
+    /// Stops, and waits until nothing is written to the disk any more. What is
+    /// still to be sent goes when the app is started again.
+    pub async fn close(&self) {
+        let _ = self.asks.send(None);
+        let work = self.work.lock().unwrap().take();
+        if let Some(work) = work {
+            let _ = work.await;
+        }
+    }
+
+    /// What is to be done before an account is gone from here, while it still can be used: leaving
+    /// its calls. Given once.
+    pub fn before_sign_out(
+        &self,
+        work: impl Fn() -> BoxFuture<'static, ()> + Send + Sync + 'static,
+    ) {
+        let _ = self.desk.before_sign_out.set(Box::new(work));
     }
 
     /// The account, for calls; nothing while signed out.
@@ -76,7 +115,8 @@ impl Chat {
 
 impl Drop for Chat {
     fn drop(&mut self) {
-        self.work.abort();
+        // Not just cut off: what runs for the account holds on to itself.
+        let _ = self.asks.send(None);
     }
 }
 
@@ -87,6 +127,9 @@ struct Desk {
     client: watch::Sender<Option<Client>>,
     words: Words,
     options: Options,
+    /// While somebody is signed in.
+    house: Mutex<Weak<House>>,
+    before_sign_out: OnceLock<Box<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
 }
 
 impl Desk {
@@ -115,40 +158,58 @@ impl Desk {
     }
 }
 
-async fn work(desk: Arc<Desk>, mut asks: mpsc::UnboundedReceiver<Ask>) {
+async fn work(desk: Arc<Desk>, mut asks: mpsc::UnboundedReceiver<Option<Ask>>) {
     let mut house = account::restore(&desk).await;
     loop {
         let ask = match &mut house {
             // The server may end the session at any time.
             Some(home) => tokio::select! {
                 ask = asks.recv() => ask,
-                () = home.thrown_out() => {
+                // Only this is waited for beside the asks: the next one would cut the rest short.
+                () = home.thrown_out.notified() => {
+                    home.shut().await;
+                    let folder = home.folder.clone();
                     house = None;
-                    account::forget(&desk, Some(desk.words.thrown_out())).await;
+                    account::forget(&desk, Some(desk.words.thrown_out()), &folder).await;
                     continue;
                 }
             },
             None => asks.recv().await,
         };
-        let Some(ask) = ask else { return };
+        let Some(ask) = ask.flatten() else {
+            if let Some(home) = &house {
+                home.close().await;
+            }
+            return;
+        };
         log::debug!("{ask:?}");
         match (ask, &house) {
             (Ask::Dismiss, _) => desk.change(|view| view.trouble = None),
-            (
-                Ask::SignIn {
-                    server,
-                    name,
-                    password,
-                },
-                None,
-            ) => {
+            (Ask::SignIn { server, name, password }, None) => {
                 house = account::sign_in(&desk, &server, &name, &password).await;
             }
             (Ask::SignUp(new), None) => house = account::sign_up(&desk, &new).await,
-            (Ask::SignOut, Some(home)) => {
+            (Ask::SignOut { anyway, told }, Some(home)) => {
+                // Not even "anyway": nobody was asked about the key, or told that there is no backup.
+                if home.key_waits().await
+                    || !anyway && !home.can_go().await
+                    || home.backup_gone(told)
+                {
+                    desk.change(|view| view.safety.behind += 1);
+                    continue;
+                }
+                // From here on nothing is lost, or it was agreed to: if the app ends now, the rest
+                // is done when it starts again.
+                account::note_leaving(&desk);
+                if let Some(work) = desk.before_sign_out.get()
+                    && tokio::time::timeout(Duration::from_secs(10), work()).await.is_err()
+                {
+                    log::warn!("signing out does not wait any longer");
+                }
                 home.sign_out().await;
+                let folder = home.folder.clone();
                 house = None;
-                account::forget(&desk, None).await;
+                account::forget(&desk, None, &folder).await;
             }
             (ask, Some(home)) => House::ask(home, ask).await,
             (ask, None) => log::warn!("{ask:?} while signed out"),

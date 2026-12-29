@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use spjalla_chat::{Chat, InFile, Language, Options};
+use spjalla_chat::{Chat, InFile, Language, Options, Secrets};
 use spjalla_model::*;
 use spjalla_servers::{INVITE, Servers};
 use std::path::PathBuf;
@@ -22,7 +22,10 @@ pub struct Device {
 
 /// Turns on the log when `RUST_LOG` is set.
 pub fn servers() -> Option<Servers> {
-    let _ = env_logger::builder().is_test(true).try_init();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_test_writer()
+        .try_init();
     Servers::start().expect("servers")
 }
 
@@ -32,35 +35,54 @@ impl Device {
         Self::at(name, Arc::new(tempfile::tempdir().unwrap()))
     }
 
+    /// The same with another place for the secret.
+    pub fn with(name: &'static str, secrets: Arc<dyn Secrets>) -> Self {
+        Self::made(name, Arc::new(tempfile::tempdir().unwrap()), secrets)
+    }
+
     fn at(name: &'static str, home: Arc<TempDir>) -> Self {
+        let secrets = Arc::new(InFile(home.path().join("session")));
+        Self::made(name, home, secrets)
+    }
+
+    fn made(name: &'static str, home: Arc<TempDir>, secrets: Arc<dyn Secrets>) -> Self {
         let news = Arc::new(Notify::new());
         let wake = news.clone();
         let chat = Chat::start(
             &tokio::runtime::Handle::current(),
             Options {
                 home: home.path().join("store"),
-                secrets: Arc::new(InFile(home.path().join("session"))),
+                secrets,
                 device: format!("{name}’s computer"),
                 language: Language::English,
                 wake: Box::new(move || wake.notify_one()),
             },
         );
-        Self {
-            chat,
-            name,
-            news,
-            home,
-        }
+        Self { chat, name, news, home }
     }
 
     /// The app is closed and opened again.
     pub async fn restart(self) -> Self {
-        let Self {
-            chat, name, home, ..
-        } = self;
+        let name = self.name;
+        Self::open_again(name, self.close().await)
+    }
+
+    /// Gives what [`Device::open_again`] needs.
+    pub async fn close(self) -> Arc<TempDir> {
+        let Self { chat, home, .. } = self;
+        chat.close().await;
+        home
+    }
+
+    pub fn open_again(name: &'static str, home: Arc<TempDir>) -> Self {
+        Self::at(name, home)
+    }
+
+    /// The same, but for an app that just ends. `runtime` is what it ran on.
+    pub fn crash(self, runtime: tokio::runtime::Runtime) -> Self {
+        let Self { chat, name, home, .. } = self;
+        runtime.shutdown_background();
         drop(chat);
-        // Whatever still had the files open lets go of them.
-        tokio::time::sleep(Duration::from_millis(300)).await;
         Self::at(name, home)
     }
 
@@ -117,13 +139,11 @@ impl Device {
                 self.news.notified().await;
             }
         };
-        match tokio::time::timeout(Duration::from_secs(20), found).await {
+        match tokio::time::timeout(Duration::from_secs(60), found).await {
             Ok(found) => found,
-            Err(_) => panic!(
-                "{} waited in vain for {what}; the view: {:#?}",
-                self.name,
-                self.chat.view()
-            ),
+            Err(_) => {
+                panic!("{} waited in vain for {what}; the view: {:#?}", self.name, self.chat.view())
+            }
         }
     }
 
@@ -159,16 +179,12 @@ impl Device {
     }
 
     pub fn say(&self, text: &str) {
-        self.chat.ask(Ask::Say {
-            text: text.into(),
-            reply: None,
-        });
+        self.chat.ask(Ask::Say { text: text.into(), reply: None });
     }
 
     /// Waits for a message that says `text`, sent and received.
     pub async fn hears(&self, text: &str) -> (LineId, Arc<Message>) {
-        self.message(text, |message| message.sent == Sent::Yes)
-            .await
+        self.message(text, |message| message.sent == Sent::Yes).await
     }
 
     pub async fn message(

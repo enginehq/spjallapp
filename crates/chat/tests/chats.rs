@@ -8,16 +8,12 @@ use together::{Device, find, servers};
 #[tokio::test(flavor = "multi_thread")]
 async fn a_private_chat_from_the_first_word_to_the_last() {
     let Some(servers) = servers() else { return };
-    let (anna, bjorn) = tokio::join!(
-        Device::sign_up("anna", &servers),
-        Device::sign_up("bjorn", &servers)
-    );
+    let (anna, bjorn) =
+        tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
 
     // Anna finds Bjorn and writes to him.
     anna.chat.ask(Ask::FindPeople("bjo".into()));
-    let found = anna
-        .until("Bjorn", |view| view.found.people.first().cloned())
-        .await;
+    let found = anna.until("Bjorn", |view| view.found.people.first().cloned()).await;
     assert_eq!(found.id, bjorn.id());
     anna.chat.ask(Ask::StartPrivate(found.id));
     let open = anna.open().await;
@@ -33,52 +29,40 @@ async fn a_private_chat_from_the_first_word_to_the_last() {
     assert_eq!(&*hello.from.name, "anna");
 
     // He answers that message, and reacts to it.
-    bjorn.chat.ask(Ask::Say {
-        text: "Yes, at three".into(),
-        reply: Some(line.clone()),
-    });
-    bjorn.chat.ask(Ask::React {
-        line,
-        key: "☕".into(),
-    });
+    bjorn.chat.ask(Ask::Say { text: "Yes, at three".into(), reply: Some(line.clone()) });
+    bjorn.chat.ask(Ask::React { line, key: "☕".into() });
     let (_, answer) = anna.hears("Yes, at three").await;
     let quote = answer.reply.clone().expect("an answer");
     assert_eq!(&*quote.text, "Hello Bjorn! **Coffee**?");
-    let (hello, _) = anna
-        .message("Hello Bjorn! **Coffee**?", |message| {
-            message.reactions.len() == 1
-        })
-        .await;
+    let (hello, _) =
+        anna.message("Hello Bjorn! **Coffee**?", |message| message.reactions.len() == 1).await;
     assert_eq!(quote.line.as_ref(), Some(&hello));
 
     // Anna changes her mind about the words.
-    anna.chat.ask(Ask::Edit {
-        line: hello,
-        text: "Hello Bjorn! Tea?".into(),
-    });
+    anna.chat.ask(Ask::Edit { line: hello, text: "Hello Bjorn! Tea?".into() });
     let (_, edited) = bjorn.hears("Hello Bjorn! Tea?").await;
     assert!(edited.edited);
 
     // Bjorn takes his answer back.
     let (line, _) = bjorn.hears("Yes, at three").await;
     bjorn.chat.ask(Ask::Delete(line));
-    anna.until("a deleted message", |view| {
-        find(view, |message| message.body == Body::Deleted)
-    })
-    .await;
+    anna.until("a deleted message", |view| find(view, |message| message.body == Body::Deleted))
+        .await;
 
     // He sees her write, and she sees that he has read.
     anna.chat.ask(Ask::Typing(true));
     bjorn
-        .until("Anna writing", |view| {
-            (!view.open.as_ref()?.typing.is_empty()).then_some(())
-        })
+        .until("Anna writing", |view| (!view.open.as_ref()?.typing.is_empty()).then_some(()))
         .await;
     anna.say("See you");
-    bjorn.hears("See you").await;
-    bjorn.chat.ask(Ask::Seen);
-    anna.message("See you", |message| message.seen.len() == 1)
-        .await;
+    let (line, _) = bjorn.hears("See you").await;
+    // One more comes before he has said so, and he has not seen that.
+    anna.say("Bring a cup");
+    let (next, _) = bjorn.hears("Bring a cup").await;
+    bjorn.chat.ask(Ask::Seen(line));
+    anna.message("See you", |message| message.seen.len() == 1).await;
+    bjorn.chat.ask(Ask::Seen(next));
+    anna.message("Bring a cup", |message| message.seen.len() == 1).await;
 
     // Nobody who runs the server can read any of it.
     let kept = std::fs::read_dir(servers.kept()).unwrap();
@@ -98,10 +82,7 @@ async fn a_group_with_comings_and_goings() {
         Device::sign_up("bjorn", &servers),
         Device::sign_up("dora", &servers)
     );
-    anna.chat.ask(Ask::StartGroup {
-        name: "Summer house".into(),
-        who: vec![bjorn.id()],
-    });
+    anna.chat.ask(Ask::StartGroup { name: "Summer house".into(), who: vec![bjorn.id()] });
     let open = anna.open().await;
     assert_eq!(&*open.name, "Summer house");
     assert_eq!(open.kind, Kind::Group);
@@ -120,11 +101,7 @@ async fn a_group_with_comings_and_goings() {
     bjorn.say("Welcome @dora");
     dora.hears("Welcome @dora").await;
     let view = dora.chat.view();
-    assert!(
-        find(&view, |message| together::said(message)
-            == Some("Just the two of us"))
-        .is_none()
-    );
+    assert!(find(&view, |message| together::said(message) == Some("Just the two of us")).is_none());
 
     // Somebody else's chat shows what is new in it.
     dora.chat.ask(Ask::Close);
@@ -156,8 +133,154 @@ async fn a_group_with_comings_and_goings() {
         })
         .await;
     anna.joined(2).await;
-    dora.chat.ask(Ask::Leave(id));
-    dora.until("an empty list", |view| view.chats.is_empty().then_some(()))
-        .await;
+    dora.chat.ask(Ask::Open(id.clone()));
+    dora.hears("Are you there, @dora?").await;
+    dora.chat.ask(Ask::Leave(id.clone()));
+    dora.until("an empty list", |view| view.chats.is_empty().then_some(())).await;
     anna.joined(1).await;
+
+    // She regrets it at once.
+    anna.chat.ask(Ask::Invite(dora.id()));
+    assert_eq!(dora.accept().await, id);
+    anna.joined(2).await;
+    anna.say("Back again, @dora");
+    dora.hears("Back again, @dora").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_asked_for_in_one_chat_happens_there() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn) =
+        tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
+    anna.chat.ask(Ask::StartGroup { name: "Elsewhere".into(), who: vec![bjorn.id()] });
+    let elsewhere = anna.open().await.id.clone();
+    let there = bjorn.accept().await;
+    assert_eq!(there, elsewhere);
+    anna.joined(2).await;
+    anna.say("First of the others");
+    anna.hears("First of the others").await;
+
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    let here = anna
+        .until("the private chat", |view| {
+            let open = view.open.as_ref()?;
+            (open.id != elsewhere).then(|| open.id.clone())
+        })
+        .await;
+    anna.say("First here");
+    let (line, _) = anna.hears("First here").await;
+
+    // She sends some files, changes a word and is gone before any of it is done.
+    let folder = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..5)
+        .map(|n| {
+            let path = folder.path().join(format!("{n}.bin"));
+            std::fs::write(&path, vec![n; 300_000]).unwrap();
+            path
+        })
+        .collect();
+    anna.chat.ask(Ask::SendFiles { paths, caption: None, reply: Some(line.clone()) });
+    anna.chat.ask(Ask::Edit { line: line.clone(), text: "Changed here".into() });
+    anna.chat.ask(Ask::Open(elsewhere.clone()));
+    let open = |id: &ChatId| {
+        let id = id.clone();
+        move |view: &View| (view.open.as_ref()?.id == id).then_some(())
+    };
+    anna.until("the group", open(&elsewhere)).await;
+    anna.hears("First of the others").await;
+    // A line of the other chat means nothing here.
+    anna.chat.ask(Ask::Delete(line));
+    anna.until("a complaint", |view| view.trouble.clone()).await;
+    anna.say("Second of the others");
+    anna.hears("Second of the others").await;
+
+    let files = |view: &View| {
+        let lines = &view.open.as_ref()?.lines;
+        let files = lines.iter().filter(|row| {
+            matches!(&row.what, What::Message(message) if matches!(message.body, Body::File(_)))
+        });
+        Some(files.count())
+    };
+    anna.chat.ask(Ask::Open(here.clone()));
+    anna.until("the private chat", open(&here)).await;
+    anna.hears("Changed here").await;
+    anna.until("all the files", |view| (files(view)? == 5).then_some(())).await;
+    anna.chat.ask(Ask::Open(elsewhere.clone()));
+    anna.until("the group", open(&elsewhere)).await;
+    anna.hears("First of the others").await;
+    anna.hears("Second of the others").await;
+    assert_eq!(anna.until("no files", files).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_chat_that_got_a_third_is_not_the_private_one() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn, carl) = tokio::join!(
+        Device::sign_up("anna", &servers),
+        Device::sign_up("bjorn", &servers),
+        Device::sign_up("carl", &servers)
+    );
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    let first = anna.open().await.id.clone();
+    // Asking the same from the other side is as good as saying yes.
+    bjorn.invited().await;
+    bjorn.chat.ask(Ask::StartPrivate(anna.id()));
+    assert_eq!(bjorn.open().await.id, first);
+    anna.joined(2).await;
+
+    anna.chat.ask(Ask::Invite(carl.id()));
+    carl.accept().await;
+    anna.joined(3).await;
+    anna.until("a group", |view| (view.open.as_ref()?.kind == Kind::Group).then_some(())).await;
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    anna.until("another chat", |view| {
+        let open = view.open.as_ref()?;
+        (open.id != first && open.kind == Kind::Private).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_who_was_gone_can_come_back() {
+    let Some(servers) = servers() else { return };
+    let servers = std::sync::Arc::new(servers);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let addresses = servers.clone();
+    let dora = runtime.spawn(async move { Device::sign_up("dora", &addresses).await });
+    let (anna, dora) = tokio::join!(Device::sign_up("anna", &servers), dora);
+    let dora = dora.unwrap();
+    anna.chat.ask(Ask::StartGroup { name: "In and out".into(), who: vec![dora.id()] });
+    anna.open().await;
+
+    // She declines, and thinks better of it.
+    let id = dora.invited().await;
+    dora.chat.ask(Ask::Decline(id.clone()));
+    let empty = |view: &View| view.chats.is_empty().then_some(());
+    dora.until("an empty list", empty).await;
+    anna.joined(1).await;
+    anna.chat.ask(Ask::Invite(dora.id()));
+    assert_eq!(dora.accept().await, id);
+    anna.joined(2).await;
+    anna.say("There you are");
+    dora.hears("There you are").await;
+
+    // She leaves, and the app ends before the chat is gone from the disk.
+    dora.chat.ask(Ask::Leave(id.clone()));
+    dora.until("an empty list", empty).await;
+    let dora = dora.crash(runtime);
+    dora.until("online", |view| (view.line == Line::Online).then_some(())).await;
+    let client = dora.chat.client().borrow().clone().unwrap();
+    for _ in 0..100 {
+        if client.rooms().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(client.rooms().is_empty());
+    anna.joined(1).await;
+    anna.chat.ask(Ask::Invite(dora.id()));
+    assert_eq!(dora.accept().await, id);
+    anna.joined(2).await;
+    anna.say("And again");
+    dora.hears("And again").await;
 }

@@ -9,9 +9,7 @@ const MINUTE: Millis = 60_000;
 
 fn person(name: &str) -> Person {
     Person {
-        id: format!("@{}:example.org", name.to_lowercase())
-            .as_str()
-            .into(),
+        id: format!("@{}:example.org", name.to_lowercase()).as_str().into(),
         name: name.into(),
         picture: None,
     }
@@ -31,14 +29,13 @@ fn message(from: &str, minute: u64, body: Body) -> Message {
         doubt: None,
         can_edit: from == "Anna",
         can_delete: from == "Anna",
+        event: None,
     }
 }
 
 fn chat(name: &str, kind: Kind, minute: u64, from: &str, text: &str, unread: u32) -> Chat {
     Chat {
-        id: format!("!{}:example.org", name.to_lowercase())
-            .as_str()
-            .into(),
+        id: format!("!{}:example.org", name.to_lowercase()).as_str().into(),
         name: name.into(),
         picture: None,
         kind,
@@ -59,23 +56,9 @@ fn chat(name: &str, kind: Kind, minute: u64, from: &str, text: &str, unread: u32
 /// Anna's window: a group is open, with one of everything in it.
 pub fn view() -> View {
     let mut chats = vec![
-        chat(
-            "Summer house",
-            Kind::Group,
-            74,
-            "Bjorn",
-            "I can bring the ladder",
-            2,
-        ),
+        chat("Summer house", Kind::Group, 74, "Bjorn", "I can bring the ladder", 2),
         chat("Bjorn", Kind::Private, 61, "Anna", "See you at six", 0),
-        chat(
-            "Work",
-            Kind::Group,
-            40,
-            "Dora",
-            "The build is green again",
-            12,
-        ),
+        chat("Work", Kind::Group, 40, "Dora", "The build is green again", 12),
         chat("Dora", Kind::Private, 12, "Dora", "Sent a picture", 0),
         chat("Choir", Kind::Group, 3, "Einar", "No practice this week", 0),
     ];
@@ -85,9 +68,7 @@ pub fn view() -> View {
     chats.insert(
         0,
         Chat {
-            standing: Standing::Invited {
-                by: Some(person("Freyja")),
-            },
+            standing: Standing::Invited { by: Some(person("Freyja")) },
             last: None,
             ..chat("Book club", Kind::Group, 0, "", "", 0)
         },
@@ -126,31 +107,13 @@ pub fn view() -> View {
         message(
             "Bjorn",
             9,
-            Body::Picture(file(
-                "house",
-                "house.jpg",
-                2_400_000,
-                Some((1600, 1067)),
-                None,
-            )),
+            Body::Picture(file("house", "house.jpg", 2_400_000, Some((1600, 1067)), None)),
         ),
         message("Einar", 12, text("Red.")),
-        message(
-            "Einar",
-            13,
-            Body::File(file("list", "shopping list.pdf", 48_200, None, None)),
-        ),
+        message("Einar", 13, Body::File(file("list", "shopping list.pdf", 48_200, None, None))),
         message("Dora", 15, Body::Deleted),
-        message(
-            "Freyja",
-            20,
-            Body::Locked("Waiting for the key to this message".into()),
-        ),
-        message(
-            "Bjorn",
-            31,
-            Body::Sound(file("voice", "voice.ogg", 91_000, None, Some(14_000))),
-        ),
+        message("Freyja", 20, Body::Locked("Waiting for the key to this message".into())),
+        message("Bjorn", 31, Body::Sound(file("voice", "voice.ogg", 91_000, None, Some(14_000)))),
         message("Anna", 40, text("Then red it is 🎨")),
         message(
             "Bjorn",
@@ -168,16 +131,8 @@ pub fn view() -> View {
         text: "I am in. What about the colour?".into(),
     });
     messages[5].reactions = vec![
-        Reaction {
-            key: "👍".into(),
-            who: vec!["Bjorn".into(), "Anna".into()],
-            mine: true,
-        },
-        Reaction {
-            key: "❤️".into(),
-            who: vec!["Dora".into()],
-            mine: false,
-        },
+        Reaction { key: "👍".into(), who: vec!["Bjorn".into(), "Anna".into()], mine: true },
+        Reaction { key: "❤️".into(), who: vec!["Dora".into()], mine: false },
     ];
     messages[10].edited = true;
     messages[12].doubt = Some("Sent from a device Bjorn has not confirmed".into());
@@ -185,36 +140,23 @@ pub fn view() -> View {
     messages[14].sent = Sent::Sending(None);
 
     let mut lines = vec![
-        Row {
-            id: "day".into(),
-            what: What::Day(MORNING),
-        },
+        Row { id: "day".into(), what: What::Day(MORNING) },
         Row {
             id: "made".into(),
-            what: What::Event {
-                at: MORNING,
-                text: "Bjorn started the group".into(),
-            },
+            what: What::Event { at: MORNING, text: "Bjorn started the group".into() },
         },
     ];
     for (i, message) in messages.into_iter().enumerate() {
         if i == 11 {
-            lines.push(Row {
-                id: "new".into(),
-                what: What::New,
-            });
+            lines.push(Row { id: "new".into(), what: What::New });
         }
         lines.push(Row {
             id: format!("m{i}").as_str().into(),
             what: What::Message(Arc::new(message)),
         });
     }
-    let member = |name: &str, trust, admin| Member {
-        person: person(name),
-        invited: false,
-        admin,
-        trust,
-    };
+    let member =
+        |name: &str, trust, admin| Member { person: person(name), invited: false, admin, trust };
     let mut members = vec![
         member("Anna", Trust::Checked, false),
         member("Bjorn", Trust::Checked, true),
@@ -226,12 +168,10 @@ pub fn view() -> View {
     members[5].invited = true;
 
     View {
-        stage: Stage::Ready {
-            me: person("Anna"),
-            server: "example.org".into(),
-        },
+        stage: Stage::Ready { me: person("Anna"), server: "example.org".into() },
         line: super::Line::Online,
         open: Some(Arc::new(OpenChat {
+            draft: "".into(),
             id: chats[1].id.clone(),
             name: chats[1].name.clone(),
             picture: None,
@@ -240,18 +180,31 @@ pub fn view() -> View {
             members,
             lines: Arc::new(lines),
             older: Older::Beginning,
+            reached: None,
             typing: vec!["Dora".into()],
             call: None,
-            may: May {
-                invite: true,
-                remove: false,
-                rename: true,
-            },
+            may: May { invite: true, remove: false, rename: true },
         })),
-        chats: Arc::new(chats),
+        chats: Arc::new(chats.clone()),
         safety: Safety {
             device: Device::Trusted,
             backup: Backup::Off,
+            devices: Arc::new(vec![
+                MyDevice {
+                    id: "A".into(),
+                    name: "Spjalla, Mac".into(),
+                    this: true,
+                    confirmed: true,
+                    seen: None,
+                },
+                MyDevice {
+                    id: "B".into(),
+                    name: "Spjalla, iPhone".into(),
+                    this: false,
+                    confirmed: false,
+                    seen: Some(chats[1].last.as_ref().unwrap().at),
+                },
+            ]),
             ..Safety::default()
         },
         ..View::default()

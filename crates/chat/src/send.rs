@@ -1,90 +1,133 @@
 //! Saying things in the open chat.
 
 use crate::account::House;
+use crate::open::{Here, named};
+use crate::unsent::{NAME, PICTURE, name, went};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo};
 use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::room::reply::{EnforceThread, Reply};
 use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::events::room::message::{
-    MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
-    TextMessageEventContent,
+    AddMentions, MessageType, RoomMessageEventContent, TextMessageEventContent,
 };
-use matrix_sdk::ruma::{OwnedEventId, UInt, UserId};
+use matrix_sdk::ruma::{OwnedEventId, RoomId, UInt, UserId};
+use matrix_sdk::{ComposerDraft, ComposerDraftType};
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, SendTarget, TimelineItemContent,
+    AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, SendTarget,
+    TimelineItemContent,
 };
-use spjalla_model::{LineId, View};
-use std::path::PathBuf;
+use spjalla_model::{ChatId, LineId, Member, Unsent};
+use std::path::Path;
 
 impl House {
-    async fn event_on(&self, line: &LineId) -> Result<matrix_sdk_ui::timeline::EventTimelineItem> {
-        let open = self.open.lock().await;
-        open.as_ref().context("no chat is open")?.find(line)
+    /// In the SDK's store, which is encrypted.
+    pub async fn keep_draft(&self, chat: &ChatId, text: String) -> Result<()> {
+        let room = self.client.get_room(&RoomId::parse(&*chat.0)?).context("no such chat")?;
+        if text.is_empty() {
+            return Ok(room.clear_composer_draft(None).await?);
+        }
+        let draft = ComposerDraft {
+            plain_text: text,
+            html_text: None,
+            draft_type: ComposerDraftType::NewMessage,
+            attachments: vec![],
+        };
+        Ok(room.save_composer_draft(draft, None).await?)
     }
+}
 
-    async fn answered(&self, reply: Option<LineId>) -> Result<Option<OwnedEventId>> {
+impl Here {
+    async fn answered(&self, reply: Option<&LineId>) -> Result<Option<OwnedEventId>> {
         let Some(line) = reply else { return Ok(None) };
-        let event = self.event_on(&line).await?;
-        Ok(event.event_id().map(ToOwned::to_owned))
+        if let Some(event) = named(line) {
+            return Ok(Some(event));
+        }
+        Ok(self.find(line).await?.event_id().map(ToOwned::to_owned))
     }
 
-    pub async fn say(&self, text: &str, reply: Option<LineId>) -> Result<()> {
+    /// Puts all of it in line to be sent, in its order, and takes it out of
+    /// `what` as it goes.
+    /// `number` is the one that it has on the disk.
+    pub async fn send(&self, what: &mut Unsent, number: u64) -> Result<()> {
+        if let (Some(line), Some(text)) = (&what.edit, &what.text) {
+            return self.edit(line, text).await;
+        }
+        // Before the first one goes, so that not only a part of them does.
+        for path in &what.files {
+            let about = tokio::fs::metadata(path).await.with_context(|| unreadable(path))?;
+            ensure!(about.is_file(), unreadable(path));
+            self.fits(about.len())?;
+        }
+        // Now, because the line may be gone when the first file has been read.
+        let mut reply = self.answered(what.reply.as_ref()).await?;
+        // Or it would be there again, or all of the files, if the app ends when it is in line.
+        let house = self.house();
+        if let Some(png) = &what.picture {
+            let going = house.begin(number, what).await?;
+            let name = what.called.clone().unwrap_or_else(|| PICTURE.to_owned());
+            self.send_file(png.clone(), name, what.text.as_deref(), reply.take(), going).await?;
+            went(what);
+            house.went(number, what).await?;
+        }
+        while let Some(path) = what.files.first() {
+            let name = name(path).context("that is not a file")?;
+            let bytes = tokio::fs::read(path).await.with_context(|| unreadable(path))?;
+            let going = house.begin(number, what).await?;
+            self.send_file(bytes, name, what.text.as_deref(), reply.take(), going).await?;
+            went(what);
+            house.went(number, what).await?;
+        }
+        if let Some(text) = &what.text {
+            let going = house.begin(number, what).await?;
+            self.say(text, reply, going).await?;
+            what.text = None;
+        }
+        Ok(())
+    }
+
+    async fn say(&self, text: &str, reply: Option<OwnedEventId>, going: String) -> Result<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
-        let timeline = self.timeline().await?;
-        let content = content(text, mentioned(text, &self.desk.view.lock().unwrap()));
-        match self.answered(reply).await? {
-            Some(event) => {
-                timeline
-                    .send_reply(RoomMessageEventContentWithoutRelation::from(content), event)
-                    .await?
+        let timeline = self.timeline();
+        let content = content(text, mentioned(text, &self.members()));
+        let content = match reply {
+            Some(event_id) => {
+                let reply = Reply {
+                    event_id,
+                    enforce_thread: EnforceThread::MaybeThreaded,
+                    add_mentions: AddMentions::Yes,
+                };
+                self.room().make_reply_event(content.into(), reply).await?
             }
-            None => timeline.send(content.into()).await?,
+            None => content,
         };
+        let name = serde_json::Map::from_iter([(NAME.to_owned(), going.into())]);
+        timeline.send_with_extra_content(content.into(), Some(name)).await?;
         Ok(())
     }
 
-    pub async fn send_files(
-        &self,
-        paths: Vec<PathBuf>,
-        caption: Option<String>,
-        reply: Option<LineId>,
-    ) -> Result<()> {
-        let mut caption = caption;
-        let mut reply = reply;
-        for path in paths {
-            let name = path
-                .file_name()
-                .context("that is not a file")?
-                .to_string_lossy()
-                .into_owned();
-            let bytes = tokio::fs::read(&path)
-                .await
-                .with_context(|| format!("{} could not be read", path.display()))?;
-            // The words and the answer belong to the first one.
-            self.send_bytes(bytes, name, caption.take(), reply.take())
-                .await?;
-        }
+    /// Sending it only to be refused would take as long. When the server has not said yet how much it
+    /// takes, the SDK finds out before it uploads: this must not wait for a server that may be away,
+    /// because until it is in line to be sent it is lost when the app is closed.
+    fn fits(&self, bytes: u64) -> Result<()> {
+        let house = self.house();
+        let fits = house.largest.get().is_none_or(|most| bytes <= *most);
+        ensure!(fits, "{}", house.desk.words.too_big());
         Ok(())
     }
 
-    pub async fn send_bytes(
+    async fn send_file(
         &self,
         bytes: Vec<u8>,
         name: String,
-        caption: Option<String>,
-        reply: Option<LineId>,
+        caption: Option<&str>,
+        reply: Option<OwnedEventId>,
+        going: String,
     ) -> Result<()> {
-        // Sending it only to be refused would take as long.
-        if let Ok(most) = self.client.load_or_fetch_max_upload_size().await {
-            ensure!(
-                bytes.len() as u64 <= u64::from(most),
-                "{}",
-                self.desk.words.too_big()
-            );
-        }
+        self.fits(bytes.len() as u64)?;
         let kind = mime_guess::from_path(&name).first_or_octet_stream();
         let size = UInt::try_from(bytes.len()).ok();
         let info = if kind.type_() == "image" {
@@ -107,28 +150,20 @@ impl House {
         let caption = caption.filter(|text| !text.trim().is_empty());
         let config = AttachmentConfig {
             info: Some(info),
-            mentions: caption
-                .as_ref()
-                .and_then(|text| mentioned(text, &self.desk.view.lock().unwrap())),
+            mentions: caption.and_then(|text| mentioned(text, &self.members())),
             caption: caption.map(TextMessageEventContent::markdown),
-            in_reply_to: self.answered(reply).await?,
+            in_reply_to: reply,
+            txn_id: Some(going.into()),
             ..Default::default()
         };
-        let source = AttachmentSource::Data {
-            bytes,
-            filename: name,
-        };
-        self.timeline()
-            .await?
-            .send_attachment(source, kind, config)
-            .use_send_queue()
-            .await?;
+        let source = AttachmentSource::Data { bytes, filename: name };
+        self.timeline().send_attachment(source, kind, config).use_send_queue().await?;
         Ok(())
     }
 
-    pub async fn edit(&self, line: &LineId, text: &str) -> Result<()> {
-        let event = self.event_on(line).await?;
-        let mentions = mentioned(text, &self.desk.view.lock().unwrap());
+    async fn edit(&self, line: &LineId, text: &str) -> Result<()> {
+        let event = self.find(line).await?;
+        let mentions = mentioned(text, &self.members());
         let new = match event.content() {
             TimelineItemContent::MsgLike(_) if has_file(event.content()) => {
                 let caption = Some(text.trim())
@@ -142,39 +177,70 @@ impl House {
             }
             _ => EditedContent::RoomMessage(content(text.trim(), mentions).into()),
         };
-        self.timeline()
-            .await?
-            .edit(&event.identifier(), new)
-            .await?;
+        self.timeline().edit(&event.identifier(), new).await?;
         Ok(())
     }
 
     pub async fn react(&self, line: &LineId, key: &str) -> Result<()> {
-        let event = self.event_on(line).await?;
-        self.timeline()
-            .await?
-            .toggle_reaction(&event.identifier(), key)
-            .await?;
+        let event = self.find(line).await?;
+        self.timeline().toggle_reaction(&event.identifier(), key).await?;
         Ok(())
     }
 
     pub async fn delete(&self, line: &LineId) -> Result<()> {
-        let event = self.event_on(line).await?;
-        self.timeline()
-            .await?
-            .redact(&event.identifier(), None)
-            .await?;
+        let event = self.find(line).await?;
+        self.timeline().redact(&event.identifier(), None).await?;
         Ok(())
     }
 
+    /// Sends what was refused once more: the message, a change of it or an answer to it.
     pub async fn again(&self, line: &LineId) -> Result<()> {
-        let event = self.event_on(line).await?;
-        let timeline = self.timeline().await?;
-        for target in [SendTarget::Event, SendTarget::Edit, SendTarget::Redaction] {
-            timeline.retry_send(&event.identifier(), target).await?;
+        let event = self.find(line).await?;
+        for target in refused(&event, self.me()) {
+            self.timeline().retry_send(&event.identifier(), target).await?;
         }
         Ok(())
     }
+
+    /// Or lets it be, so that it does not hold up what comes after it.
+    pub async fn give_up(&self, line: &LineId) -> Result<()> {
+        let event = self.find(line).await?;
+        for target in refused(&event, self.me()) {
+            self.timeline().abort_send(&event.identifier(), target).await?;
+        }
+        Ok(())
+    }
+}
+
+/// What of mine was refused on this line, and will not go by itself.
+fn refused(event: &EventTimelineItem, me: &UserId) -> Vec<SendTarget> {
+    let own = [
+        (SendTarget::Event, event.send_state()),
+        (SendTarget::Edit, event.edit_send_state()),
+        (SendTarget::Redaction, event.redaction_send_state()),
+    ];
+    let own = own.into_iter().filter_map(|(target, state)| Some((target, state?)));
+    let reactions =
+        my_reactions(event, me).map(|(key, state)| (SendTarget::Reaction { key }, state));
+    let refused = own.chain(reactions).filter(|(_, state)| {
+        matches!(state, EventSendState::SendingFailed { is_recoverable: false, .. })
+    });
+    refused.map(|(target, _)| target).collect()
+}
+
+/// The reactions of mine that the server has not taken yet.
+pub fn my_reactions<'a>(
+    event: &'a EventTimelineItem,
+    me: &'a UserId,
+) -> impl Iterator<Item = (String, &'a EventSendState)> {
+    event.reactions().iter().filter_map(move |(key, by)| {
+        let state = by.get(me)?.send_state.as_ref()?;
+        Some((key.clone(), state))
+    })
+}
+
+fn unreadable(path: &Path) -> String {
+    format!("{} could not be read", path.display())
 }
 
 fn has_file(content: &TimelineItemContent) -> bool {
@@ -201,10 +267,8 @@ fn content(text: &str, mentions: Option<Mentions>) -> RoomMessageEventContent {
 }
 
 /// Who in the open chat is named in the text, as "@Anna".
-fn mentioned(text: &str, view: &View) -> Option<Mentions> {
-    let open = view.open.as_ref()?;
-    let ids: Vec<_> = open
-        .members
+fn mentioned(text: &str, members: &[Member]) -> Option<Mentions> {
+    let ids: Vec<_> = members
         .iter()
         .filter(|member| names(text, &member.person.name))
         .filter_map(|member| UserId::parse(&*member.person.id.0).ok())

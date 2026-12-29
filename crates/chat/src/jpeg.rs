@@ -78,19 +78,11 @@ fn way_up(tiff: &[u8]) -> Option<u16> {
     };
     let two = |at: usize| {
         let bytes = tiff.get(at..at + 2)?.try_into().ok()?;
-        Some(if little {
-            u16::from_le_bytes(bytes)
-        } else {
-            u16::from_be_bytes(bytes)
-        })
+        Some(if little { u16::from_le_bytes(bytes) } else { u16::from_be_bytes(bytes) })
     };
     let four = |at: usize| {
         let bytes = tiff.get(at..at + 4)?.try_into().ok()?;
-        Some(if little {
-            u32::from_le_bytes(bytes)
-        } else {
-            u32::from_be_bytes(bytes)
-        } as usize)
+        Some(if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) } as usize)
     };
     let first = four(4)?;
     for entry in 0..usize::from(two(first)?) {
@@ -128,10 +120,7 @@ mod tests {
         let mut out = vec![0xFF, 0xD8];
         out.extend(segment(0xE0, b"JFIF\0"));
         out.extend(segment(0xE1, exif));
-        out.extend(segment(
-            0xE1,
-            b"http://ns.adobe.com/xap/1.0/\0<GPSLatitude>",
-        ));
+        out.extend(segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0<GPSLatitude>"));
         out.extend(segment(0xE2, b"ICC_PROFILE\0colours"));
         out.extend(segment(0xE2, b"MPF\0index"));
         out.extend(segment(0xED, b"Photoshop"));
@@ -163,13 +152,7 @@ mod tests {
         sent.extend(photo(&exif));
         let clean = without_whereabouts(sent);
 
-        for gone in [
-            &b"64.1466"[..],
-            b"GPSLatitude",
-            b"Photoshop",
-            b"a comment",
-            b"MPF",
-        ] {
+        for gone in [&b"64.1466"[..], b"GPSLatitude", b"Photoshop", b"a comment", b"MPF"] {
             assert!(!has(&clean, gone));
         }
         for kept in [&b"JFIF"[..], b"colours", b"tables", b"more tables"] {
@@ -185,12 +168,7 @@ mod tests {
 
     #[test]
     fn something_else_is_left_alone() {
-        for other in [
-            &b""[..],
-            b"\xFF\xD8",
-            b"\x89PNG",
-            b"\xFF\xD8\xFF\xE1\xFF\xFFExif",
-        ] {
+        for other in [&b""[..], b"\xFF\xD8", b"\x89PNG", b"\xFF\xD8\xFF\xE1\xFF\xFFExif"] {
             assert_eq!(without_whereabouts(other.to_vec()), other);
         }
     }

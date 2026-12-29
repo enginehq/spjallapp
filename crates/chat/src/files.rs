@@ -9,10 +9,23 @@ use spjalla_model::{Media, MediaId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tokio::sync::Semaphore;
 
-/// Where each picture and file is, and the key to it.
-#[derive(Default)]
-pub struct Files(Mutex<HashMap<MediaId, MediaSource>>);
+pub struct Files {
+    /// Where each picture and file is, and the key to it.
+    known: Mutex<HashMap<MediaId, MediaSource>>,
+    /// Who may fetch a picture now.
+    places: Semaphore,
+}
+
+/// How many pictures are fetched at the same time: a long list of chats has many.
+const AT_ONCE: usize = 8;
+
+impl Default for Files {
+    fn default() -> Self {
+        Self { known: Mutex::default(), places: Semaphore::new(AT_ONCE) }
+    }
+}
 
 /// What is kept in memory of pictures that have been fetched. A window that
 /// needs one that is gone asks for it again.
@@ -26,11 +39,7 @@ impl Files {
             MediaSource::Encrypted(file) => &file.url,
         };
         let id = MediaId::from(uri.as_str());
-        self.0
-            .lock()
-            .unwrap()
-            .entry(id.clone())
-            .or_insert_with(|| source.clone());
+        self.known.lock().unwrap().entry(id.clone()).or_insert_with(|| source.clone());
         id
     }
 
@@ -40,23 +49,27 @@ impl Files {
     }
 
     fn find(&self, id: &MediaId) -> Option<MediaSource> {
-        self.0.lock().unwrap().get(id).cloned()
+        self.known.lock().unwrap().get(id).cloned()
     }
 }
 
 impl House {
-    pub async fn fetch(&self, id: MediaId) {
-        let wanted = self.desk.change(|view| {
-            let wanted = !matches!(view.media.get(&id), Some(Media::Loading | Media::Ready(_)));
-            if wanted {
-                Arc::make_mut(&mut view.media).insert(id.clone(), Media::Loading);
-            }
-            wanted
+    /// `again` when what came before could not be read.
+    pub async fn fetch(&self, id: MediaId, again: bool) {
+        let loading = self.desk.change(|view| {
+            let media = Arc::make_mut(&mut view.media);
+            matches!(media.insert(id.clone(), Media::Loading), Some(Media::Loading))
         });
-        if !wanted {
+        if loading {
             return;
         }
-        let got = match self.bytes(&id).await {
+        // It is never closed, so there is always a place in the end.
+        let _place = self.files.places.acquire().await;
+        let bytes = match again {
+            true => self.fresh_bytes(&id).await,
+            false => self.bytes(&id).await,
+        };
+        let got = match bytes {
             Ok(bytes) => Media::Ready(bytes.into()),
             Err(error) => {
                 log::warn!("fetching {id}: {error:#}");
@@ -70,17 +83,29 @@ impl House {
         });
     }
 
-    async fn bytes(&self, id: &MediaId) -> Result<Vec<u8>> {
-        let request = MediaRequestParameters {
+    fn request(&self, id: &MediaId) -> Result<MediaRequestParameters> {
+        Ok(MediaRequestParameters {
             source: self.files.find(id).context("no such file")?,
             format: MediaFormat::File,
-        };
+        })
+    }
+
+    /// From the server, whatever is on the disk.
+    async fn fresh_bytes(&self, id: &MediaId) -> Result<Vec<u8>> {
+        let request = self.request(id)?;
+        let media = self.client.media();
+        let bytes = media.get_media_content(&request, false).await?;
+        // It is there, so the copy can go if that is what is broken.
+        if !media.get_media_content(&request, true).await.is_ok_and(|copy| copy == bytes) {
+            media.remove_media_content(&request).await?;
+        }
+        Ok(bytes)
+    }
+
+    async fn bytes(&self, id: &MediaId) -> Result<Vec<u8>> {
+        let request = self.request(id)?;
         // The copy on disk is encrypted like everything else in the store.
-        Ok(self
-            .client
-            .media()
-            .get_media_content(&request, true)
-            .await?)
+        Ok(self.client.media().get_media_content(&request, true).await?)
     }
 
     pub async fn save(&self, id: &MediaId, to: PathBuf) -> Result<()> {

@@ -1,17 +1,18 @@
 //! The list of chats.
 
 use crate::account::House;
-use crate::lines;
+use crate::{Words, lines};
 use futures_util::{StreamExt, future::join_all, pin_mut};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::OwnedRoomId;
-use matrix_sdk::{Room, RoomState};
+use matrix_sdk::{Room, RoomDisplayName, RoomState};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
 use matrix_sdk_ui::timeline::{LatestEventValue, RoomExt};
 use spjalla_model::{Chat, Kind, Last, Person, Standing};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use tokio::sync::broadcast::error::RecvError;
 
 pub async fn watch(house: Arc<House>) {
     let service = house.sync.room_list_service();
@@ -19,12 +20,10 @@ pub async fn watch(house: Arc<House>) {
         Ok(all) => all,
         Err(error) => return house.desk.trouble(error.to_string()),
     };
-    let (changes, controller) = all.entries_with_dynamic_adapters(1000);
+    let (changes, controller) = all.entries_with_dynamic_adapters(usize::MAX);
     controller.set_filter(Box::new(filters::new_filter_all(vec![
         Box::new(filters::new_filter_non_left()),
-        Box::new(filters::new_filter_not(Box::new(
-            filters::new_filter_space(),
-        ))),
+        Box::new(filters::new_filter_not(Box::new(filters::new_filter_space()))),
     ])));
     pin_mut!(changes);
 
@@ -40,7 +39,7 @@ pub async fn watch(house: Arc<House>) {
                 None => return,
             },
             // One is muted or not any more: it does not say which.
-            Ok(()) = quiet.recv() => {
+            Ok(()) | Err(RecvError::Lagged(_)) = quiet.recv() => {
                 stale.extend(rooms.iter().map(|room| room.room_id().to_owned()));
                 vec![]
             }
@@ -67,11 +66,21 @@ pub async fn watch(house: Arc<House>) {
                 .map(|room| chat(&house, room)),
         )
         .await;
-        made.extend(new);
-        let chats = rooms
-            .iter()
-            .filter_map(|room| made.get(room.room_id()).cloned())
-            .collect();
+        let mut joined = false;
+        for (id, chat) in new {
+            // One that I am only asked into has nothing to look for yet.
+            let is_in = |chat: &Chat| chat.standing == Standing::In;
+            let now = is_in(&chat);
+            let before = made.insert(id, chat).as_ref().is_some_and(is_in);
+            joined |= now && !before;
+        }
+        if joined {
+            house.new_chat.notify_one();
+            house.new_keys.notify_one();
+        }
+        let there: HashSet<_> = rooms.iter().map(|room| room.room_id()).collect();
+        made.retain(|id, _| there.contains(&**id));
+        let chats = rooms.iter().filter_map(|room| made.get(room.room_id()).cloned()).collect();
         house.desk.change(|view| view.chats = Arc::new(chats));
     }
 }
@@ -83,13 +92,14 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
         picture: Option::map(picture, |uri| house.files.plain(uri)),
     };
     let standing = if room.state() == RoomState::Invited {
-        let by = room.invite_details().await.ok().and_then(|invite| {
-            let by = invite.inviter?;
-            Some(person(
-                by.user_id(),
-                by.display_name().map(Into::into),
-                by.avatar_url().map(ToOwned::to_owned),
-            ))
+        let by = room.invite_details().await.ok().map(|invite| {
+            // Not every server says more of them than who it is.
+            let by = invite.inviter.as_ref();
+            person(
+                &invite.inviter_id,
+                by.and_then(|by| by.display_name()).map(Into::into),
+                by.and_then(|by| by.avatar_url()).map(ToOwned::to_owned),
+            )
         });
         Standing::Invited { by }
     } else {
@@ -97,40 +107,39 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
     };
     let words = house.desk.words;
     let last = match room.latest_event().await {
-        LatestEventValue::Remote {
-            timestamp,
-            sender,
-            is_own,
-            profile,
-            content,
-        } => lines::summary(words, &content).map(|text| Last {
-            at: timestamp.get().into(),
-            from: Some(lines::name(&sender, &profile)),
-            mine: is_own,
-            text,
-        }),
-        LatestEventValue::Local {
-            timestamp,
-            sender,
-            profile,
-            content,
-            ..
-        } => lines::summary(words, &content).map(|text| Last {
-            at: timestamp.get().into(),
-            from: Some(lines::name(&sender, &profile)),
-            mine: true,
-            text,
-        }),
+        LatestEventValue::Remote { timestamp, sender, is_own, profile, content } => {
+            lines::summary(words, &content).map(|text| Last {
+                at: timestamp.get().into(),
+                from: Some(lines::name(&sender, &profile)),
+                mine: is_own,
+                text,
+            })
+        }
+        LatestEventValue::Local { timestamp, sender, profile, content, .. } => {
+            lines::summary(words, &content).map(|text| Last {
+                at: timestamp.get().into(),
+                from: Some(lines::name(&sender, &profile)),
+                mine: true,
+                text,
+            })
+        }
         LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
     };
+    let name = match (&standing, name(words, room).await) {
+        // Who else is in it is not told before I am in it.
+        (Standing::Invited { by: Some(by) }, (_, true)) => by.name.clone(),
+        (_, (name, _)) => name,
+    };
+    let kind = kind(room).await;
     let chat = Chat {
         id: room.room_id().as_str().into(),
-        name: name(room).await,
+        name,
         picture: picture(house, room).await,
-        kind: kind(room).await,
+        kind,
         standing,
         unread: room.num_unread_messages().try_into().unwrap_or(u32::MAX),
-        named: room.num_unread_mentions() > 0,
+        // Everything is for me where there is nobody else, and a call is for everybody in the chat.
+        named: kind == Kind::Group && room.num_unread_mentions() > 0,
         muted: room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute),
         last,
         call: room.has_active_room_call(),
@@ -138,18 +147,24 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
     (room.room_id().to_owned(), chat)
 }
 
-pub async fn name(room: &Room) -> Arc<str> {
+/// Also whether it has none and there is nobody else in it.
+pub async fn name(words: Words, room: &Room) -> (Arc<str>, bool) {
     // What is worked out from the people in it is behind at first.
     if let Some(name) = room.name().filter(|name| !name.is_empty()) {
-        return name.into();
+        return (name.into(), false);
     }
-    match room.cached_display_name() {
-        Some(name) => name.to_string().into(),
-        None => match room.display_name().await {
-            Ok(name) => name.to_string().into(),
-            Err(_) => room.room_id().as_str().into(),
-        },
-    }
+    let name = match room.cached_display_name() {
+        Some(name) => Ok(name),
+        None => room.display_name().await,
+    };
+    let name = match name {
+        Ok(RoomDisplayName::Empty) => return (words.nobody_in_it(), true),
+        // Who it was with before they left.
+        Ok(RoomDisplayName::EmptyWas(name)) => name.into(),
+        Ok(name) => name.to_string().into(),
+        Err(_) => room.room_id().as_str().into(),
+    };
+    (name, false)
 }
 
 pub async fn kind(room: &Room) -> Kind {

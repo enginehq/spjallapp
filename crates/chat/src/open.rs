@@ -3,7 +3,7 @@
 use crate::account::House;
 use crate::lines::{Made, Maker};
 use crate::list;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::event_cache::PaginationStatus;
 use matrix_sdk::room::RoomMember;
@@ -11,7 +11,7 @@ use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::member::{MembershipState, SyncRoomMemberEvent};
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
-use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, RoomId};
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Room, RoomMemberships, RoomState};
 use matrix_sdk_base::crypto::IdentityState;
 use matrix_sdk_base::crypto::types::events::UtdCause;
@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinSet;
 
 /// How many messages are loaded at a time.
@@ -44,18 +45,105 @@ impl Drop for Open {
     }
 }
 
-impl Open {
-    /// The message on a line.
-    pub fn find(&self, line: &LineId) -> Result<EventTimelineItem> {
-        self.work
-            .items
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|item| item.unique_id().0 == *line.0)
-            .and_then(|item| item.as_event().cloned())
-            .context("that message is not there any more")
+/// A chat that was open when somebody asked for something. It happens there, whatever is open by the
+/// time it is done.
+#[derive(Clone)]
+pub struct Here(Arc<Work>);
+
+impl Here {
+    pub fn house(&self) -> &Arc<House> {
+        &self.0.house
     }
+
+    pub fn room(&self) -> &Room {
+        &self.0.room
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.0.timeline
+    }
+
+    pub fn me(&self) -> &UserId {
+        self.0.room.own_user_id()
+    }
+
+    pub fn members(&self) -> Vec<Member> {
+        self.0.shown.lock().unwrap().chat.members.clone()
+    }
+
+    /// Says which message is to be shown as soon as it has a line.
+    pub fn show(&self, message: OwnedEventId) {
+        *self.0.wanted.lock().unwrap() = Some(message);
+        self.0.new_wanted.notify_one();
+    }
+
+    /// How many lines there are, and whether this message has one of them. The timeline itself may
+    /// know more than it has given out.
+    pub fn has(&self, message: &EventId) -> (usize, bool) {
+        let items = self.0.items.lock().unwrap();
+        let is = |item: &Arc<TimelineItem>| {
+            item.as_event().and_then(EventTimelineItem::event_id) == Some(message)
+        };
+        (items.len(), items.iter().rev().any(is))
+    }
+
+    /// The message on a line, or the one with this name.
+    pub async fn find(&self, line: &LineId) -> Result<EventTimelineItem> {
+        const GONE: &str = "that message is not there any more";
+        let Some(name) = named(line) else {
+            let items = self.0.items.lock().unwrap();
+            let found = items.iter().find(|item| item.unique_id().0 == *line.0);
+            return found.and_then(|item| item.as_event().cloned()).context(GONE);
+        };
+        let mut all = false;
+        loop {
+            if let Some(event) = self.timeline().item_by_event_id(&name).await {
+                return Ok(event);
+            }
+            // It may be further back than what is loaded since the chat was opened.
+            ensure!(!all, GONE);
+            all = self.timeline().paginate_backwards(PAGE).await?;
+        }
+    }
+
+    pub async fn older(&self) -> Result<()> {
+        self.timeline().paginate_backwards(PAGE).await?;
+        Ok(())
+    }
+
+    /// Everything up to this line has been on the screen.
+    pub async fn seen(&self, line: &LineId) -> Result<()> {
+        let event = {
+            let items = self.0.items.lock().unwrap();
+            let is = |item: &Arc<TimelineItem>| item.unique_id().0 == *line.0;
+            // The line may have gone since. Whoever looks says so again then.
+            let Some(at) = items.iter().position(is) else { return Ok(()) };
+            // Also what comes after it and is no message.
+            let said = |item: &Arc<TimelineItem>| {
+                item.as_event().is_some_and(|event| event.content().as_msglike().is_some())
+            };
+            let seen = items.iter().enumerate().take_while(|(i, item)| *i <= at || !said(item));
+            seen.filter_map(|(_, item)| Some(item.as_event()?.event_id()?.to_owned())).last()
+        };
+        // Not `mark_as_read`: that would take one that comes at this moment for seen.
+        if let Some(event) = event {
+            self.timeline().send_single_receipt(ReceiptType::Read, event).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn typing(&self, typing: bool) -> Result<()> {
+        // Nobody needs to hear that this did not work.
+        if let Err(error) = self.room().typing_notice(typing).await {
+            log::debug!("typing: {error}");
+        }
+        Ok(())
+    }
+}
+
+/// A message can be asked for by its line or by what the server calls it.
+pub fn named(line: &LineId) -> Option<OwnedEventId> {
+    line.lasts().then(|| EventId::parse(&*line.0).ok()).flatten()
 }
 
 /// What the work for an open chat shares.
@@ -73,6 +161,9 @@ struct Work {
     /// The names or pictures of people are not what they were, so every line
     /// has to be made again.
     new_people: Notify,
+    /// The message that somebody wants to see.
+    wanted: Mutex<Option<OwnedEventId>>,
+    new_wanted: Notify,
     /// There is a locked message that was not there before.
     new_locked: Notify,
     showing: tokio::sync::Mutex<()>,
@@ -93,25 +184,35 @@ enum Stage {
 }
 
 impl House {
-    pub async fn open_chat(self: &Arc<Self>, id: &ChatId) -> Result<()> {
+    /// Nothing when somebody has gone elsewhere since `turn`.
+    pub async fn open_chat(self: &Arc<Self>, id: &ChatId, turn: u64) -> Result<Option<Here>> {
         let room_id = RoomId::parse(&*id.0)?;
-        if let Some(open) = &*self.open.lock().await
-            && open.work.room.room_id() == room_id
-        {
-            return Ok(());
-        }
         let room = self.client.get_room(&room_id).context("no such chat")?;
-        self.close_chat().await;
-        self.sync
-            .room_list_service()
-            .set_room_subscriptions(&[&room_id])
-            .await;
+        {
+            let mut open = self.open.lock().await;
+            if !self.went.is(turn) {
+                return Ok(None);
+            }
+            if let Some(open) = &*open
+                && open.work.room.room_id() == room_id
+            {
+                return Ok(Some(Here(open.work.clone())));
+            }
+            self.leave_open(&mut open);
+            self.sync.room_list_service().set_room_subscriptions(&[&room_id]).await;
+        }
         let timeline = Arc::new(
             room.timeline_builder()
+                // Otherwise the lines of every chat would have the same numbers.
+                .with_internal_id_prefix(format!("{turn}-"))
                 .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
                 .build()
                 .await?,
         );
+        let draft = room.load_composer_draft(None).await.unwrap_or_else(|error| {
+            log::warn!("what was being written: {error}");
+            None
+        });
         let shared = Arc::new(Work {
             house: self.clone(),
             shown: Mutex::new(Shown {
@@ -124,9 +225,11 @@ impl House {
                     members: vec![],
                     lines: Arc::default(),
                     older: Older::default(),
+                    reached: None,
                     typing: vec![],
                     call: None,
                     may: May::default(),
+                    draft: draft.map(|draft| draft.plain_text.into()).unwrap_or_default(),
                 }),
                 stage: Stage::Hidden,
             }),
@@ -137,11 +240,17 @@ impl House {
             changed: Mutex::default(),
             moves: Mutex::default(),
             new_people: Notify::new(),
+            wanted: Mutex::default(),
+            new_wanted: Notify::new(),
             new_locked: Notify::new(),
             showing: tokio::sync::Mutex::default(),
         });
         // Whoever is known already, so that the first lines have names.
         shared.look_at_people(false).await;
+        let mut open = self.open.lock().await;
+        if !self.went.is(turn) {
+            return Ok(None);
+        }
         let mut running = JoinSet::new();
         running.spawn(shared.clone().watch_lines());
         running.spawn(shared.clone().watch_past());
@@ -149,21 +258,18 @@ impl House {
         running.spawn(shared.clone().watch_identities());
         running.spawn(shared.clone().watch_typing());
         running.spawn(shared.clone().watch_locked());
-        *self.open.lock().await = Some(Open {
-            work: shared.clone(),
-            _running: running,
-        });
+        *open = Some(Open { work: shared.clone(), _running: running });
+        drop(open);
         // Last: whoever sees it may ask for something right away.
         shared.show().await;
-        Ok(())
+        Ok(Some(Here(shared)))
     }
 
     /// Closes this chat, if it is the open one.
     pub async fn close_if(&self, id: &RoomId) {
         let is_open = {
             let open = self.open.lock().await;
-            open.as_ref()
-                .is_some_and(|open| open.work.room.room_id() == id)
+            open.as_ref().is_some_and(|open| open.work.room.room_id() == id)
         };
         if is_open {
             self.close_chat().await;
@@ -171,40 +277,33 @@ impl House {
     }
 
     pub async fn close_chat(&self) {
-        *self.open.lock().await = None;
+        self.leave_open(&mut *self.open.lock().await);
     }
 
-    /// The open chat's timeline, without keeping the chat from being closed.
-    pub async fn timeline(&self) -> Result<Arc<Timeline>> {
-        let open = self.open.lock().await;
-        Ok(open
-            .as_ref()
-            .context("no chat is open")?
-            .work
-            .timeline
-            .clone())
-    }
-
-    pub async fn older(&self) -> Result<()> {
-        self.timeline().await?.paginate_backwards(PAGE).await?;
-        Ok(())
-    }
-
-    pub async fn seen(&self) -> Result<()> {
-        self.timeline()
-            .await?
-            .mark_as_read(ReceiptType::Read)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn typing(&self, typing: bool) -> Result<()> {
-        // Nobody needs to hear that this did not work.
-        let timeline = self.timeline().await?;
-        if let Err(error) = timeline.room().typing_notice(typing).await {
-            log::debug!("typing: {error}");
+    fn leave_open(&self, open: &mut Option<Open>) {
+        if let Some(open) = open.take() {
+            *self.before.lock().unwrap() = Some(Here(open.work.clone()));
         }
-        Ok(())
+    }
+
+    /// This chat, if it is the open one or was until just now: whoever asks may not have seen yet
+    /// that another one is open.
+    pub async fn here_in(&self, id: &ChatId) -> Result<Here> {
+        let is = |here: &Here| *here.room().room_id() == *id.0;
+        if let Ok(here) = self.here().await
+            && is(&here)
+        {
+            return Ok(here);
+        }
+        let before = self.before.lock().unwrap().clone();
+        before.filter(is).context("that chat is not open any more")
+    }
+
+    /// The open chat, without keeping it from being closed.
+    pub async fn here(&self) -> Result<Here> {
+        let open = self.open.lock().await;
+        let open = open.as_ref().context("no chat is open")?;
+        Ok(Here(open.work.clone()))
     }
 }
 
@@ -214,17 +313,12 @@ impl Work {
         // One at a time: the one that looked first must not write last.
         let _turn = self.showing.lock().await;
         let room = &self.room;
-        let members = room
-            .members_no_sync(RoomMemberships::empty())
-            .await
-            .unwrap_or_default();
-        let name = list::name(room).await;
+        let members = room.members_no_sync(RoomMemberships::empty()).await.unwrap_or_default();
+        let name = list::name(self.house.desk.words, room).await.0;
         let picture = list::picture(&self.house, room).await;
         let kind = list::kind(room).await;
-        let encrypted = room
-            .latest_encryption_state()
-            .await
-            .is_ok_and(|state| state.is_encrypted());
+        let encrypted =
+            room.latest_encryption_state().await.is_ok_and(|state| state.is_encrypted());
         let members = self.members(&members).await;
         let may = may(room).await;
         {
@@ -280,9 +374,7 @@ impl Work {
         Person {
             id: member.user_id().as_str().into(),
             name: member.name().into(),
-            picture: member
-                .avatar_url()
-                .map(|uri| self.house.files.plain(uri.to_owned())),
+            picture: member.avatar_url().map(|uri| self.house.files.plain(uri.to_owned())),
         }
     }
 
@@ -330,6 +422,7 @@ impl Work {
                     }
                 }
                 () = self.new_people.notified() => made.clear(),
+                () = self.new_wanted.notified() => {}
             }
             self.make_lines(&mut made, &mut asked);
             let now = self.locked();
@@ -370,10 +463,7 @@ impl Work {
                     && let Some(quoted) = &line.answers
                 {
                     let at = lines.get(quoted);
-                    if message
-                        .reply
-                        .as_ref()
-                        .is_some_and(|it| it.line.as_ref() != at)
+                    if message.reply.as_ref().is_some_and(|it| it.line.as_ref() != at)
                         && let Some(reply) = &mut Arc::make_mut(message).reply
                     {
                         reply.line = at.cloned();
@@ -389,7 +479,13 @@ impl Work {
         while matches!(rows.last().map(|row| &row.what), Some(What::New)) {
             rows.pop();
         }
-        self.change(|open| open.lines = Arc::new(rows));
+        let wanted = self.wanted.lock().unwrap().clone();
+        let reached = wanted
+            .and_then(|message| Some((message.as_str().into(), lines.get(&message)?.clone())));
+        self.change(|open| {
+            open.lines = Arc::new(rows);
+            open.reached = reached;
+        });
     }
 
     /// Gets the message that `item` answers, if it is not known. Once: a
@@ -415,9 +511,7 @@ impl Work {
         let mut shown = self.shown.lock().unwrap();
         change(Arc::make_mut(&mut shown.chat));
         if shown.stage == Stage::Open {
-            self.house
-                .desk
-                .change(|view| view.open = Some(shown.chat.clone()));
+            self.house.desk.change(|view| view.open = Some(shown.chat.clone()));
         }
     }
 
@@ -438,9 +532,7 @@ impl Work {
         loop {
             let older = match now {
                 PaginationStatus::Paginating => Older::Loading,
-                PaginationStatus::Idle {
-                    hit_timeline_start: true,
-                } => Older::Beginning,
+                PaginationStatus::Idle { hit_timeline_start: true } => Older::Beginning,
                 PaginationStatus::Idle { .. } => Older::More,
             };
             self.change(|open| open.older = older);
@@ -459,16 +551,15 @@ impl Work {
         let _moves = self.house.client.event_handler_drop_guard({
             let moved = moved.clone();
             let work = Arc::downgrade(&self);
-            self.room
-                .add_event_handler(async move |event: SyncRoomMemberEvent| {
-                    if let Some(work) = work.upgrade() {
-                        work.moves
-                            .lock()
-                            .unwrap()
-                            .insert(event.state_key().clone(), event.membership().clone());
-                        moved.notify_one();
-                    }
-                })
+            self.room.add_event_handler(async move |event: SyncRoomMemberEvent| {
+                if let Some(work) = work.upgrade() {
+                    work.moves
+                        .lock()
+                        .unwrap()
+                        .insert(event.state_key().clone(), event.membership().clone());
+                    moved.notify_one();
+                }
+            })
         });
         self.look_at_people(true).await;
         self.show().await;
@@ -562,7 +653,12 @@ impl Work {
 
     async fn watch_typing(self: Arc<Self>) {
         let (_guard, mut typing) = self.room.subscribe_to_typing_notifications();
-        while let Ok(who) = typing.recv().await {
+        loop {
+            let who = match typing.recv().await {
+                Ok(who) => who,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return,
+            };
             let names = {
                 let people = self.people.lock().unwrap();
                 who.iter()

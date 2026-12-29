@@ -6,5 +6,6 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+spjalla-guests.workspace = true
 anyhow.workspace = true
 tempfile = "3"

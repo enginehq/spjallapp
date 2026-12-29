@@ -15,17 +15,20 @@ pub trait Secrets: Send + Sync {
 
 /// The Keychain on a Mac, the Credential Manager on Windows, the Secret
 /// Service on Linux.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub struct Keychain {
     /// Tells accounts apart when somebody has more than one.
     pub name: String,
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Keychain {
     fn entry(&self) -> Result<keyring::Entry> {
         Ok(keyring::Entry::new("Spjalla", &self.name)?)
     }
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Secrets for Keychain {
     fn read(&self) -> Result<Option<Vec<u8>>> {
         match self.entry()?.get_secret() {
@@ -36,9 +39,7 @@ impl Secrets for Keychain {
     }
 
     fn write(&self, secret: &[u8]) -> Result<()> {
-        self.entry()?
-            .set_secret(secret)
-            .context("the keychain could not be written")
+        self.entry()?.set_secret(secret).context("the keychain could not be written")
     }
 
     fn remove(&self) -> Result<()> {
@@ -85,6 +86,9 @@ pub struct Session {
     pub device: String,
     pub token: String,
     pub store: StoreKey,
+    /// Somebody signs out, and all of it is to be gone.
+    #[serde(default)]
+    pub leaving: bool,
 }
 
 /// Where this session's messages are, and the key to them.
@@ -108,14 +112,19 @@ impl StoreKey {
     pub fn key(&self) -> Result<Vec<u8>> {
         Ok(BASE64_STANDARD.decode(&self.key)?)
     }
+
+    /// For the words of the messages, which are kept apart from them.
+    pub fn words_key(&self) -> String {
+        self.key.clone()
+    }
 }
 
 impl Session {
     pub fn read(secrets: &dyn Secrets) -> Result<Option<Self>> {
         match secrets.read()? {
-            Some(bytes) => Ok(Some(
-                serde_json::from_slice(&bytes).context("the saved session is damaged")?,
-            )),
+            Some(bytes) => {
+                Ok(Some(serde_json::from_slice(&bytes).context("the saved session is damaged")?))
+            }
             None => Ok(None),
         }
     }
@@ -141,6 +150,7 @@ mod tests {
             device: "ABC".into(),
             token: "secret".into(),
             store: store.clone(),
+            leaving: false,
         };
         session.write(&secrets).unwrap();
         let back = Session::read(&secrets).unwrap().unwrap();

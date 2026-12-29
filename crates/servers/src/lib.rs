@@ -1,8 +1,11 @@
 //! The servers Spjalla needs, on this machine and only for this machine: a
-//! Matrix server (Tuwunel) and a call server (LiveKit). For tests, and for
-//! trying things. What they keep is gone when they stop.
+//! Matrix server (Tuwunel), a call server (LiveKit) and the one for call
+//! links. For tests, and for trying things. What they keep is gone when they
+//! stop.
 
 use anyhow::{Context, Result, bail};
+use spjalla_guests::{Guests, Limits, Settings};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,27 +14,54 @@ use tempfile::TempDir;
 
 /// What an account on [`Servers`] is made with.
 pub const INVITE: &str = "only-for-tests";
+const CALLS: &str = "livekit-server";
 const NAME: &str = "spjalla.test";
+const PATIENCE: Duration = Duration::from_secs(20);
 
 pub struct Servers {
     /// For the sign-in window: `http://127.0.0.1:…`.
     pub chat: String,
     /// `ws://127.0.0.1:…`
     pub calls: String,
+    /// Where call links are made and opened: `http://127.0.0.1:…`. Its page is
+    /// only there after `npm run build` in `web`.
+    pub links: String,
     chat_port: u16,
     chat_process: Option<Child>,
     calls_process: Option<Child>,
+    guests: Option<Guests>,
+    guests_settings: Settings,
     folder: TempDir,
 }
 
 impl Servers {
-    /// Nothing, with a word about it, when the server has not been built:
-    /// `scripts/get-server.sh`.
+    /// Nothing, with a word about it, when a server is missing.
     pub fn start() -> Result<Option<Self>> {
         let Some(program) = tuwunel() else {
             eprintln!("skipped: there is no Matrix server; scripts/get-server.sh makes one");
             return Ok(None);
         };
+        let calls = Command::new(CALLS).arg("--version").stdout(Stdio::null()).status();
+        if calls.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+            eprintln!("skipped: there is no {CALLS}; brew install livekit");
+            return Ok(None);
+        }
+        // The servers only take ports by number. Between finding a free one and a
+        // server having it, nobody else who starts servers here may look for one.
+        let turn = std::fs::File::create(std::env::temp_dir().join("spjalla-servers.lock"))?;
+        turn.lock()?;
+        let mut tries = 1;
+        loop {
+            match Self::start_all(&program) {
+                // Some other program may have been faster. The next ports are others.
+                Err(error) if tries < 3 => eprintln!("trying again: {error:#}"),
+                done => return done.map(Some),
+            }
+            tries += 1;
+        }
+    }
+
+    fn start_all(program: &Path) -> Result<Self> {
         let folder = tempfile::Builder::new().prefix("spjalla-").tempdir()?;
         let (chat_port, calls_port, media_port) = (free_tcp()?, free_tcp()?, free_udp()?);
         let calls = format!("ws://127.0.0.1:{calls_port}");
@@ -45,7 +75,7 @@ impl Servers {
             folder.path().join("livekit.yaml"),
             calls_settings(calls_port, media_port, chat_port),
         )?;
-        let calls_process = Command::new("livekit-server")
+        let calls_process = Command::new(CALLS)
             .arg("--config")
             .arg(folder.path().join("livekit.yaml"))
             .stdout(log("livekit.log")?)
@@ -53,17 +83,55 @@ impl Servers {
             .stdin(Stdio::null())
             .spawn()
             .context("starting livekit-server (brew install livekit)")?;
+        let chat = format!("http://127.0.0.1:{chat_port}");
+        let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
+        let guests_settings = Settings {
+            listen: ([127, 0, 0, 1], 0).into(),
+            page: page.exists().then_some(page),
+            state: folder.path().join("links.json"),
+            calls: calls.clone(),
+            calls_inside: format!("http://127.0.0.1:{calls_port}"),
+            chat_inside: chat.clone(),
+            server_name: NAME.into(),
+            api_key: CALL_KEY.into(),
+            api_secret: CALL_SECRET.into(),
+            behind_proxy: false,
+            // Everybody asks from one address here.
+            limits: Limits { shortest: 1, joins: 1000, changes: 1000, ..Default::default() },
+        };
         let mut servers = Self {
-            chat: format!("http://127.0.0.1:{chat_port}"),
+            chat,
             calls,
+            links: String::new(),
             chat_port,
             chat_process: None,
             calls_process: Some(calls_process),
+            guests: None,
+            guests_settings,
             folder,
         };
-        servers.start_chat_with(&program)?;
-        servers.wait(calls_port, "livekit-server")?;
-        Ok(Some(servers))
+        servers.start_chat_with(program)?;
+        if let Err(error) = is_up(&mut servers.calls_process, calls_port, "/") {
+            let said = std::fs::read_to_string(servers.folder.path().join("livekit.err"));
+            bail!("livekit-server: {error:#}:\n{}", said.unwrap_or_default());
+        }
+        servers.start_links()?;
+        Ok(servers)
+    }
+
+    /// The server for call links goes away.
+    pub fn stop_links(&mut self) {
+        self.guests = None;
+    }
+
+    /// It comes back, with everything it knew.
+    pub fn start_links(&mut self) -> Result<()> {
+        let guests = Guests::start(self.guests_settings.clone())?;
+        // Any port will do the first time, and after that it stays.
+        self.guests_settings.listen = guests.address;
+        self.links = format!("http://{}", guests.address);
+        self.guests = Some(guests);
+        Ok(())
     }
 
     /// The Matrix server goes away, as when the network is gone.
@@ -92,18 +160,8 @@ impl Servers {
                 .spawn()
                 .context("starting tuwunel")?,
         );
-        self.wait(self.chat_port, "tuwunel")
-    }
-
-    fn wait(&mut self, port: u16, name: &str) -> Result<()> {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(20) {
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        bail!("{name} did not start:\n{}", self.log())
+        is_up(&mut self.chat_process, self.chat_port, "/_matrix/client/versions")
+            .map_err(|error| anyhow::anyhow!("tuwunel: {error:#}:\n{}", self.log()))
     }
 
     /// What the Matrix server had to say.
@@ -123,6 +181,36 @@ impl Drop for Servers {
         end(&mut self.chat_process);
         end(&mut self.calls_process);
     }
+}
+
+/// Waits until a server answers as it should. When it has ended, whoever answers
+/// is somebody else.
+fn is_up(process: &mut Option<Child>, port: u16, path: &str) -> Result<()> {
+    let start = Instant::now();
+    while start.elapsed() < PATIENCE {
+        let well = answers(port, path);
+        let process = process.as_mut().context("it was never started")?;
+        if let Some(status) = process.try_wait()? {
+            bail!("it ended with {status}");
+        }
+        if well {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("it did not start")
+}
+
+fn answers(port: u16, path: &str) -> bool {
+    let ask = || -> std::io::Result<String> {
+        let mut line = TcpStream::connect(("127.0.0.1", port))?;
+        line.set_read_timeout(Some(Duration::from_secs(2)))?;
+        write!(line, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?;
+        let mut answer = [0; 12];
+        line.read_exact(&mut answer)?;
+        Ok(String::from_utf8_lossy(&answer).into_owned())
+    };
+    ask().is_ok_and(|answer| answer == "HTTP/1.1 200")
 }
 
 fn end(process: &mut Option<Child>) {
@@ -197,6 +285,9 @@ logging: {{ level: warn }}
 webhook:
   api_key: {CALL_KEY}
   urls: ["http://127.0.0.1:{chat}/_tuwunel/livekit/webhook"]
+# As in server/host: the chat server and the one for call links make the rooms.
+room:
+  auto_create: false
 rtc:
   udp_port: {media}
   tcp_port: 0
@@ -204,6 +295,9 @@ rtc:
   node_ip: 127.0.0.1
   enable_loopback_candidate: true
   stun_servers: ["127.0.0.1:9"]
+  # Otherwise it calls every network of this machine 127.0.0.1 and keeps one of them by chance.
+  ips:
+    includes: ["127.0.0.1/32"]
 "#
     )
 }
