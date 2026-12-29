@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker};
-use rune_kit::{ImageZoom, KitTheme};
+use rune_kit::{ImageZoom, KitTheme, SelectState};
 use spjalla_model::*;
 
-use crate::call::{CallAsk, Calls};
+use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::pictures::Pictures;
 use crate::style;
 use crate::words::Lang;
@@ -19,10 +19,13 @@ use crate::words::Lang;
 const TYPED: WakeKey = WakeKey::new(1);
 const FIND: WakeKey = WakeKey::new(2);
 const FLASH: WakeKey = WakeKey::new(3);
+const SEARCH: WakeKey = WakeKey::new(4);
+const KEEP: WakeKey = WakeKey::new(5);
 
 /// Seconds without a key until the others no longer see "is typing".
 const TYPING_STOPS: f64 = 5.0;
 const FIND_AFTER: f64 = 0.25;
+const KEEP_AFTER: f64 = 1.0;
 const FLASH_FOR: f64 = 1.6;
 
 pub struct Window {
@@ -52,6 +55,10 @@ pub struct Window {
     pub(crate) zoom: ImageZoom,
     /// The list and the chat take turns. Set while drawing, read by the keyboard.
     pub(crate) narrow: Cell<bool>,
+    /// The details stand beside the chat and not over it. Set while drawing too.
+    pub(crate) roomy: Cell<bool>,
+    /// Fingers and no mouse, as on a phone. Set while drawing too.
+    pub(crate) touch: Cell<bool>,
 
     /// The line that a jump just landed on.
     pub(crate) flash: Option<(LineId, f64)>,
@@ -62,11 +69,30 @@ pub struct Window {
     seen: Option<LineId>,
     /// Which lines are on the screen.
     lines: Range<usize>,
+    /// Which chats of the list are.
+    listed: Vec<ChatId>,
     /// The first line there was when older ones were asked for.
     asked_older: Option<LineId>,
     show_new: bool,
-    typed: Option<f64>,
+    /// When something was last typed, and in which chat.
+    typed: Option<(f64, ChatId)>,
     find: Option<f64>,
+    search: Option<f64>,
+    /// When what is being written is to be kept.
+    keep: Option<f64>,
+    /// What has been kept, or came back, by chat.
+    kept: HashMap<ChatId, String>,
+    /// A message that is to be shown when its line is there.
+    wanted: Option<Arc<str>>,
+    pub(crate) leaving: Leaving,
+    /// What the sheet about signing out said of the backup when somebody agreed to it.
+    told: Backup,
+    looking_at: Option<ChatId>,
+    on_look: Box<dyn Fn(Option<ChatId>)>,
+    reads_link: Box<dyn Fn(&str) -> Option<String>>,
+    on_secret: Box<dyn Fn(bool)>,
+    /// What was told last.
+    secret: bool,
 }
 
 #[derive(Default)]
@@ -77,23 +103,73 @@ pub struct Draft {
     /// What was being written when an older message was opened for editing.
     aside: Option<String>,
     pub files: Vec<PathBuf>,
-    /// A pasted one, as a PNG.
-    pub picture: Option<Vec<u8>>,
+    /// Pasted ones, as PNGs.
+    pub pictures: Vec<Vec<u8>>,
+}
+
+impl Draft {
+    /// Something is to be sent beside the words.
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty() || !self.pictures.is_empty()
+    }
+}
+
+/// How far signing out has come.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Leaving {
+    #[default]
+    No,
+    /// It was asked for. What is not sent or kept yet is waited for.
+    Waiting,
+    /// Not all of that happened, so it needs another word.
+    Behind,
 }
 
 /// What stands over the window.
 #[derive(Clone, PartialEq)]
 pub enum Sheet {
-    NewChat { group: bool },
+    NewChat {
+        group: bool,
+    },
     AddPeople,
     Rename,
     Settings,
     EnterKey,
+    /// With my password: what cannot be done by whoever finds the window open.
+    RemoveDevice(MyDevice),
+    StartOver,
+    ChangePassword,
     SignOut,
     Leave,
     Remove(Person),
     Delete(LineId),
-    Picture { media: MediaId, name: Arc<str> },
+    /// Calls that anybody can join who has their link.
+    CallLink,
+    /// Which microphone, speaker and camera calls use.
+    CallDevices,
+    JoinLink {
+        address: Arc<str>,
+        server: Arc<str>,
+    },
+    Picture {
+        media: MediaId,
+        name: Arc<str>,
+    },
+}
+
+impl Sheet {
+    /// It is about the open chat, and means nothing in another one.
+    fn of_chat(&self) -> bool {
+        matches!(
+            self,
+            Self::AddPeople
+                | Self::Rename
+                | Self::Leave
+                | Self::Remove(_)
+                | Self::Delete(_)
+                | Self::Picture { .. }
+        )
+    }
 }
 
 /// The fields of the sheets. Only one is open at a time, so they are shared.
@@ -102,6 +178,8 @@ pub struct Form {
     pub find: TextEdit,
     pub name: TextEdit,
     pub who: Vec<Person>,
+    /// The lists of microphones, speakers and cameras.
+    pub lists: [SelectState; 3],
 }
 
 #[derive(Default)]
@@ -127,11 +205,17 @@ pub enum EmojiFor {
     Line(LineId, (f32, f32)),
 }
 
+/// The faces for the list of members. The last ones of very many have to do without: they are all
+/// drawn at once.
+fn member_faces(open: &OpenChat) -> impl Iterator<Item = &MediaId> {
+    open.members.iter().take(60).filter_map(|member| member.person.picture.as_ref())
+}
+
 fn first_line(open: &OpenChat) -> Option<&LineId> {
     open.lines.first().map(|row| &row.id)
 }
 
-fn field(words: &str) -> TextEdit {
+pub(crate) fn field(words: &str) -> TextEdit {
     let mut edit = TextEdit::new(words);
     select_all(&mut edit);
     edit.focused = true;
@@ -167,6 +251,8 @@ impl Window {
             emoji: None,
             zoom: ImageZoom::new(),
             narrow: Cell::new(false),
+            roomy: Cell::new(true),
+            touch: Cell::new(false),
             flash: None,
             far_up: false,
             dropping: false,
@@ -174,17 +260,63 @@ impl Window {
             active: true,
             seen: None,
             lines: 0..0,
+            listed: Vec::new(),
             asked_older: None,
             show_new: false,
             typed: None,
             find: None,
+            search: None,
+            keep: None,
+            kept: HashMap::new(),
+            wanted: None,
+            leaving: Leaving::No,
+            told: Backup::Unknown,
+            looking_at: None,
+            on_look: Box::new(|_| ()),
+            reads_link: Box::new(|_| None),
+            on_secret: Box::new(|_| ()),
+            secret: false,
         }
+    }
+
+    /// Called with the chat whose lines somebody can see now, or nothing. Whatever comes in there
+    /// need not be told of.
+    pub fn on_look(mut self, look: impl Fn(Option<ChatId>) + 'static) -> Self {
+        self.on_look = Box::new(look);
+        self
     }
 
     /// Where what is asked of a call goes. Without this, it goes nowhere.
     pub fn on_call(mut self, send: impl Fn(CallAsk) + 'static) -> Self {
         self.send_call = Box::new(send);
         self
+    }
+
+    /// Tells which addresses are links to calls, and on which server. Those are joined here instead
+    /// of in a browser.
+    pub fn reads_link(mut self, server: impl Fn(&str) -> Option<String> + 'static) -> Self {
+        self.reads_link = Box::new(server);
+        self
+    }
+
+    /// Called when something comes that no picture of the window may show, and when it is gone.
+    pub fn on_secret(mut self, tell: impl Fn(bool) + 'static) -> Self {
+        self.on_secret = Box::new(tell);
+        self
+    }
+
+    /// The recovery key is on the screen, or is being typed: whoever has it can read everything.
+    pub fn shows_secret(&self) -> bool {
+        self.view.safety.new_key.is_some() || matches!(self.sheet, Some(Sheet::EnterKey))
+    }
+
+    /// Whenever that may have changed, before the next picture is drawn.
+    fn tell_secret(&mut self) {
+        let shows = self.shows_secret();
+        if shows != self.secret {
+            self.secret = shows;
+            (self.on_secret)(shows);
+        }
     }
 
     /// Fills in the server on the sign-in screen.
@@ -213,27 +345,64 @@ impl Window {
         (self.send)(ask);
     }
 
+    /// For what is done in the chat on the screen: it happens there or not at all, also when the
+    /// other side has opened another one that has not come here yet.
+    pub(crate) fn ask_here(&self, ask: Ask) {
+        if let Some(open) = self.open() {
+            self.ask(Ask::In(open.id.clone(), Box::new(ask)));
+        }
+    }
+
     pub fn ask_call(&mut self, ask: CallAsk) {
+        use CallAsk::{Answer, Join, JoinLink, Start};
+        let enters = matches!(ask, Start { .. } | Join(_) | Answer { .. } | JoinLink(_));
+        if enters && self.leaving == Leaving::Waiting {
+            return;
+        }
         (self.send_call)(ask);
     }
 
     /// The calls there are now.
     pub fn set_calls(&mut self, calls: Calls) {
         self.call_big &= calls.current.is_some();
+        let by_link = |calls: &Calls| {
+            let current = calls.current.as_ref().filter(|call| call.link.is_some());
+            current.map(|call| call.chat.clone())
+        };
+        let (was, is) = (by_link(&self.calls), by_link(&calls));
+        let before = self.calls.current.is_some();
         self.calls = calls;
+        match (before, self.calls.current.is_some()) {
+            // The buttons need to know what there is to choose from.
+            (false, true) if self.touch.get() => self.ask_call(CallAsk::FindDevices),
+            // The next call begins with the camera that looks at whoever holds the phone.
+            (true, false) if self.touch.get() => self.use_device(DeviceKind::Camera, ""),
+            _ => {}
+        }
+        if was != is {
+            if was.is_some() && self.picked == was {
+                (self.picked, self.waiting) = (None, false);
+            }
+            self.show_link_call();
+        }
+        self.look_at_lines();
     }
 
     /// The newest of everything. Drafts, scrolling and what is open stay as they are.
     pub fn set_view(&mut self, view: View) {
         let before = std::mem::replace(&mut self.view, view);
+        self.tell_secret();
         let open = self.view.open.clone();
-        let (was, is) = (
-            before.open.as_ref().map(|o| &o.id),
-            open.as_ref().map(|o| &o.id),
-        );
+        let (was, is) = (before.open.as_ref().map(|o| &o.id), open.as_ref().map(|o| &o.id));
 
         if self.waiting && is == self.picked.as_ref() {
             self.waiting = false;
+        } else if self.waiting
+            && self.view.not_opened != before.not_opened
+            && self.view.not_opened.as_ref().map(|(id, _)| id) == self.picked.as_ref()
+        {
+            // The trouble says why.
+            (self.waiting, self.picked, self.wanted) = (false, None, None);
         } else if !self.waiting && was != is {
             self.picked = is.cloned();
         }
@@ -248,18 +417,70 @@ impl Window {
         }
         // A form that has done its work: passwords are not kept.
         if !matches!(self.view.stage, Stage::SignedOut { .. }) {
-            self.sign = Sign {
-                server: std::mem::take(&mut self.sign.server),
-                ..Sign::default()
-            };
+            self.sign = Sign { server: std::mem::take(&mut self.sign.server), ..Sign::default() };
         }
-        if !matches!(self.view.stage, Stage::Ready { .. }) {
-            self.sheet = None;
-            self.drafts.clear();
+        if matches!(before.stage, Stage::Ready { .. })
+            && !matches!(self.view.stage, Stage::Ready { .. })
+        {
+            self.forget();
+            self.tell_secret();
         }
+        if self.view.safety.behind > before.safety.behind {
+            self.leaving = Leaving::No;
+            self.show(Sheet::SignOut);
+            self.leaving = Leaving::Behind;
+        }
+        // Without the backup that was there when somebody agreed, it is another question.
+        if self.leaving == Leaving::Behind
+            && self.told == Backup::On
+            && self.view.safety.backup != Backup::On
+        {
+            self.leaving = Leaving::No;
+        }
+        self.name_draft();
         self.pictures.refresh(&self.view.media);
         self.want_faces();
         self.look_at_lines();
+    }
+
+    /// Somebody has signed out: nothing of theirs is for whoever comes next.
+    fn forget(&mut self) {
+        let old = std::mem::replace(self, Self::new(|_| ()));
+        self.view = old.view;
+        self.send = old.send;
+        self.send_call = old.send_call;
+        self.on_look = old.on_look;
+        self.reads_link = old.reads_link;
+        self.on_secret = old.on_secret;
+        self.secret = old.secret;
+        self.theme = old.theme;
+        self.lang = old.lang;
+        self.active = old.active;
+        self.looking_at = old.looking_at;
+        self.sign = old.sign;
+        self.pictures = old.pictures;
+        self.pictures.shrink();
+        self.pictures.keep(&HashSet::new());
+    }
+
+    /// What a draft is about was perhaps still on its way when it was begun. By its line it could
+    /// not be found again after the chat was closed.
+    fn name_draft(&mut self) {
+        let draft = self.draft();
+        let lines =
+            [draft.edit.as_ref(), draft.reply.as_ref().and_then(|reply| reply.line.as_ref())];
+        let [edit, reply] = lines.map(|line| Some(self.lasting(line?)));
+        let draft = self.draft_mut();
+        draft.edit = edit;
+        if let Some(about) = &mut draft.reply {
+            about.line = reply;
+        }
+    }
+
+    /// What stands for this message as long as possible.
+    fn lasting(&self, line: &LineId) -> LineId {
+        let event = self.message(line).and_then(|m| m.event.clone());
+        event.map_or_else(|| line.clone(), LineId)
     }
 
     /// Another chat is on the screen than before.
@@ -269,38 +490,59 @@ impl Window {
         (self.far_up, self.at_end, self.dropping) = (false, false, false);
         self.lines = 0..0;
         self.show_new = true;
-        if let Some(sheet) = &self.sheet
-            && !matches!(sheet, Sheet::Settings | Sheet::EnterKey | Sheet::SignOut)
-        {
-            self.sheet = None;
-        }
+        self.leave_chat_sheet();
+        self.keep_drafts();
         if let Some(open) = &self.view.open {
-            self.drafts.entry(open.id.clone()).or_default();
+            let draft = self.drafts.entry(open.id.clone()).or_default();
+            // From the last time the app was on.
+            if !self.kept.contains_key(&open.id) {
+                self.kept.insert(open.id.clone(), open.draft.to_string());
+                if draft.text.text.is_empty() {
+                    draft.text.text = open.draft.to_string();
+                    to_end(&mut draft.text);
+                }
+            }
+            // It was never sent as long as the chat was open, so its line is gone. What was written
+            // about it stays.
+            if draft.edit.as_ref().is_some_and(|line| !line.lasts()) {
+                draft.edit = None;
+                if let Some(aside) = draft.aside.take().filter(|aside| !aside.is_empty()) {
+                    draft.text.text = format!("{aside}\n{}", draft.text.text);
+                    to_end(&mut draft.text);
+                }
+            }
+            let line = draft.reply.as_ref().and_then(|reply| reply.line.as_ref());
+            if line.is_some_and(|line| !line.lasts()) {
+                draft.reply = None;
+            }
         }
         let faces = self.faces();
         self.pictures.keep(&faces);
     }
 
+    /// A sheet about a chat that is not on the screen any more goes with it.
+    fn leave_chat_sheet(&mut self) {
+        if self.sheet.as_ref().is_some_and(Sheet::of_chat) {
+            self.sheet = None;
+            self.tell_secret();
+            self.form = Form::default();
+            self.pictures.shrink();
+        }
+    }
+
+    /// The faces that are on the screen, but for those between the lines and in the details.
     fn faces(&self) -> HashSet<MediaId> {
-        let mut faces: HashSet<_> = self
-            .view
-            .chats
-            .iter()
-            .filter_map(|chat| chat.picture.clone())
-            .collect();
+        let found = self.hits().iter().map(|hit| &hit.chat);
+        let shown: HashSet<_> = self.listed.iter().chain(found).collect();
+        let chats = self.view.chats.iter().filter(|chat| shown.contains(&chat.id));
+        let mut faces: HashSet<_> = chats.filter_map(|chat| chat.picture.clone()).collect();
         if let Stage::Ready { me, .. } = &self.view.stage {
             faces.extend(me.picture.clone());
         }
         if let Some(open) = &self.view.open {
             faces.extend(open.picture.clone());
         }
-        faces.extend(
-            self.view
-                .found
-                .people
-                .iter()
-                .filter_map(|p| p.picture.clone()),
-        );
+        faces.extend(self.view.found.people.iter().filter_map(|p| p.picture.clone()));
         faces
     }
 
@@ -311,52 +553,182 @@ impl Window {
         if self.details {
             self.want_members();
         }
+        self.let_go();
+    }
+
+    /// These chats of the list are on the screen.
+    pub(crate) fn saw_chats(&mut self, chats: Vec<ChatId>) {
+        if self.listed != chats {
+            self.listed = chats;
+            self.want_faces();
+        }
+    }
+
+    /// Lets go of pictures that are far away, when there are many.
+    fn let_go(&mut self) {
+        if self.pictures.many() {
+            let keep = match self.open().cloned() {
+                Some(open) => self.near(&open),
+                None => self.faces(),
+            };
+            self.pictures.keep(&keep);
+        }
     }
 
     fn want_members(&mut self) {
         let Some(open) = self.view.open.clone() else {
             return;
         };
-        for picture in open
-            .members
-            .iter()
-            .filter_map(|m| m.person.picture.as_ref())
-        {
+        for picture in member_faces(&open) {
             self.want(picture);
         }
     }
 
-    fn want(&mut self, media: &MediaId) {
+    pub(crate) fn want(&mut self, media: &MediaId) {
         if self.pictures.want(media, &self.view.media) {
             self.ask(Ask::Fetch(media.clone()));
         }
     }
 
     pub(crate) fn fetch_again(&mut self, media: &MediaId) {
-        self.pictures.ask_again(media);
-        self.ask(Ask::Fetch(media.clone()));
+        self.pictures.ask_again(media, &self.view.media);
+        self.ask(Ask::FetchAgain(media.clone()));
     }
 
     // ---- The open chat
 
     /// The open chat, once it is the one that was chosen.
     pub(crate) fn open(&self) -> Option<&Arc<OpenChat>> {
-        self.view
-            .open
-            .as_ref()
-            .filter(|open| Some(&open.id) == self.picked.as_ref())
+        self.view.open.as_ref().filter(|open| Some(&open.id) == self.picked.as_ref())
     }
 
-    pub(crate) fn pick(&mut self, id: &ChatId, tx: &mut Tx) {
+    pub fn pick(&mut self, id: &ChatId, tx: &mut Tx) {
+        self.go_to(id);
+        // On a phone the keyboard would cover half of what somebody came to read.
+        if !self.touch.get() {
+            tx.focus_when_shown("write", false);
+        }
+    }
+
+    pub(crate) fn go_to(&mut self, id: &ChatId) {
+        self.wanted = None;
         self.stop_typing();
         self.details = false;
         self.call_big = false;
         if self.picked.as_ref() != Some(id) {
+            self.leave_chat_sheet();
             self.picked = Some(id.clone());
             self.waiting = self.view.open.as_ref().is_none_or(|open| open.id != *id);
             self.ask(Ask::Open(id.clone()));
         }
-        tx.focus_when_shown("write", false);
+        self.look_at_lines();
+    }
+
+    /// Goes into a call. What it is steered with is in its chat.
+    pub(crate) fn go_in(&mut self, id: &ChatId, ask: CallAsk) {
+        self.go_to(id);
+        self.ask_call(ask);
+    }
+
+    /// Shows the call by link that I am in. It stands where a chat would, and no chat is open.
+    pub(crate) fn show_link_call(&mut self) {
+        let Some(call) = self.calls.current.as_ref().filter(|call| call.link.is_some()) else {
+            return;
+        };
+        let id = call.chat.clone();
+        if self.picked.as_ref() != Some(&id) {
+            self.close();
+            // No chat ever comes for it, so whichever was still on its way is not shown.
+            (self.picked, self.waiting) = (Some(id), true);
+            self.look_at_lines();
+        }
+    }
+
+    /// The call that is on the whole pane, instead of a chat.
+    pub(crate) fn link_call(&self) -> Option<&Current> {
+        let current = self.calls.current.as_ref();
+        current.filter(|call| call.link.is_some() && Some(&call.chat) == self.picked.as_ref())
+    }
+
+    /// Something in a message was pressed.
+    pub(crate) fn follow(&mut self, to: &str, tx: &mut Tx) {
+        if let Some(server) = (self.reads_link)(to) {
+            return self.show(Sheet::JoinLink { address: to.into(), server: server.into() });
+        }
+        // Only what a browser or a mail program opens: a message must not start programs.
+        if ["https://", "http://", "mailto:"].iter().any(|kind| to.starts_with(kind)) {
+            let _ = tx.open_url(to);
+        }
+    }
+
+    /// Goes into the call of a link. It is shown when it is there.
+    pub(crate) fn join_link(&mut self, address: &Arc<str>) {
+        self.hide();
+        self.ask_call(CallAsk::JoinLink(address.clone()));
+        // Already in it, so nothing new comes.
+        let there = self.calls.current.as_ref().and_then(|call| call.link.as_ref());
+        if there == Some(address) {
+            self.show_link_call();
+        }
+    }
+
+    pub(crate) fn join_pasted(&mut self) {
+        if let Some((address, server)) = self.pasted_link() {
+            self.show(Sheet::JoinLink { address, server });
+        }
+    }
+
+    /// The call link in the field, and its server.
+    pub(crate) fn pasted_link(&self) -> Option<(Arc<str>, Arc<str>)> {
+        let address = self.form.find.text.trim();
+        Some((address.into(), (self.reads_link)(address)?.into()))
+    }
+
+    /// An empty id is whatever the system uses.
+    pub(crate) fn use_device(&mut self, kind: DeviceKind, id: &str) {
+        let devices = Arc::make_mut(&mut self.calls.devices);
+        let devices = match kind {
+            DeviceKind::Microphone => &mut devices.microphones,
+            DeviceKind::Speaker => &mut devices.speakers,
+            DeviceKind::Camera => &mut devices.cameras,
+        };
+        // One that is unplugged is in the list only as the chosen one.
+        let device = devices.all.iter().chain(&devices.chosen).find(|d| *d.id == *id).cloned();
+        if devices.chosen != device {
+            devices.chosen = device.clone();
+            self.ask_call(CallAsk::Use(kind, device));
+        }
+    }
+
+    /// Whether a phone's calls are heard from its loudspeaker. Nothing where there is no choice.
+    pub(crate) fn is_loud(&self) -> Option<bool> {
+        let speakers = &self.calls.devices.speakers;
+        let now = speakers.chosen.as_ref().or(speakers.all.first())?;
+        (speakers.all.len() > 1).then_some(&*now.id == "loud")
+    }
+
+    /// Goes on with the other of a phone's two.
+    pub(crate) fn other_device(&mut self, kind: DeviceKind) {
+        let devices = match kind {
+            DeviceKind::Speaker => &self.calls.devices.speakers,
+            _ => &self.calls.devices.cameras,
+        };
+        let now = devices.chosen.as_ref().or(devices.all.first());
+        if let Some(other) = devices.all.iter().find(|one| Some(*one) != now) {
+            self.use_device(kind, &other.id.clone());
+        }
+    }
+
+    pub(crate) fn enlarge_call(&mut self, on: bool) {
+        self.call_big = on;
+        self.look_at_lines();
+    }
+
+    /// Goes to a message that was looked for.
+    pub(crate) fn pick_message(&mut self, hit: &Hit, tx: &mut Tx) {
+        self.pick(&hit.chat, tx);
+        self.wanted = Some(hit.message.clone());
+        self.ask(Ask::Reach { chat: hit.chat.clone(), message: hit.message.clone() });
     }
 
     /// Asks for a chat that is not in the list yet. It is shown when it comes, whatever was
@@ -369,6 +741,7 @@ impl Window {
 
     pub(crate) fn close(&mut self) {
         self.stop_typing();
+        self.leave_chat_sheet();
         self.picked = None;
         self.waiting = false;
         self.details = false;
@@ -387,12 +760,35 @@ impl Window {
         self.look_at_lines();
     }
 
-    pub(crate) fn became_active(&mut self, active: bool) {
+    /// Whether somebody looks at the window and nothing else.
+    pub fn became_active(&mut self, active: bool) {
         self.active = active;
+        if !active {
+            self.keep_drafts();
+        }
         self.look_at_lines();
     }
 
+    /// The chat whose lines are on the screen: no call, no sheet and no details over them, and
+    /// nobody works in another window.
+    fn looks_at(&self) -> Option<&ChatId> {
+        let open = self.open()?;
+        let mut calls = self.calls.current.iter();
+        let hidden = (self.call_big && calls.any(|call| call.chat == open.id))
+            || (self.details && !self.roomy.get())
+            || self.sheet.is_some()
+            || self.view.safety.checking.is_some()
+            || self.view.safety.other_backup.is_some()
+            || self.view.safety.new_key.is_some();
+        (self.active && !hidden).then_some(&open.id)
+    }
+
     fn look_at_lines(&mut self) {
+        let now = self.looks_at().cloned();
+        if self.looking_at != now {
+            self.looking_at.clone_from(&now);
+            (self.on_look)(now);
+        }
         let Some(open) = self.open().cloned() else {
             return;
         };
@@ -406,7 +802,7 @@ impl Window {
             && self.asked_older.as_ref() != Some(first)
         {
             self.asked_older = Some(first.clone());
-            self.ask(Ask::Older);
+            self.ask_here(Ask::Older);
         }
         // One more at each end: the picture's size is known before it comes on the screen.
         let from = self.lines.start.saturating_sub(1).min(open.lines.len());
@@ -424,24 +820,51 @@ impl Window {
             }
         }
         let last = open.lines.last().map(|row| row.id.clone());
-        if self.at_end && self.active && last.is_some() && self.seen != last {
-            self.seen = last;
-            self.ask(Ask::Seen);
+        if self.at_end
+            && self.looking_at.is_some()
+            && self.seen != last
+            && let Some(last) = last
+        {
+            self.seen = Some(last.clone());
+            self.ask_here(Ask::Seen(last));
         }
+        self.let_go();
+    }
+
+    /// The pictures that are on the screen or may soon be.
+    fn near(&self, open: &OpenChat) -> HashSet<MediaId> {
+        const AROUND: usize = 30;
+        let mut near = self.faces();
+        if let Some(Sheet::Picture { media, .. }) = &self.sheet {
+            near.insert(media.clone());
+        }
+        if self.details {
+            near.extend(member_faces(open).cloned());
+        }
+        let from = self.lines.start.saturating_sub(AROUND).min(open.lines.len());
+        let to = (self.lines.end + AROUND).min(open.lines.len());
+        for row in &open.lines[from..to] {
+            if let What::Message(message) = &row.what {
+                if let Body::Picture(file) = &message.body {
+                    near.insert(file.media.clone());
+                }
+                let faces = message.seen.iter().chain(Some(&message.from));
+                near.extend(faces.filter_map(|person| person.picture.clone()));
+            }
+        }
+        near
     }
 
     pub(crate) fn ask_older(&mut self) {
         self.asked_older = self.open().and_then(|open| first_line(open).cloned());
-        self.ask(Ask::Older);
+        self.ask_here(Ask::Older);
     }
 
     pub(crate) fn message(&self, line: &LineId) -> Option<&Arc<Message>> {
-        let row = self
-            .open()?
-            .lines
-            .iter()
-            .rev()
-            .find(|row| row.id == *line)?;
+        let row = self.open()?.lines.iter().rev().find(|row| match &row.what {
+            What::Message(message) => row.id == *line || message.event.as_ref() == Some(&line.0),
+            _ => false,
+        })?;
         match &row.what {
             What::Message(message) => Some(message),
             _ => None,
@@ -461,9 +884,7 @@ impl Window {
     // ---- Writing
 
     pub(crate) fn draft(&self) -> &Draft {
-        self.open()
-            .and_then(|open| self.drafts.get(&open.id))
-            .unwrap_or(&self.nothing)
+        self.open().and_then(|open| self.drafts.get(&open.id)).unwrap_or(&self.nothing)
     }
 
     pub(crate) fn draft_mut(&mut self) -> &mut Draft {
@@ -474,6 +895,10 @@ impl Window {
     }
 
     pub(crate) fn typed(&mut self, tx: &mut Tx) {
+        if self.keep.is_none() {
+            self.keep = Some(tx.clock() + KEEP_AFTER);
+            tx.wake_after_key(KEEP, std::time::Duration::from_secs_f64(KEEP_AFTER));
+        }
         if self.draft().text.text.trim().is_empty() {
             return self.stop_typing();
         }
@@ -481,22 +906,42 @@ impl Window {
         if self.draft().edit.is_some() {
             return;
         }
-        if self.typed.replace(tx.clock()).is_none() {
-            self.ask(Ask::Typing(true));
+        let Some(chat) = self.open().map(|open| open.id.clone()) else {
+            return;
+        };
+        if self.typed.replace((tx.clock(), chat)).is_none() {
+            self.ask_here(Ask::Typing(true));
             tx.wake_after_key(TYPED, std::time::Duration::from_secs_f64(TYPING_STOPS));
         }
     }
 
+    /// Has what is being written kept, in every chat where that has changed.
+    fn keep_drafts(&mut self) {
+        self.keep = None;
+        for (chat, draft) in &self.drafts {
+            // The words of an older message are there anyway.
+            let text = match &draft.edit {
+                Some(_) => draft.aside.as_deref().unwrap_or_default(),
+                None => &*draft.text.text,
+            };
+            let kept = self.kept.get(chat).map_or("", |kept| kept);
+            if text != kept {
+                self.kept.insert(chat.clone(), text.to_string());
+                (self.send)(Ask::Draft { chat: chat.clone(), text: text.to_string() });
+            }
+        }
+    }
+
     fn stop_typing(&mut self) {
-        if self.typed.take().is_some() {
-            self.ask(Ask::Typing(false));
+        if let Some((_, chat)) = self.typed.take() {
+            self.ask(Ask::In(chat, Box::new(Ask::Typing(false))));
         }
     }
 
     pub(crate) fn can_send(&self) -> bool {
         let draft = self.draft();
         let words = !draft.text.text.trim().is_empty();
-        words || (draft.edit.is_none() && (!draft.files.is_empty() || draft.picture.is_some()))
+        words || (draft.edit.is_none() && draft.has_files())
     }
 
     pub(crate) fn submit(&mut self, tx: &mut Tx) {
@@ -506,12 +951,11 @@ impl Window {
         let draft = self.draft_mut();
         let text = draft.text.text.trim().to_string();
         if let Some(line) = draft.edit.clone() {
-            let same = self
-                .message(&line)
-                .is_some_and(|m| written(&m.body).as_deref() == Some(&*text));
+            let same =
+                self.message(&line).is_some_and(|m| written(&m.body).as_deref() == Some(&*text));
             self.stop_edit();
             if !same {
-                self.ask(Ask::Edit { line, text });
+                self.ask_here(Ask::Edit { line, text });
             }
             return;
         }
@@ -520,29 +964,21 @@ impl Window {
         draft.text.focused = focused;
         let mut reply = draft.reply.take().and_then(|quote| quote.line);
         let files = std::mem::take(&mut draft.files);
-        let picture = draft.picture.take();
+        let pictures = std::mem::take(&mut draft.pictures);
         let mut caption = Some(text).filter(|text| !text.is_empty());
         self.stop_typing();
-        if let Some(png) = picture {
+        for png in pictures {
             let (caption, reply) = (caption.take(), reply.take());
-            self.ask(Ask::SendPicture {
-                png,
-                name: "picture.png".into(),
-                caption,
-                reply,
-            });
+            self.ask_here(Ask::SendPicture { png, caption, reply });
         }
         if !files.is_empty() {
             let (caption, reply) = (caption.take(), reply.take());
-            self.ask(Ask::SendFiles {
-                paths: files,
-                caption,
-                reply,
-            });
+            self.ask_here(Ask::SendFiles { paths: files, caption, reply });
         }
         if let Some(text) = caption {
-            self.ask(Ask::Say { text, reply });
+            self.ask_here(Ask::Say { text, reply });
         }
+        self.keep_drafts();
         self.show_newest(tx);
     }
 
@@ -554,7 +990,13 @@ impl Window {
             Key::Up if plain && draft.text.text.is_empty() && !draft.text.is_composing() => {
                 let mine = self.open().and_then(|open| {
                     open.lines.iter().rev().find_map(|row| match &row.what {
-                        What::Message(m) if m.mine && m.can_edit && written(&m.body).is_some() => {
+                        // One that is still on its way has no name yet that lasts.
+                        What::Message(m)
+                            if m.mine
+                                && m.can_edit
+                                && m.sent == Sent::Yes
+                                && written(&m.body).is_some() =>
+                        {
                             Some(row.id.clone())
                         }
                         _ => None,
@@ -582,32 +1024,29 @@ impl Window {
             return;
         };
         self.stop_typing();
+        let line = self.lasting(line);
         let draft = self.draft_mut();
-        if draft.edit.replace(line.clone()).is_none() {
+        if draft.edit.replace(line).is_none() {
             draft.aside = Some(std::mem::take(&mut draft.text.text));
         }
-        let end = text.len();
         draft.text = TextEdit::new(text);
-        (draft.text.anchor, draft.text.focus, draft.text.focused) = (end, end, true);
+        draft.text.focused = true;
+        to_end(&mut draft.text);
     }
 
     pub(crate) fn stop_edit(&mut self) {
         let draft = self.draft_mut();
         draft.edit = None;
         let aside = draft.aside.take().unwrap_or_default();
-        let (end, focused) = (aside.len(), draft.text.focused);
+        let focused = draft.text.focused;
         draft.text = TextEdit::new(aside);
-        (draft.text.anchor, draft.text.focus, draft.text.focused) = (end, end, focused);
+        draft.text.focused = focused;
+        to_end(&mut draft.text);
     }
 
     pub(crate) fn start_reply(&mut self, line: &LineId) {
-        let Some(message) = self.message(line) else {
+        let Some(quote) = self.quote(line) else {
             return;
-        };
-        let quote = Quote {
-            line: Some(line.clone()),
-            from: message.from.name.clone(),
-            text: excerpt(&message.body).unwrap_or_default(),
         };
         if self.draft().edit.is_some() {
             self.stop_edit();
@@ -615,6 +1054,16 @@ impl Window {
         let draft = self.draft_mut();
         draft.reply = Some(quote);
         draft.text.focused = true;
+    }
+
+    /// The message on this line, for one that answers it.
+    fn quote(&self, line: &LineId) -> Option<Quote> {
+        let message = self.message(line)?;
+        Some(Quote {
+            line: Some(self.lasting(line)),
+            from: message.from.name.clone(),
+            text: excerpt(&message.body).unwrap_or_default(),
+        })
     }
 
     // ---- Files
@@ -635,16 +1084,13 @@ impl Window {
     pub(crate) fn choose_files(&mut self, tx: &mut Tx) {
         // The chat may be another one by the time the dialog closes.
         let chat = self.picked.clone();
-        tx.open_files(
-            FileDialogOptions::default(),
-            move |s: &mut Window, answer, _| {
-                if let Ok(Some(paths)) = answer
-                    && s.picked == chat
-                {
-                    s.attach(&paths);
-                }
-            },
-        );
+        tx.open_files(FileDialogOptions::default(), move |s: &mut Window, answer, _| {
+            if let Ok(Some(paths)) = answer
+                && s.picked == chat
+            {
+                s.attach(&paths);
+            }
+        });
     }
 
     pub(crate) fn paste(&mut self, content: &ClipboardContent) -> bool {
@@ -659,23 +1105,15 @@ impl Window {
         if self.draft().edit.is_some() {
             self.stop_edit();
         }
-        self.draft_mut().picture = Some(image.png().to_vec());
+        self.draft_mut().pictures.push(image.png().to_vec());
         true
     }
 
     pub(crate) fn save_file(&mut self, media: &MediaId, name: &str, tx: &mut Tx) {
         // The name is the sender's: only its last part, so that it cannot choose the folder.
-        let name = name
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches('.');
+        let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim_start_matches('.');
         let options = FileDialogOptions {
-            file_name: Some(if name.is_empty() {
-                "file".into()
-            } else {
-                name.into()
-            }),
+            file_name: Some(if name.is_empty() { "file".into() } else { name.into() }),
             ..FileDialogOptions::default()
         };
         let media = media.clone();
@@ -702,9 +1140,14 @@ impl Window {
     // ---- What stands over the window
 
     pub(crate) fn show(&mut self, sheet: Sheet) {
+        // Nothing is begun any more that the account may be gone for.
+        if self.leaving == Leaving::Waiting {
+            return;
+        }
         self.menu = None;
         self.emoji = None;
         self.form = Form::default();
+        self.leaving = Leaving::No;
         match &sheet {
             Sheet::NewChat { .. } | Sheet::AddPeople => self.form.find = field(""),
             Sheet::Rename => {
@@ -714,27 +1157,55 @@ impl Window {
                 if let Stage::Ready { me, .. } = &self.view.stage {
                     self.form.name = TextEdit::new(&*me.name);
                 }
+                self.ask(Ask::MyDevices);
             }
-            Sheet::EnterKey => self.form.name = field(""),
+            Sheet::EnterKey | Sheet::RemoveDevice(_) | Sheet::StartOver | Sheet::ChangePassword => {
+                self.form.name = field("")
+            }
+            Sheet::CallDevices => self.ask_call(CallAsk::FindDevices),
             Sheet::Picture { media, .. } => {
                 self.zoom = ImageZoom::new();
-                self.want(media);
-                self.pictures.enlarge(media, &self.view.media);
+                if self.pictures.enlarge(media, &self.view.media) {
+                    self.ask(Ask::Fetch(media.clone()));
+                }
             }
             _ => (),
         }
         self.sheet = Some(sheet);
+        self.tell_secret();
+        self.look_at_lines();
     }
 
     pub(crate) fn hide(&mut self) {
+        if self.leaving == Leaving::Waiting {
+            return;
+        }
         self.sheet = None;
+        self.tell_secret();
         self.find = None;
         self.form = Form::default();
         self.pictures.shrink();
+        self.look_at_lines();
+    }
+
+    pub(crate) fn sign_out(&mut self, anyway: bool) {
+        if self.leaving == Leaving::No {
+            self.told = self.view.safety.backup;
+        }
+        self.leaving = Leaving::Waiting;
+        self.ask(Ask::SignOut { anyway, told: self.told });
+    }
+
+    /// Ends the comparing that is on the screen, or puts away how it went.
+    pub(crate) fn stop_checking(&mut self) {
+        if let Some(checking) = &self.view.safety.checking {
+            self.ask(Ask::CheckCancel(checking.id.clone()));
+        }
     }
 
     pub(crate) fn show_details(&mut self, on: bool) {
         self.details = on;
+        self.look_at_lines();
         if on {
             self.want_members();
         }
@@ -745,25 +1216,42 @@ impl Window {
         tx.wake_after_key(FIND, std::time::Duration::from_secs_f64(FIND_AFTER));
     }
 
+    pub(crate) fn search_typed(&mut self, tx: &mut Tx) {
+        self.search = Some(tx.clock() + FIND_AFTER);
+        tx.wake_after_key(SEARCH, std::time::Duration::from_secs_f64(FIND_AFTER));
+    }
+
+    /// What was found for the words in the field. While others are looked for, still the last
+    /// ones, or the list would come and go with every letter.
+    pub(crate) fn hits(&self) -> &[Hit] {
+        if is_search(&self.filter.text) { &self.view.said.messages } else { &[] }
+    }
+
+    /// The first message with the words in the field, once it was looked for with just those.
+    pub(crate) fn first_hit(&self) -> Option<&Hit> {
+        let new = *self.view.said.words == *self.filter.text.trim();
+        self.hits().first().filter(|_| new)
+    }
+
     /// The words that the people on show were found with are not the ones in the field.
     pub(crate) fn searching(&self) -> bool {
         let words = self.form.find.text.trim();
         !words.is_empty() && *self.view.found.words != *words
     }
 
-    pub(crate) fn toggle_person(&mut self, person: &Person) {
-        match self.form.who.iter().position(|p| p.id == person.id) {
+    /// Whether they are among those for the new group now.
+    pub(crate) fn toggle_person(&mut self, person: &Person) -> bool {
+        let at = self.form.who.iter().position(|p| p.id == person.id);
+        match at {
             Some(at) => drop(self.form.who.remove(at)),
             None => self.form.who.push(person.clone()),
         }
+        at.is_none()
     }
 
     pub(crate) fn put_emoji(&mut self, emoji: &str, tx: &mut Tx) {
         match self.emoji.take() {
-            Some(EmojiFor::Line(line, _)) => self.ask(Ask::React {
-                line,
-                key: emoji.into(),
-            }),
+            Some(EmojiFor::Line(line, _)) => self.ask_here(Ask::React { line, key: emoji.into() }),
             Some(EmojiFor::Draft) => {
                 let draft = self.draft_mut();
                 draft.text.insert(emoji);
@@ -775,14 +1263,7 @@ impl Window {
     }
 
     pub(crate) fn sign_in(&mut self) {
-        let Sign {
-            create,
-            server,
-            name,
-            password,
-            invite,
-            ..
-        } = &self.sign;
+        let Sign { create, server, name, password, invite, .. } = &self.sign;
         let word = |edit: &TextEdit| edit.text.trim().to_string();
         let (server, name, invite) = (word(server), word(name), word(invite));
         let password = password.text.clone();
@@ -791,18 +1272,9 @@ impl Window {
             return;
         }
         self.ask(if *create {
-            Ask::SignUp(NewAccount {
-                server,
-                name,
-                password,
-                invite,
-            })
+            Ask::SignUp(NewAccount { server, name, password, invite })
         } else {
-            Ask::SignIn {
-                server,
-                name,
-                password,
-            }
+            Ask::SignIn { server, name, password }
         });
     }
 
@@ -824,7 +1296,7 @@ impl Window {
             self.show(Sheet::NewChat { group: false });
             true
         } else if key.key == Key::Escape && self.details {
-            self.details = false;
+            self.show_details(false);
             true
         } else {
             false
@@ -834,13 +1306,20 @@ impl Window {
     /// For `AppSpec::poll`: what waits for time to pass.
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
-        if let Some(typed) = self.typed {
+        // A window that was made wider or narrower shows other things.
+        if self.looks_at() != self.looking_at.as_ref() {
+            self.look_at_lines();
+        }
+        if let Some((typed, _)) = self.typed {
             let left = typed + TYPING_STOPS - now;
             if left <= 0.0 {
                 self.stop_typing();
             } else {
                 tx.wake_after_key(TYPED, std::time::Duration::from_secs_f64(left));
             }
+        }
+        if self.keep.is_some_and(|at| now >= at - 0.001) {
+            self.keep_drafts();
         }
         if self.find.is_some_and(|at| now >= at - 0.001) {
             self.find = None;
@@ -849,11 +1328,22 @@ impl Window {
                 self.ask(Ask::FindPeople(words.into()));
             }
         }
-        if self
-            .flash
-            .as_ref()
-            .is_some_and(|(_, until)| now >= until - 0.001)
+        if self.search.is_some_and(|at| now >= at - 0.001) {
+            self.search = None;
+            if is_search(&self.filter.text) {
+                self.ask(Ask::FindMessages(self.filter.text.trim().into()));
+            }
+        }
+        if let Some(wanted) = &self.wanted
+            && let Some((message, line)) = self.open().and_then(|open| open.reached.clone())
+            && message == *wanted
         {
+            self.wanted = None;
+            self.show_new = false;
+            self.jump(&line, tx);
+            changed = true;
+        }
+        if self.flash.as_ref().is_some_and(|(_, until)| now >= until - 0.001) {
             self.flash = None;
             changed = true;
         }
@@ -862,11 +1352,7 @@ impl Window {
         {
             // Begin at what is new, with a little of what came before it. Too few new lines to
             // fill the window end up at the bottom as usual.
-            let new = open
-                .lines
-                .iter()
-                .find(|row| row.what == What::New)
-                .map(|row| row.id.clone());
+            let new = open.lines.iter().find(|row| row.what == What::New).map(|row| row.id.clone());
             if let Some(line) = new {
                 tx.scroll_key_to(line.to_string(), 72.0);
             }
@@ -875,6 +1361,10 @@ impl Window {
         }
         self.zoom.poll(now, tx) || changed
     }
+}
+
+fn to_end(edit: &mut TextEdit) {
+    (edit.anchor, edit.focus) = (edit.text.len(), edit.text.len());
 }
 
 /// The words of a message as they were typed, if it is made of words.
@@ -890,10 +1380,7 @@ pub fn written(body: &Body) -> Option<String> {
 pub fn excerpt(body: &Body) -> Option<Arc<str>> {
     match body {
         Body::Text(text) | Body::Emote(text) | Body::Unknown(text) => {
-            let line = text
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or_default();
+            let line = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
             Some(line.into())
         }
         Body::Picture(file) | Body::Video(file) | Body::Sound(file) | Body::File(file) => {
@@ -901,4 +1388,9 @@ pub fn excerpt(body: &Body) -> Option<Arc<str>> {
         }
         Body::Deleted | Body::Locked(_) => None,
     }
+}
+
+/// One letter is in nearly every message.
+fn is_search(words: &str) -> bool {
+    words.trim().chars().count() > 1
 }

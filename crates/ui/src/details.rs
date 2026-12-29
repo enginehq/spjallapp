@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, col, el, row, spacer};
 use rune_kit::{ButtonVariant, Switch};
 use spjalla_model::{Ask, Kind, Stage};
 
-use crate::style::{Look, TOP};
+use crate::style::Look;
 use crate::view::Edges;
 use crate::window::{Sheet, Window};
 use crate::{icons, people};
@@ -27,7 +27,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
     let mut top = row()
         .key("details-top")
         .w_full()
-        .h(TOP + edges.top)
+        .h(look.top + edges.top)
         .pt(edges.top)
         .pl(if alone { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
@@ -48,10 +48,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
         .items_center()
         .gap(4.0)
         .pb(16.0)
-        .child(
-            look.face(s, &open.name, open.picture.as_ref(), 72.0)
-                .mb(8.0),
-        )
+        .child(look.face(s, &open.name, open.picture.as_ref(), 72.0).mb(8.0))
         .child(look.title(&*open.name).wrap().align(rune::Align::Center))
         .child(
             row()
@@ -59,25 +56,17 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
                 .items_center()
                 .child(
                     look.icon(
-                        if open.encrypted {
-                            &icons::LOCK
-                        } else {
-                            &icons::LOCK_OPEN
-                        },
+                        if open.encrypted { &icons::LOCK } else { &icons::LOCK_OPEN },
                         14.0,
                         k.c.icon_muted,
                     )
                     .a11y_hidden(),
                 )
                 .child(
-                    look.small(if open.encrypted {
-                        w.encrypted_help
-                    } else {
-                        w.not_encrypted
-                    })
-                    .wrap()
-                    .shrink()
-                    .max_w(width - 64.0),
+                    look.small(if open.encrypted { w.encrypted_help } else { w.not_encrypted })
+                        .wrap()
+                        .shrink()
+                        .max_w(width - 64.0),
                 ),
         );
     if group && open.may.rename {
@@ -90,11 +79,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
     }
 
     let id = open.id.clone();
-    let muted = s
-        .view
-        .chats
-        .iter()
-        .any(|chat| chat.id == open.id && chat.muted);
+    let muted = s.view.chats.iter().any(|chat| chat.id == open.id && chat.muted);
     let quiet = row()
         .w_full()
         .h(44.0)
@@ -119,11 +104,11 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
             open.members.iter().filter(|m| !m.invited).count()
         )))
         .child(
-            col().w_full().role("list").label(w.members).children(
-                open.members
-                    .iter()
-                    .map(|m| people::member(s, look, open, m, me)),
-            ),
+            col()
+                .w_full()
+                .role("list")
+                .label(w.members)
+                .children(open.members.iter().map(|m| people::member(s, look, open, m, me))),
         );
     if group && open.may.invite {
         members = members.child(
@@ -150,7 +135,9 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
         .h_full()
         .fill(if alone { k.c.bg_base } else { k.c.bg_deep });
     let inside = width - edges.left - edges.right - 36.0;
-    pane.child(top).child(
+    // In a call, its panel is under this.
+    let to_call = alone.then(|| crate::chat::to_call(s, look)).flatten();
+    pane.child(top).children(to_call).child(
         col()
             .key("details-page")
             .w_full()

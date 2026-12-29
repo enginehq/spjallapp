@@ -103,7 +103,7 @@ words! {
 
     // The list
     chats: "Chats", "Samtöl";
-    find_chat: "Find a chat", "Finna samtal";
+    find_chat: "Search", "Leita";
     new_chat: "New chat", "Nýtt samtal";
     no_chats: "No chats yet", "Engin samtöl enn";
     no_chats_help: "Start one with somebody you know.", "Byrjaðu samtal við einhvern sem þú þekkir.";
@@ -126,6 +126,7 @@ words! {
     call: "Call", "Hringja";
     opening: "Opening…", "Opna…";
     encrypted: "End-to-end encrypted", "Dulkóðað enda á milli";
+    encrypted_short: "Encrypted", "Dulkóðað";
     encrypted_help: "Only the people in this chat can read it. The server cannot.", "Aðeins fólkið í samtalinu getur lesið það. Netþjónninn getur það ekki.";
     not_encrypted: "This chat is not encrypted. Whoever runs the server can read it.", "Þetta samtal er ekki dulkóðað. Sá sem rekur netþjóninn getur lesið það.";
     beginning: "The chat begins here", "Hér hefst samtalið";
@@ -137,6 +138,9 @@ words! {
     edited: "edited", "breytt";
     sending: "Sending…", "Sendi…";
     not_sent: "Not sent", "Ekki sent";
+    chat_gone_not_sent: "Not sent, in a chat that you are no longer in", "Ekki sent, í samtali sem þú ert ekki lengur í";
+    change_not_sent: "Change not sent", "Breyting ekki send";
+    let_be: "Discard", "Henda";
     deleted: "Message deleted", "Skilaboðum eytt";
     file: "File", "Skrá";
     sound: "Voice message", "Hljóðskilaboð";
@@ -214,20 +218,41 @@ words! {
     recovery_key: "Recovery key", "Endurheimtarlykill";
     backup_on: "You have a recovery key. It opens your messages on a new device.", "Þú átt endurheimtarlykil. Hann opnar skilaboðin þín í nýju tæki.";
     backup_off: "You have no recovery key. If you lose your devices, your messages are lost too.", "Þú átt engan endurheimtarlykil. Ef þú týnir tækjunum þínum glatast skilaboðin líka.";
+    backup_unconfirmed: "Confirm this device first. After that you can make a recovery key.", "Staðfestu þetta tæki fyrst. Að því loknu geturðu búið til endurheimtarlykil.";
     backup_locked: "Enter your recovery key to read older messages on this device.", "Sláðu inn endurheimtarlykilinn til að lesa eldri skilaboð í þessu tæki.";
     make_key: "Make a recovery key", "Búa til endurheimtarlykil";
     make_new_key: "Make a new one", "Búa til nýjan";
     enter_key: "Enter recovery key", "Slá inn endurheimtarlykil";
     use_key: "Unlock", "Opna";
+    other_backup: "Replace the old backup?", "Skipta út gamla afritinu?";
+    other_backup_help: "Another of your devices keeps a backup that this one cannot open. If you still have that device, make the recovery key there instead. If you replace the backup, messages that are only in the old one are lost for good.", "Annað tæki sem þú átt geymir afrit sem þetta tæki getur ekki opnað. Ef þú átt það tæki enn skaltu frekar búa endurheimtarlykilinn til þar. Ef þú skiptir afritinu út glatast endanlega þau skilaboð sem eru aðeins í því gamla.";
+    other_backup_yes: "Replace it", "Skipta því út";
     key_title: "Your recovery key", "Endurheimtarlykillinn þinn";
-    key_help: "Write it down and keep it somewhere safe, away from this device. It is shown only this once, and nobody can make it again for you.", "Skrifaðu hann niður og geymdu á öruggum stað, annars staðar en í þessu tæki. Hann er aðeins sýndur í þetta eina skipti og enginn getur búið hann til aftur fyrir þig.";
+    key_help: "Write it down and keep it somewhere safe, away from this device. It is shown only this once, and nobody can make it again for you. If you copy it, paste it within two minutes.", "Skrifaðu hann niður og geymdu á öruggum stað, annars staðar en í þessu tæki. Hann er aðeins sýndur í þetta eina skipti og enginn getur búið hann til aftur fyrir þig. Ef þú afritar hann skaltu líma hann innan tveggja mínútna.";
     key_written: "I have written it down", "Ég hef skrifað hann niður";
+    devices: "Where you are signed in", "Þar sem þú ert skráð(ur) inn";
+    device_not_confirmed: "Not confirmed", "Ekki staðfest";
+    last_used: "Last used", "Síðast notað";
+    device_remove: "Remove", "Fjarlægja";
+    device_remove_ask: "Remove this device?", "Fjarlægja þetta tæki?";
+    device_remove_help: "It is signed out, and Spjalla’s messages and keys on it are erased the next time it is online. Do this if you have lost it, or do not know it.", "Tækið verður skráð út og skilaboðum og lyklum Spjalla í því eytt næst þegar það tengist netinu. Gerðu þetta ef þú hefur týnt því eða kannast ekki við það.";
+    start_over: "I have neither", "Ég á hvorugt";
+    start_over_ask: "Start over?", "Byrja upp á nýtt?";
+    start_over_help: "Only if you have lost every other device and your recovery key. Your older messages stay locked for good, and the people you chat with are warned that you may be somebody else.", "Aðeins ef þú hefur týnt öllum öðrum tækjum og endurheimtarlyklinum. Eldri skilaboð verða læst fyrir fullt og allt og fólkið sem þú spjallar við fær viðvörun um að þú gætir verið einhver annar.";
+    start_over_yes: "Start over", "Byrja upp á nýtt";
+    change_password: "Change password", "Skipta um lykilorð";
+    password_now: "Password now", "Núverandi lykilorð";
+    password_new: "New password", "Nýtt lykilorð";
+    password_needed: "Your password", "Lykilorðið þitt";
     sign_out: "Sign out", "Skrá mig út";
     sign_out_ask: "Sign out of this device?", "Skrá þig út úr þessu tæki?";
-    sign_out_safe: "Everything on this device is removed. You need your recovery key to read these messages again.", "Öllu í þessu tæki verður eytt. Þú þarft endurheimtarlykilinn til að lesa skilaboðin aftur.";
+    sign_out_safe: "Spjalla’s messages and keys are removed from this device. You need your recovery key to read these messages again.", "Skilaboðum og lyklum Spjalla í þessu tæki verður eytt. Þú þarft endurheimtarlykilinn til að lesa skilaboðin aftur.";
     sign_out_lost: "You have no recovery key, so your messages will be lost for good. Make one first.", "Þú átt engan endurheimtarlykil og skilaboðin glatast því endanlega. Búðu til lykil fyrst.";
     sign_out_locked: "This device has not used your recovery key. Without that key your older messages cannot be read again.", "Þetta tæki hefur ekki notað endurheimtarlykilinn. Án hans verður ekki hægt að lesa eldri skilaboð aftur.";
     sign_out_unsure: "It is not known whether your messages are kept anywhere else. They may be lost for good.", "Ekki er vitað hvort skilaboðin þín séu geymd annars staðar. Þau gætu glatast endanlega.";
+    sign_out_drafts: "What you have begun to write and not sent goes too.", "Það sem þú hefur byrjað að skrifa en ekki sent hverfur líka.";
+    sign_out_waiting: "Signing out …", "Skrái þig út …";
+    sign_out_behind: "Some messages have not been sent or are not in the backup yet. They are lost if you sign out now.", "Sum skilaboð hafa ekki verið send eða eru ekki enn í afritinu. Þau glatast ef þú skráir þig út núna.";
     sign_out_anyway: "Sign out anyway", "Skrá mig samt út";
 
     // Checking
@@ -259,15 +284,42 @@ words! {
     microphone_off: "Microphone is off", "Slökkt á hljóðnema";
     camera_on: "Turn camera on", "Kveikja á myndavél";
     camera_off: "Turn camera off", "Slökkva á myndavél";
+    camera_turn: "Switch camera", "Skipta um myndavél";
+    loud_on: "Turn loudspeaker on", "Kveikja á hátalara";
+    loud_off: "Turn loudspeaker off", "Slökkva á hátalara";
     share: "Share screen", "Deila skjá";
     share_stop: "Stop sharing", "Hætta að deila skjá";
     end_call: "Leave call", "Leggja á";
     waiting_key: "Waiting for the key…", "Bíð eftir lyklinum…";
+    untrusted_device: "Device not confirmed", "Óstaðfest tæki";
     screen: "Screen", "Skjár";
     alone: "Nobody else is here yet", "Enginn annar er kominn";
     bigger: "Fill the window", "Stækka símtalið";
     smaller: "Show the chat", "Sýna samtalið";
     to_call: "Back to the call", "Aftur í símtalið";
+
+    // What calls use
+    call_devices: "Sound and camera", "Hljóð og myndavél";
+    microphone: "Microphone", "Hljóðnemi";
+    speaker: "Speaker", "Hátalari";
+    camera: "Camera", "Myndavél";
+    system_device: "Same as the system", "Sama og kerfið notar";
+    unplugged: "not connected", "ekki tengt";
+
+    // Calls by link
+    call_link: "Call with a link", "Símtal með hlekk";
+    call_link_help: "Anyone who has the link can join, in Spjalla or in a browser, without an account.", "Allir sem hafa hlekkinn geta verið með, í Spjalla eða í vafra, án aðgangs.";
+    make_link: "Make a link", "Búa til hlekk";
+    making_link: "Making a link…", "Bý til hlekk…";
+    copy_link: "Copy link", "Afrita hlekk";
+    join_own: "Go into the call", "Fara í símtalið";
+    paste_link: "Paste a link that you were sent", "Límdu inn hlekk sem þú fékkst";
+    not_a_link: "This is not a whole call link.", "Þetta er ekki heill símtalshlekkur.";
+    end_links: "End all my links", "Loka öllum mínum hlekkjum";
+    end_links_help: "Calls that are on with them end too.", "Símtöl sem eru í gangi með þeim enda líka.";
+    join_ask: "Join the call?", "Fara í símtalið?";
+    join_help: "Your microphone will be on. Anyone who has the link can be in the call, and nobody has checked their names.", "Kveikt verður á hljóðnemanum. Allir sem hafa hlekkinn geta verið í símtalinu og enginn hefur staðfest nöfnin þeirra.";
+    link_open: "Anyone with the link can join. Names are not checked.", "Allir með hlekkinn geta verið með. Nöfn eru óstaðfest.";
 }
 
 impl Words {
@@ -288,24 +340,13 @@ impl Words {
     }
 
     pub fn short_date(&self, day: u32, month: u32, year: i32) -> String {
-        self.pick(
-            format!("{day}/{month}/{:02}", year % 100),
-            format!("{day}.{month}.{year}"),
-        )
+        self.pick(format!("{day}/{month}/{:02}", year % 100), format!("{day}.{month}.{year}"))
     }
 
     pub fn members(&self, n: usize) -> String {
         self.pick(
-            if n == 1 {
-                "1 member".into()
-            } else {
-                format!("{n} members")
-            },
-            if one(n) {
-                format!("{n} meðlimur")
-            } else {
-                format!("{n} meðlimir")
-            },
+            if n == 1 { "1 member".into() } else { format!("{n} members") },
+            if one(n) { format!("{n} meðlimur") } else { format!("{n} meðlimir") },
         )
     }
 
@@ -318,14 +359,10 @@ impl Words {
         match who {
             [] => String::new(),
             [a] => self.pick(format!("{a} is typing…"), format!("{a} er að skrifa…")),
-            [a, b] => self.pick(
-                format!("{a} and {b} are typing…"),
-                format!("{a} og {b} eru að skrifa…"),
-            ),
-            _ => self.pick(
-                "Several people are typing…".into(),
-                "Nokkrir eru að skrifa…".into(),
-            ),
+            [a, b] => {
+                self.pick(format!("{a} and {b} are typing…"), format!("{a} og {b} eru að skrifa…"))
+            }
+            _ => self.pick("Several people are typing…".into(), "Nokkrir eru að skrifa…".into()),
         }
     }
 
@@ -366,10 +403,15 @@ impl Words {
         let who = self.list(names);
         let are = if names.len() == 1 { "er" } else { "eru" };
         let is = if names.len() == 1 { "is" } else { "are" };
-        self.pick(
-            format!("{who} {is} in a call"),
-            format!("{who} {are} í símtali"),
-        )
+        self.pick(format!("{who} {is} in a call"), format!("{who} {are} í símtali"))
+    }
+
+    pub fn link_until(&self, when: &str) -> String {
+        self.pick(format!("Works until {when}"), format!("Gildir til {when}"))
+    }
+
+    pub fn call_on(&self, server: &str) -> String {
+        self.pick(format!("On {server}"), format!("Á {server}"))
     }
 
     pub fn bytes(&self, bytes: u64) -> String {
@@ -412,10 +454,7 @@ mod tests {
         assert_eq!(en.members(1), "1 member");
         assert_eq!(is.members(21), "21 meðlimur");
         assert_eq!(is.members(11), "11 meðlimir");
-        assert_eq!(
-            is.list(&["Anna".into(), "Bjorn".into(), "Dora".into()]),
-            "Anna, Bjorn og Dora"
-        );
+        assert_eq!(is.list(&["Anna".into(), "Bjorn".into(), "Dora".into()]), "Anna, Bjorn og Dora");
         assert_eq!(en.bytes(2_400_000), "2.4 MB");
         assert_eq!(is.bytes(2_400_000), "2,4 MB");
         assert_eq!(en.bytes(48_200), "48 kB");

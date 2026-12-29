@@ -2,13 +2,13 @@
 
 use std::rc::Rc;
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{ButtonVariant, ControlSize, Spinner, TextInput};
 use spjalla_model::{Ask, Member, OpenChat, Person, PersonId, Trust};
 
 use crate::icons;
 use crate::style::Look;
-use crate::window::{Sheet, Window};
+use crate::window::{Sheet, Window, field};
 
 /// A member of the open chat, with what can be done about them.
 pub fn member(s: &Window, look: &Look, open: &OpenChat, m: &Member, me: Option<&PersonId>) -> El {
@@ -21,16 +21,9 @@ pub fn member(s: &Window, look: &Look, open: &OpenChat, m: &Member, me: Option<&
         Trust::Unchecked => (None, k.c.text_muted, w.unchecked),
         Trust::Changed => (Some(&icons::WARNING), k.c.warning.fg, w.changed),
     };
-    let words = if m.admin {
-        format!("{words} · {}", w.admin)
-    } else {
-        words.into()
-    };
-    let small = |label| {
-        look.button(label)
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-    };
+    let words = if m.admin { format!("{words} · {}", w.admin) } else { words.into() };
+    let small =
+        |label| look.button(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small);
     let mut row = row()
         .key(m.person.id.to_string())
         .role("listitem")
@@ -42,15 +35,10 @@ pub fn member(s: &Window, look: &Look, open: &OpenChat, m: &Member, me: Option<&
         .items_center()
         .child(look.person(s, &m.person, 34.0))
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(look.body(&*m.person.name).truncate())
-                .child(
-                    row_of(icon.map(|i| look.icon(i, 14.0, color).a11y_hidden()))
-                        .child(look.small(words).color(color).truncate().shrink()),
-                ),
+            col().grow(1.0).shrink().min_w(0.0).child(look.body(&*m.person.name).truncate()).child(
+                row_of(icon.map(|i| look.icon(i, 14.0, color).a11y_hidden()))
+                    .child(look.small(words).color(color).truncate().shrink()),
+            ),
         );
     if mine {
         return row;
@@ -111,12 +99,7 @@ pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: f32) -> El {
     let found: Vec<_> = if words.is_empty() {
         Vec::new()
     } else {
-        s.view
-            .found
-            .people
-            .iter()
-            .map(|p| found(s, look, p, pick))
-            .collect()
+        s.view.found.people.iter().map(|p| found(s, look, p, pick)).collect()
     };
     let hint = match (words.is_empty(), s.searching()) {
         (true, _) => Some(w.find_people_help),
@@ -124,23 +107,15 @@ pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: f32) -> El {
         (false, false) if found.is_empty() => Some(w.nothing_found),
         _ => None,
     };
-    let list = col()
-        .key("found")
-        .w_full()
-        .h(height)
-        .scroll(ScrollSpec::default());
+    let list = col().key("found").w_full().h(height).scroll(ScrollSpec::default());
     let list = match hint {
         Some(hint) => list.items_center().child(look.quiet(hint).pt(28.0)),
         None => list.child(
-            col()
-                .w_full()
-                .role("listbox")
-                .label(w.find_people)
-                .focus_group()
-                .children(found),
+            col().w_full().role("listbox").label(w.find_people).focus_group().children(found),
         ),
     };
     col()
+        .key("finder")
         .w_full()
         .gap(8.0)
         .child(field.build(k).key("find-people").w_full())
@@ -150,8 +125,7 @@ pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: f32) -> El {
 fn found(s: &Window, look: &Look, p: &Person, pick: Pick) -> El {
     let (k, w) = (&look.k, look.w);
     let here = pick == Pick::Invite
-        && s.open()
-            .is_some_and(|open| open.members.iter().any(|m| m.person.id == p.id));
+        && s.open().is_some_and(|open| open.members.iter().any(|m| m.person.id == p.id));
     let chosen = pick == Pick::Gather && s.form.who.iter().any(|q| q.id == p.id);
     let row = row()
         .key(p.id.to_string())
@@ -180,22 +154,22 @@ fn found(s: &Window, look: &Look, p: &Person, pick: Pick) -> El {
     if here {
         return row.child(look.small(w.added));
     }
-    let row = if chosen {
-        row.child(look.icon(&icons::CHECK, 20.0, k.c.text_accent))
-    } else {
-        row
-    };
+    let row = if chosen { row.child(look.icon(&icons::CHECK, 20.0, k.c.text_accent)) } else { row };
     let person = p.clone();
-    row.focusable(true)
-        .press_on_return()
-        .hover(k.c.hover)
-        .press(k.c.pressed)
-        .on_press(move |s: &mut Window| match pick {
+    row.focusable(true).press_on_return().hover(k.c.hover).press(k.c.pressed).on_press(
+        move |s: &mut Window, tx: &mut Tx| match pick {
             Pick::Talk => s.begin(Ask::StartPrivate(person.id.clone())),
-            Pick::Gather => s.toggle_person(&person),
+            Pick::Gather => {
+                if s.toggle_person(&person) {
+                    // On to the next one.
+                    s.form.find = field("");
+                    tx.focus("find-people", false);
+                }
+            }
             Pick::Invite => {
-                s.ask(Ask::Invite(person.id.clone()));
+                s.ask_here(Ask::Invite(person.id.clone()));
                 s.hide();
             }
-        })
+        },
+    )
 }

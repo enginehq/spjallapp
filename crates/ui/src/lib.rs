@@ -53,7 +53,12 @@ pub fn spec() -> AppSpec<Window> {
 }
 
 pub fn app(window: Window) -> App<Window> {
-    dress(spec().with_state(window))
+    let app = dress(spec().with_state(window));
+    // The view hears of it with the next picture, and an app that was left draws none: what comes
+    // meanwhile would count as seen.
+    #[cfg(target_os = "android")]
+    let app = app.on_focus(|window, on, _| window.became_active(on));
+    app
 }
 
 /// The bar at the top is drawn by the views, around the window's own buttons.

@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 use rune::NativeSurface;
 use spjalla_model::*;
 
-use crate::call::{Calls, Current, Ringing, Shows, Tile};
+use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, Shows, Tile};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window};
 
 /// For `AppSpec::scenes`.
@@ -22,10 +22,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     ("starting", |s| s.set_view(View::default())),
     ("sign-in", |s| s.set_view(signed_out(false, None))),
     ("sign-up", |s| {
-        s.set_view(signed_out(
-            false,
-            Some("This invite code has already been used."),
-        ));
+        s.set_view(signed_out(false, Some("This invite code has already been used.")));
         s.sign.create = true;
         s.sign.name = rune::TextEdit::new("anna");
         s.sign.password = rune::TextEdit::new("correct horse");
@@ -41,10 +38,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("menu", |s| {
         s.set_view(view());
-        s.menu = Some(LineMenu {
-            line: "m10".into(),
-            at: (880.0, 330.0),
-        });
+        s.menu = Some(LineMenu { line: "m10".into(), at: (880.0, 330.0) });
     }),
     ("emoji", |s| {
         s.set_view(view());
@@ -53,10 +47,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     ("reply", |s| {
         s.set_view(view());
         s.start_reply(&"m4".into());
-        s.attach(&[
-            "/tmp/drawing of the porch.pdf".into(),
-            "/tmp/colours.png".into(),
-        ]);
+        s.attach(&["/tmp/drawing of the porch.pdf".into(), "/tmp/colours.png".into()]);
         s.draft_mut().text = rune::TextEdit::new(
             "Looks good to me.\nHere is what I had in mind, with the porch and both of the windows on the south side.",
         );
@@ -66,14 +57,38 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.start_edit(&"m10".into());
     }),
     ("new-group", |s| {
-        s.set_view(View {
-            found: found("d"),
-            ..view()
-        });
+        s.set_view(View { found: found("d"), ..view() });
         s.show(Sheet::NewChat { group: true });
         s.form.find = rune::TextEdit::new("d");
         s.form.name = rune::TextEdit::new("Hiking");
         s.form.who = found("d").people[..1].to_vec();
+    }),
+    ("search", |s| {
+        let mut view = view();
+        let newest =
+            view.chats.iter().filter_map(|chat| Some(chat.last.as_ref()?.at)).max().unwrap();
+        let hit = |chat: usize, from: &str, mine, days: u64, text: &str| Hit {
+            chat: view.chats[chat].id.clone(),
+            message: format!("${chat}{days}").into(),
+            from: from.into(),
+            mine,
+            at: newest - days * 86_400_000,
+            text: text.into(),
+        };
+        let messages = vec![
+            hit(
+                0,
+                "Dora",
+                false,
+                2,
+                "The path over the ridge is open again, so let us hike there on Saturday",
+            ),
+            hit(1, "", true, 9, "Shall we go hiking?"),
+            hit(0, "Bjorn", false, 40, "Hike or swim?"),
+        ];
+        view.said = Arc::new(Said { words: "hik".into(), messages });
+        s.set_view(view);
+        s.filter = rune::TextEdit::new("hik");
     }),
     ("new-chat", |s| {
         s.set_view(view());
@@ -87,6 +102,25 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(view());
         s.show(Sheet::SignOut);
     }),
+    ("sign-out-behind", |s| {
+        let mut behind = view();
+        behind.safety.behind = 1;
+        s.set_view(view());
+        s.set_view(behind);
+    }),
+    ("remove-device", |s| {
+        s.set_view(view());
+        let device = s.view.safety.devices[1].clone();
+        s.show(Sheet::RemoveDevice(device));
+    }),
+    ("start-over", |s| {
+        s.set_view(view());
+        s.show(Sheet::StartOver);
+    }),
+    ("change-password", |s| {
+        s.set_view(view());
+        s.show(Sheet::ChangePassword);
+    }),
     ("delete", |s| {
         s.set_view(view());
         s.show(Sheet::Delete("m10".into()));
@@ -95,6 +129,11 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         let mut view = view();
         view.safety.new_key =
             Some("EsTc 5rr7 8Lkq m9Bh wXyF 2dPv 6NnA tGzJ cU4s KeRw qH3f 7YbM".into());
+        s.set_view(view);
+    }),
+    ("other-backup", |s| {
+        let mut view = view();
+        view.safety.other_backup = Some("7".into());
         s.set_view(view);
     }),
     ("check", |s| {
@@ -107,9 +146,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
             ("⏰", "Clock"),
             ("🚀", "Rocket"),
         ];
-        s.set_view(checking(CheckStep::Compare(
-            seven.map(|(a, b)| (a.into(), b.into())).to_vec(),
-        )));
+        s.set_view(checking(CheckStep::Compare(seven.map(|(a, b)| (a.into(), b.into())).to_vec())));
     }),
     ("check-asked", |s| s.set_view(checking(CheckStep::Asked))),
     ("check-done", |s| s.set_view(checking(CheckStep::Done))),
@@ -122,10 +159,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         open.members.truncate(4);
         open.lines = Arc::new(open.lines[..5].to_vec());
         open.call = Some(Call {
-            who: vec![
-                open.members[1].person.clone(),
-                open.members[2].person.clone(),
-            ],
+            who: vec![open.members[1].person.clone(), open.members[2].person.clone()],
             since: 0,
             ringing: false,
         });
@@ -142,35 +176,72 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("viewer", |s| {
         s.set_view(view());
-        s.show(Sheet::Picture {
-            media: "house".into(),
-            name: "house.jpg".into(),
-        });
+        s.show(Sheet::Picture { media: "house".into(), name: "house.jpg".into() });
     }),
     ("call", |s| {
         s.set_view(view());
         s.set_calls(call(false));
+    }),
+    ("call-changed", |s| {
+        s.set_view(view());
+        let mut calls = call(false);
+        calls.current.as_mut().unwrap().tiles[1].changed = true;
+        s.set_calls(calls);
     }),
     ("call-big", |s| {
         s.set_view(view());
         s.set_calls(call(true));
         s.call_big = true;
     }),
+    ("unsent", |s| {
+        let mut view = view();
+        let what = |chat: &str, text: Option<&str>, files: &[&str]| Unsent {
+            chat: chat.into(),
+            text: text.map(Into::into),
+            reply: None,
+            edit: None,
+            files: files.iter().map(Into::into).collect(),
+            picture: None,
+            called: None,
+        };
+        let all = vec![
+            (1, what("!summer house:example.org", Some("The drawings"), &["/tmp/gone.pdf"])),
+            (2, what("!summer house:example.org", None, &["/tmp/a.jpg", "/tmp/b.jpg"])),
+            (3, what("!dora:example.org", Some("Hello"), &[])),
+            (4, what("!gone:example.org", Some("I will be there at eight"), &[])),
+        ];
+        view.unsent = all.into();
+        s.set_view(view);
+    }),
+    ("call-devices", |s| {
+        s.set_view(view());
+        s.set_calls(call(false));
+        s.show(Sheet::CallDevices);
+    }),
     ("ringing", |s| {
         s.set_view(view());
-        let from = people()[1].clone();
+        s.set_calls(ringing());
+    }),
+    ("call-link", |s| {
+        s.set_view(view());
         s.set_calls(Calls {
-            ringing: Some(Ringing {
-                chat: "!bjorn:example.org".into(),
-                title: from.name.clone(),
-                from,
-                video: true,
-            }),
-            current: None,
+            link: MyLink::Ready { address: LINK.into(), until: 1_798_560_000_000 },
+            ..Calls::default()
         });
+        s.show(Sheet::CallLink);
+    }),
+    ("join-link", |s| {
+        s.set_view(view());
+        s.show(Sheet::JoinLink { address: LINK.into(), server: "spjalla.example.org".into() });
+    }),
+    ("by-link", |s| {
+        s.set_view(View { open: None, ..view() });
+        s.set_calls(by_link());
     }),
     ("long", |s| s.set_view(long(10_000))),
 ];
+
+const LINK: &str = "https://spjalla.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 static HOUSE: LazyLock<Arc<[u8]>> = LazyLock::new(|| house(800, 534).into());
 
@@ -182,34 +253,22 @@ pub fn view() -> View {
 }
 
 fn signed_out(busy: bool, why: Option<&str>) -> View {
-    View {
-        stage: Stage::SignedOut {
-            busy,
-            why: why.map(Into::into),
-        },
-        ..View::default()
-    }
+    View { stage: Stage::SignedOut { busy, why: why.map(Into::into) }, ..View::default() }
 }
 
-fn people() -> Vec<Person> {
+pub fn people() -> Vec<Person> {
     let open = made_up::view().open.unwrap();
     open.members.iter().map(|m| m.person.clone()).collect()
 }
 
 fn found(words: &str) -> Arc<Found> {
-    Arc::new(Found {
-        words: words.into(),
-        people: people()[2..5].to_vec(),
-    })
+    Arc::new(Found { words: words.into(), people: people()[2..5].to_vec() })
 }
 
 fn checking(step: CheckStep) -> View {
     let mut view = view();
-    view.safety.checking = Some(Checking {
-        with: people()[2].clone(),
-        own: false,
-        step,
-    });
+    view.safety.checking =
+        Some(Checking { id: "1".into(), with: people()[2].clone(), own: false, step });
     view
 }
 
@@ -217,12 +276,8 @@ fn checking(step: CheckStep) -> View {
 pub fn long(n: usize) -> View {
     let mut view = view();
     let open = Arc::make_mut(view.open.as_mut().unwrap());
-    let some: Vec<_> = open
-        .lines
-        .iter()
-        .filter(|row| matches!(&row.what, What::Message(_)))
-        .cloned()
-        .collect();
+    let some: Vec<_> =
+        open.lines.iter().filter(|row| matches!(&row.what, What::Message(_))).cloned().collect();
     let lines = (0..n).map(|i| {
         let mut row = some[i % some.len()].clone();
         row.id = format!("l{i}").as_str().into();
@@ -237,6 +292,20 @@ pub fn long(n: usize) -> View {
     view
 }
 
+pub fn ringing() -> Calls {
+    let from = people()[1].clone();
+    Calls {
+        ringing: Some(Ringing {
+            chat: "!bjorn:example.org".into(),
+            event: "$call".into(),
+            title: from.name.clone(),
+            from,
+            video: true,
+        }),
+        ..Calls::default()
+    }
+}
+
 fn call(screen: bool) -> Calls {
     let surface = |shade| {
         let surface = NativeSurface::new();
@@ -245,12 +314,8 @@ fn call(screen: bool) -> Calls {
         let _ = surface.push_bytes(bytes, 1);
         Some(surface)
     };
-    let mut shows = vec![
-        Shows::Camera(surface(120)),
-        Shows::Camera(None),
-        Shows::Voice,
-        Shows::WaitingForKey,
-    ];
+    let mut shows =
+        vec![Shows::Camera(surface(120)), Shows::Camera(None), Shows::Voice, Shows::WaitingForKey];
     let mut tiles: Vec<_> = people()
         .into_iter()
         .zip(shows.drain(..))
@@ -260,6 +325,7 @@ fn call(screen: bool) -> Calls {
             mine: i == 0,
             muted: i == 2,
             speaking: i == 1,
+            changed: false,
             person,
             shows,
         })
@@ -281,11 +347,37 @@ fn call(screen: bool) -> Calls {
         camera: true,
         sharing: false,
         note: None,
+        link: None,
     };
     Calls {
         current: Some(current),
         ringing: None,
+        link: Default::default(),
+        devices: devices().into(),
     }
+}
+
+fn devices() -> AllDevices {
+    let of = |names: &[&str], chosen: Option<&str>| {
+        let device = |name: &str| Device { id: name.into(), name: name.into() };
+        Devices { all: names.iter().copied().map(device).collect(), chosen: chosen.map(device) }
+    };
+    AllDevices {
+        microphones: of(&["MacBook Pro Microphone", "Desk microphone"], None),
+        speakers: of(&["MacBook Pro Speakers", "Living room"], Some("Headphones")),
+        cameras: of(&["FaceTime HD Camera", "Phone"], Some("Phone")),
+    }
+}
+
+/// The same people in a call that belongs to no chat.
+pub(crate) fn by_link() -> Calls {
+    let mut calls = call(false);
+    if let Some(current) = &mut calls.current {
+        current.chat = "link 1".into();
+        current.title = "Call by link".into();
+        current.link = Some(LINK.into());
+    }
+    calls
 }
 
 /// A red house on a green hill, as a PNG without compression.
@@ -327,25 +419,18 @@ fn house(w: usize, h: usize) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut part = |kind: &[u8; 4], bytes: &[u8]| {
         let body = [kind, bytes].concat();
-        let sum = !body.iter().fold(!0u32, |sum, byte| {
-            (0..8).fold(sum ^ *byte as u32, |c, _| {
-                if c & 1 == 1 {
-                    c >> 1 ^ 0xEDB8_8320
-                } else {
-                    c >> 1
-                }
-            })
-        });
+        let sum =
+            !body.iter().fold(!0u32, |sum, byte| {
+                (0..8).fold(sum ^ *byte as u32, |c, _| {
+                    if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }
+                })
+            });
         png.extend((bytes.len() as u32).to_be_bytes());
         png.extend(body);
         png.extend(sum.to_be_bytes());
     };
-    let size = [
-        &(w as u32).to_be_bytes()[..],
-        &(h as u32).to_be_bytes(),
-        &[8, 2, 0, 0, 0],
-    ]
-    .concat();
+    let size =
+        [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
     part(b"IHDR", &size);
     part(b"IDAT", &packed);
     part(b"IEND", &[]);

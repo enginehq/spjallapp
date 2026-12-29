@@ -67,11 +67,7 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
     let eye = look
         .icon_button(
             if reveal { k.glyph.eye_off } else { k.glyph.eye },
-            if reveal {
-                w.hide_password
-            } else {
-                w.show_password
-            },
+            if reveal { w.hide_password } else { w.show_password },
         )
         .control_size(rune_kit::ControlSize::Small)
         .on_press(|s: &mut Window| s.sign.reveal = !s.sign.reveal)
@@ -91,12 +87,7 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
         .py(24.0)
         .gap(16.0)
         .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .pb(8.0)
-                .child(mark(look))
-                .child(look.quiet(w.tagline).wrap()),
+            col().w_full().gap(6.0).pb(8.0).child(mark(look)).child(look.quiet(w.tagline).wrap()),
         )
         .child(look.labelled(w.server, server.build(k).key("server")))
         .child(look.labelled(w.user_name, name.build(k).key("name")))
@@ -110,10 +101,7 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
         );
     }
     if let Some(why) = why.filter(|_| !busy) {
-        let note = look
-            .note(&icons::WARNING, why, true)
-            .key("why")
-            .role("alert");
+        let note = look.note(&icons::WARNING, why, true).key("why").role("alert");
         form = form.child(note.live_region(LiveRegion::Assertive));
     }
     let words = match (busy, sign.create) {
@@ -122,9 +110,8 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
         (false, false) => w.sign_in,
         (false, true) => w.create_account,
     };
-    let empty = [&sign.server, &sign.name, &sign.password]
-        .iter()
-        .any(|edit| edit.text.trim().is_empty());
+    let empty =
+        [&sign.server, &sign.name, &sign.password].iter().any(|edit| edit.text.trim().is_empty());
     let go = look
         .primary(words)
         .control_size(rune_kit::ControlSize::Large)
@@ -173,18 +160,12 @@ pub fn mark(look: &Look) -> El {
                 .items_end()
                 .child(el().size(12.0, 12.0).corners([6.0, 6.0, 6.0, 1.5]).fill(c))
                 .child(
-                    el().size(12.0, 12.0)
-                        .corners([6.0, 6.0, 1.5, 6.0])
-                        .mb(6.0)
-                        .fill(c.alpha(0.5)),
+                    el().size(12.0, 12.0).corners([6.0, 6.0, 1.5, 6.0]).mb(6.0).fill(c.alpha(0.5)),
                 ),
         )
         .child(
             rune::text("Spjalla")
-                .font(rune::TextStyle {
-                    tracking: -0.4,
-                    ..rune::TextStyle::new(size, 680.0)
-                })
+                .font(rune::TextStyle { tracking: -0.4, ..rune::TextStyle::new(size, 680.0) })
                 .color(look.k.c.text_base),
         )
 }

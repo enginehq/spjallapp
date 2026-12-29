@@ -18,6 +18,7 @@ use crate::{icons, time};
 const TOGETHER: Millis = 5 * 60 * 1000;
 const FACE: f32 = 32.0;
 const SIDE: f32 = 18.0;
+const IPHONE: bool = cfg!(target_os = "ios");
 
 pub fn view(
     s: &Window,
@@ -38,39 +39,26 @@ pub fn view(
     place.child(match &line.what {
         What::Day(at) => divider(look, look.now.day(*at, look.w), false),
         What::New => divider(look, look.w.new.into(), true),
-        What::Event { at, text } => row().w_full().px(24.0).py(6.0).justify_center().child(
-            look.small(&**text)
-                .wrap()
-                .align(rune::Align::Center)
-                .help(look.now.clock(*at)),
-        ),
+        What::Event { at, text } => {
+            row().w_full().px(24.0).py(6.0).justify_center().child(
+                look.small(&**text).wrap().align(rune::Align::Center).help(look.now.clock(*at)),
+            )
+        }
         What::Message(m) => {
             let near = |other: Option<&Row>| match other.map(|row| &row.what) {
                 Some(What::Message(o)) => o.from.id == m.from.id && o.at.abs_diff(m.at) < TOGETHER,
                 _ => false,
             };
             let first = i == 0 || !near(open.lines.get(i - 1));
-            Shown {
-                s,
-                look,
-                open,
-                id: &line.id,
-                m,
-                first,
-                width,
-            }
-            .view()
+            Shown { s, look, open, id: &line.id, m, first, width }.view()
         }
     })
 }
 
 fn divider(look: &Look, words: String, new: bool) -> El {
     let c = &look.k.c;
-    let (ink, rule) = if new {
-        (c.text_accent, c.bg_accent.alpha(0.45))
-    } else {
-        (c.text_muted, c.border_muted)
-    };
+    let (ink, rule) =
+        if new { (c.text_accent, c.bg_accent.alpha(0.45)) } else { (c.text_muted, c.border_muted) };
     let rule = || el().grow(1.0).h(1.0).fill(rule).a11y_hidden();
     row()
         .role("separator")
@@ -105,11 +93,7 @@ impl Shown<'_> {
         let wide = (self.width - 2.0 * SIDE - gutter - 36.0).clamp(120.0, 580.0);
 
         let mut column = col().max_w(wide).gap(3.0);
-        column = if m.mine {
-            column.items_end()
-        } else {
-            column.items_start()
-        };
+        column = if m.mine { column.items_end() } else { column.items_start() };
         if self.first {
             column = column.child(self.header(group));
         }
@@ -119,45 +103,30 @@ impl Shown<'_> {
             .key("bubble")
             .max_w(wide)
             .on_secondary_press(move |s: &mut Window, at: PointerPress, _: &mut Tx| {
-                s.menu = Some(LineMenu {
-                    line: menu.clone(),
-                    at: (at.x, at.y),
-                });
+                s.menu = Some(LineMenu { line: menu.clone(), at: (at.x, at.y) });
             })
             .long_press_pointer_kinds([PointerKind::Touch])
             .on_long_press(move |s: &mut Window, at: PointerEvent, _: &mut Tx| {
-                s.menu = Some(LineMenu {
-                    line: held.clone(),
-                    at: (at.window_x, at.window_y),
-                });
+                s.menu = Some(LineMenu { line: held.clone(), at: (at.window_x, at.window_y) });
             })
             .child(self.body(wide));
         let bubble = match (look.touch, m.mine) {
             (true, _) => bubble,
-            (false, true) => row()
-                .key("line")
-                .gap(4.0)
-                .items_center()
-                .child(self.tools())
-                .child(bubble),
-            (false, false) => row()
-                .key("line")
-                .gap(4.0)
-                .items_center()
-                .child(bubble)
-                .child(self.tools()),
+            (false, true) => {
+                row().key("line").gap(4.0).items_center().child(self.tools()).child(bubble)
+            }
+            (false, false) => {
+                row().key("line").gap(4.0).items_center().child(bubble).child(self.tools())
+            }
         };
         column = column.child(bubble);
         if !m.reactions.is_empty() {
             column = column.child(self.reactions());
         }
-        column = column
-            .children(self.doubt())
-            .children(self.state())
-            .children(self.seen());
+        column = column.children(self.doubt()).children(self.state()).children(self.seen());
 
         let mut line = row()
-            .role("article")
+            .role(if IPHONE { "group" } else { "article" })
             .label(self.spoken())
             .hover_group()
             .w_full()
@@ -179,26 +148,17 @@ impl Shown<'_> {
 
     fn spoken(&self) -> String {
         let what = crate::window::excerpt(&self.m.body).unwrap_or_default();
-        let from = if self.m.mine {
-            self.look.w.you
-        } else {
-            &*self.m.from.name
-        };
-        format!("{from}, {}: {what}", self.look.now.clock(self.m.at))
+        let from = if self.m.mine { self.look.w.you } else { &*self.m.from.name };
+        let at = self.look.now.clock(self.m.at);
+        // VoiceOver on an iPhone reads what is in it as well, right after this.
+        if IPHONE { format!("{from}, {at}") } else { format!("{from}, {at}: {what}") }
     }
 
     fn header(&self, named: bool) -> El {
         let (look, m) = (self.look, self.m);
-        let mut header = row()
-            .key("header")
-            .px(2.0)
-            .gap(8.0)
-            .items_baseline()
-            .a11y_hidden();
+        let mut header = row().key("header").px(2.0).gap(8.0).items_baseline().a11y_hidden();
         if named {
-            let name = look
-                .strong(&*m.from.name)
-                .color(look.name_color(&m.from.name));
+            let name = look.strong(&*m.from.name).color(look.name_color(&m.from.name));
             header = header.child(name.truncate().shrink());
         }
         header.child(look.small(look.now.clock(m.at)))
@@ -207,19 +167,12 @@ impl Shown<'_> {
     /// Reply, react and the rest, beside the bubble while the pointer is on the line.
     fn tools(&self) -> El {
         let (look, m) = (self.look, self.m);
-        let tools = row()
-            .key("tools")
-            .w(76.0)
-            .items_center()
-            .group_opacity(0.0, 1.0);
+        let tools = row().key("tools").w(76.0).items_center().group_opacity(0.0, 1.0);
         let tools = if m.mine { tools.justify_end() } else { tools };
         if !can_answer(m) {
             return tools;
         }
-        let small = |icon, label| {
-            look.icon_button(icon, label)
-                .control_size(ControlSize::Mini)
-        };
+        let small = |icon, label| look.icon_button(icon, label).control_size(ControlSize::Mini);
         let (reply, react, more) = (self.id.clone(), self.id.clone(), self.id.clone());
         let buttons = [
             small(&icons::REPLY, look.w.reply)
@@ -234,10 +187,7 @@ impl Shown<'_> {
                 .key("react"),
             small(&icons::MORE, look.w.more)
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
-                    s.menu = Some(LineMenu {
-                        line: more.clone(),
-                        at: pressed_at(tx),
-                    });
+                    s.menu = Some(LineMenu { line: more.clone(), at: pressed_at(tx) });
                 })
                 .build(&look.k)
                 .key("more"),
@@ -264,10 +214,9 @@ impl Shown<'_> {
                 }
             }
             Body::Text(words) => self.words(words, wide),
-            Body::Emote(words) => look
-                .body(format!("{} {words}", m.from.name))
-                .wrap()
-                .color(c.text_muted),
+            Body::Emote(words) => {
+                look.body(format!("{} {words}", m.from.name)).wrap().color(c.text_muted)
+            }
             Body::Picture(file) => {
                 let picture = self.picture(file, wide);
                 if quote.is_none() && file.caption.is_none() {
@@ -303,18 +252,9 @@ impl Shown<'_> {
             .children(quote)
             .child(content);
         // Paler until it is sent. Not see-through as a whole: that is slow to scroll.
-        let fill = look
-            .bubble(m.mine)
-            .alpha(if matches!(m.sent, Sent::Sending(_)) {
-                0.55
-            } else {
-                1.0
-            });
-        bubble = if gone {
-            bubble.border(1.0, c.border_base)
-        } else {
-            bubble.fill(fill)
-        };
+        let fill =
+            look.bubble(m.mine).alpha(if matches!(m.sent, Sent::Sending(_)) { 0.55 } else { 1.0 });
+        bubble = if gone { bubble.border(1.0, c.border_base) } else { bubble.fill(fill) };
         bubble
     }
 
@@ -339,15 +279,7 @@ impl Shown<'_> {
             .dialect(Dialect::default().hard_breaks(true).html_as_text(true))
             .wrap_anywhere(true)
             .selectable(true)
-            .on_link_tx(|_: &mut Window, to, tx| {
-                // Only what a browser or a mail program opens: a message must not start programs.
-                if ["https://", "http://", "mailto:"]
-                    .iter()
-                    .any(|kind| to.starts_with(kind))
-                {
-                    let _ = tx.open_url(to);
-                }
-            })
+            .on_link_tx(|s: &mut Window, to, tx| s.follow(to, tx))
             .build(k);
         shown.max_w(wide - 24.0)
     }
@@ -367,7 +299,6 @@ impl Shown<'_> {
         let c = &look.k.c;
         let shown = row()
             .key("quote")
-            .role("button")
             .label(format!("{}: {}", quote.from, quote.text))
             .shrink()
             .gap(8.0)
@@ -376,15 +307,12 @@ impl Shown<'_> {
                 col()
                     .shrink()
                     .min_w(0.0)
-                    .child(
-                        look.small(&*quote.from)
-                            .font(look.k.ty.small_medium)
-                            .truncate(),
-                    )
+                    .child(look.small(&*quote.from).font(look.k.ty.small_medium).truncate())
                     .child(look.small(&*quote.text).truncate()),
             );
         Some(match quote.line.clone() {
             Some(line) => shown
+                .role("button")
                 .cursor(Cursor::Pointer)
                 .focusable(true)
                 .press_on_return()
@@ -397,16 +325,11 @@ impl Shown<'_> {
         let (look, s) = (self.look, self.s);
         let k = &look.k;
         // Its size is known before it has come, so that the lines do not move when it does.
-        let (w, h) = file
-            .size
-            .filter(|(w, h)| *w > 0 && *h > 0)
-            .unwrap_or((4, 3));
+        let (w, h) = file.size.filter(|(w, h)| *w > 0 && *h > 0).unwrap_or((4, 3));
         let (w, h) = (w as f32, h as f32);
         let most = (wide.min(420.0), 320.0);
         let scale =
-            (most.0 / w)
-                .min(most.1 / h)
-                .min(if file.size.is_some() { 1.0 } else { f32::MAX });
+            (most.0 / w).min(most.1 / h).min(if file.size.is_some() { 1.0 } else { f32::MAX });
         let (w, h) = ((w * scale).max(96.0).min(most.0), (h * scale).max(56.0));
         let place = el()
             .key("picture")
@@ -436,10 +359,7 @@ impl Shown<'_> {
                 )
         };
         if let Some(image) = s.pictures.shown(&file.media) {
-            let sheet = Sheet::Picture {
-                media: file.media.clone(),
-                name: file.name.clone(),
-            };
+            let sheet = Sheet::Picture { media: file.media.clone(), name: file.name.clone() };
             return place
                 .role("button")
                 .label(format!("{}: {}", look.w.picture, file.name))
@@ -451,7 +371,8 @@ impl Shown<'_> {
         }
         match s.view.media.get(&file.media) {
             Some(Media::Failed(why)) => place.child(failed(why)),
-            Some(Media::Ready(_)) if s.pictures.broken(&file.media) => {
+            // Also when the file itself was let go of since.
+            Some(Media::Ready(_)) | None if s.pictures.broken(&file.media) => {
                 place.child(failed(&file.name))
             }
             _ => place
@@ -482,9 +403,9 @@ impl Shown<'_> {
             .radius(if sort.is_some() { 19.0 } else { k.radius.md })
             .fill(c.bg_base.alpha(0.65));
         let sign = match sort {
-            Some(_) => sign
-                .child(look.icon(&icons::PLAY, 20.0, c.icon_faint))
-                .help(look.w.play_later),
+            Some(_) => {
+                sign.child(look.icon(&icons::PLAY, 20.0, c.icon_faint)).help(look.w.play_later)
+            }
             None => sign.child(look.icon(&icons::FILE, 20.0, c.icon_muted)),
         };
         let (media, name) = (file.media.clone(), file.name.clone());
@@ -518,35 +439,32 @@ impl Shown<'_> {
         let chips = self.m.reactions.iter().map(|r| {
             let (line, key) = (self.id.clone(), r.key.to_string());
             let who = look.w.reacted(&r.key, &r.who);
-            let chip = row()
-                .key(format!("reaction {}", r.key))
-                .role("button")
-                .label(who.clone())
-                .help(who)
-                .focusable(true)
-                .press_on_return()
-                .h(if look.touch { 32.0 } else { 24.0 })
-                .px(8.0)
-                .gap(5.0)
-                .center()
-                .radius(16.0)
-                .hover(c.hover)
-                .press(c.pressed)
-                .on_press(move |s: &mut Window| {
-                    s.ask(Ask::React {
-                        line: line.clone(),
-                        key: key.clone(),
+            let chip =
+                row()
+                    .key(format!("reaction {}", r.key))
+                    .role("button")
+                    .label(who.clone())
+                    .help(who)
+                    .focusable(true)
+                    .press_on_return()
+                    .h(if look.touch { 32.0 } else { 24.0 })
+                    .px(8.0)
+                    .gap(5.0)
+                    .center()
+                    .radius(16.0)
+                    .hover(c.hover)
+                    .press(c.pressed)
+                    .on_press(move |s: &mut Window| {
+                        s.ask_here(Ask::React { line: line.clone(), key: key.clone() })
                     })
-                })
-                .child(look.body(&*r.key))
-                .child(
-                    look.small(r.who.len().to_string())
-                        .font(k.ty.small_medium)
-                        .color(if r.mine { c.text_accent } else { c.text_muted }),
-                );
+                    .child(look.body(&*r.key))
+                    .child(
+                        look.small(r.who.len().to_string())
+                            .font(k.ty.small_medium)
+                            .color(if r.mine { c.text_accent } else { c.text_muted }),
+                    );
             if r.mine {
-                chip.fill(look.bubble(true))
-                    .border(1.0, c.bg_accent.alpha(0.6))
+                chip.fill(look.bubble(true)).border(1.0, c.bg_accent.alpha(0.6))
             } else {
                 chip.fill(look.bubble(false))
             }
@@ -564,11 +482,7 @@ impl Shown<'_> {
                 .px(2.0)
                 .gap(5.0)
                 .items_center()
-                .child(
-                    self.look
-                        .icon(&icons::WARNING, 16.0, c.warning.icon)
-                        .a11y_hidden(),
-                )
+                .child(self.look.icon(&icons::WARNING, 16.0, c.warning.icon).a11y_hidden())
                 .child(self.look.small(&**why).color(c.warning.fg).wrap().shrink()),
         )
     }
@@ -577,48 +491,31 @@ impl Shown<'_> {
     fn state(&self) -> Option<El> {
         let look = self.look;
         let (k, c, w) = (&look.k, &look.k.c, look.w);
-        let line = || {
-            row()
-                .key("state")
-                .role("status")
-                .px(2.0)
-                .gap(6.0)
-                .items_center()
-        };
+        let line = || row().key("state").role("status").px(2.0).gap(6.0).items_center();
         match &self.m.sent {
             Sent::Yes => self.m.edited.then(|| line().child(look.small(w.edited))),
-            Sent::Sending(None) => Some(
-                line()
-                    .child(Spinner::new().size(12.0).build(k))
-                    .child(look.small(w.sending)),
-            ),
-            Sent::Sending(Some(done)) => Some(
-                line()
-                    .child(
-                        el().w(120.0).child(
-                            Progress::new(Some(*done))
-                                .label(w.sending)
-                                .height(4.0)
-                                .build(k),
-                        ),
-                    )
-                    .child(look.small(format!("{:.0}%", done.clamp(0.0, 1.0) * 100.0))),
-            ),
+            Sent::Sending(None) => {
+                Some(line().child(Spinner::new().size(12.0).build(k)).child(look.small(w.sending)))
+            }
+            Sent::Sending(Some(done)) => {
+                Some(
+                    line()
+                        .child(el().w(120.0).child(
+                            Progress::new(Some(*done)).label(w.sending).height(4.0).build(k),
+                        ))
+                        .child(look.small(format!("{:.0}%", done.clamp(0.0, 1.0) * 100.0))),
+                )
+            }
             Sent::Failed(why) => {
-                let (again, delete) = (self.id.clone(), self.id.clone());
+                let (again, give_up) = (self.id.clone(), self.id.clone());
                 let small = |label| {
-                    look.button(label)
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
+                    look.button(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini)
                 };
                 Some(
                     line()
                         .flex_wrap()
                         .justify_end()
-                        .child(
-                            look.icon(&icons::WARNING, 16.0, c.danger.icon)
-                                .a11y_hidden(),
-                        )
+                        .child(look.icon(&icons::WARNING, 16.0, c.danger.icon).a11y_hidden())
                         .child(
                             look.small(format!("{}. {why}", w.not_sent))
                                 .color(c.danger.fg)
@@ -627,15 +524,19 @@ impl Shown<'_> {
                         )
                         .child(
                             small(w.again)
-                                .on_press(move |s: &mut Window| s.ask(Ask::Again(again.clone())))
+                                .on_press(move |s: &mut Window| {
+                                    s.ask_here(Ask::Again(again.clone()))
+                                })
                                 .build(k)
                                 .key("again"),
                         )
                         .child(
-                            small(w.delete)
-                                .on_press(move |s: &mut Window| s.ask(Ask::Delete(delete.clone())))
+                            small(w.cancel)
+                                .on_press(move |s: &mut Window| {
+                                    s.ask_here(Ask::GiveUp(give_up.clone()))
+                                })
                                 .build(k)
-                                .key("delete"),
+                                .key("give-up"),
                         ),
                 )
             }
@@ -650,11 +551,11 @@ impl Shown<'_> {
         let names: Vec<_> = who.iter().map(|p| p.name.clone()).collect();
         let words = self.look.w.seen(&names);
         // Beside each other, over each other's edges.
-        let faces = who.iter().take(6).enumerate().map(|(i, p)| {
-            self.look
-                .person(self.s, p, 16.0)
-                .ml(if i > 0 { -4.0 } else { 0.0 })
-        });
+        let faces = who
+            .iter()
+            .take(6)
+            .enumerate()
+            .map(|(i, p)| self.look.person(self.s, p, 16.0).ml(if i > 0 { -4.0 } else { 0.0 }));
         let more = who.len().saturating_sub(6);
         let more = (more > 0).then(|| self.look.small(format!("+{more}")).ml(4.0));
         Some(
@@ -694,10 +595,7 @@ fn file_of(body: &Body) -> Option<&File> {
 fn emoji_alone(words: &str) -> bool {
     let words = words.trim();
     let joins = |c: char| {
-        matches!(
-            c,
-            '\u{200D}' | '\u{FE0F}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}' | ' '
-        )
+        matches!(c, '\u{200D}' | '\u{FE0F}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}' | ' ')
     };
     let picture = |c: char| matches!(c, '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}');
     let mut count = 0;
@@ -749,14 +647,12 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
     let words =
         written(&m.body).or_else(|| file_of(&m.body)?.caption.as_ref().map(|c| c.to_string()));
     if let Some(words) = words {
-        menu = menu.item(
-            item(w.copy_text, &icons::COPY)
-                .key("menu-copy")
-                .on_select_tx(move |s: &mut Window, tx| {
-                    s.menu = None;
-                    tx.copy(words.clone());
-                }),
-        );
+        menu = menu.item(item(w.copy_text, &icons::COPY).key("menu-copy").on_select_tx(
+            move |s: &mut Window, tx| {
+                s.menu = None;
+                tx.copy(words.clone());
+            },
+        ));
     }
     if m.can_edit && m.sent == Sent::Yes && written(&m.body).is_some() {
         let line = line.clone();
@@ -780,12 +676,11 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
     if m.can_delete && m.body != Body::Deleted {
         let line = line.clone();
         menu = menu.separator().item(
-            item(w.delete, &icons::BIN)
-                .danger(true)
-                .key("menu-delete")
-                .on_select(move |s: &mut Window| {
+            item(w.delete, &icons::BIN).danger(true).key("menu-delete").on_select(
+                move |s: &mut Window| {
                     s.show(Sheet::Delete(line.clone()));
-                }),
+                },
+            ),
         );
     }
     menu.build_overlay(&look.k, over);

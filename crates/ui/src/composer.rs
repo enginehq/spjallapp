@@ -12,7 +12,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
     let (k, w) = (&look.k, look.w);
     let c = &k.c;
     let draft = s.draft();
-    let files = !draft.files.is_empty() || draft.picture.is_some();
+    let files = draft.has_files();
     // As tall as the field while it has one line, so that they stand beside it, and at its foot
     // when it has more.
     let side = if look.touch { 44.0 } else { 34.0 };
@@ -36,11 +36,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
     let bottom = |button: El| col().h_full().justify_end().child(button);
     let send = look
         .icon_button(
-            if draft.edit.is_some() {
-                &icons::CHECK
-            } else {
-                &icons::SEND
-            },
+            if draft.edit.is_some() { &icons::CHECK } else { &icons::SEND },
             if draft.edit.is_some() { w.save } else { w.send },
         )
         .variant(IconButtonVariant::Contrast)
@@ -62,22 +58,12 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
                 .build(k)
                 .key("attach"),
         ))
-        .child(
-            el().grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .min_h(side)
-                .child(field.w_full()),
-        )
+        .child(el().grow(1.0).shrink().min_w(0.0).min_h(side).child(field.w_full()))
         .child(bottom(
             look.icon_button(&icons::SMILE, w.emoji)
                 .pressed(matches!(s.emoji, Some(EmojiFor::Draft)))
                 .on_press(|s: &mut Window| {
-                    s.emoji = if s.emoji.is_some() {
-                        None
-                    } else {
-                        Some(EmojiFor::Draft)
-                    };
+                    s.emoji = if s.emoji.is_some() { None } else { Some(EmojiFor::Draft) };
                 })
                 .build(k)
                 .key("emoji-button"),
@@ -91,25 +77,15 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
         .gap(4.0)
         .radius(k.radius.xl)
         .fill(c.layer_01)
-        .border(
-            1.0,
-            if draft.text.focused {
-                c.bg_accent.alpha(0.6)
-            } else {
-                c.border_base
-            },
-        );
+        .border(1.0, if draft.text.focused { c.bg_accent.alpha(0.6) } else { c.border_base });
     if let Some(line) = &draft.edit {
-        let words = s
-            .message(line)
-            .and_then(|m| crate::window::excerpt(&m.body))
-            .unwrap_or_default();
+        let words =
+            s.message(line).and_then(|m| crate::window::excerpt(&m.body)).unwrap_or_default();
         frame = frame.child(bar(look, &icons::PEN, w.editing, &words, |s| s.stop_edit()));
     } else if let Some(quote) = &draft.reply {
         let title = format!("{}: {}", w.replying, quote.from);
-        frame = frame.child(bar(look, &icons::REPLY, &title, &quote.text, |s| {
-            s.draft_mut().reply = None
-        }));
+        frame = frame
+            .child(bar(look, &icons::REPLY, &title, &quote.text, |s| s.draft_mut().reply = None));
     }
     if files {
         frame = frame.child(attached(s, look, width));
@@ -144,10 +120,7 @@ fn bar(
                 .shrink()
                 .min_w(0.0)
                 .child(
-                    look.small(title)
-                        .font(look.k.ty.small_medium)
-                        .color(c.text_accent)
-                        .truncate(),
+                    look.small(title).font(look.k.ty.small_medium).color(c.text_accent).truncate(),
                 )
                 .child(look.small(words).truncate()),
         )
@@ -165,12 +138,10 @@ fn bar(
 
 fn attached(s: &Window, look: &Look, width: f32) -> El {
     let draft = s.draft();
-    let names = draft.files.iter().map(|path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    });
+    let names = draft
+        .files
+        .iter()
+        .map(|path| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
     let mut chips: Vec<_> = names
         .enumerate()
         .map(|(i, name)| {
@@ -180,23 +151,12 @@ fn attached(s: &Window, look: &Look, width: f32) -> El {
             })
         })
         .collect();
-    if draft.picture.is_some() {
-        chips.push(chip(
-            look,
-            &icons::PICTURE,
-            look.w.pasted,
-            chips.len(),
-            width,
-            |s| s.draft_mut().picture = None,
-        ));
+    for i in 0..draft.pictures.len() {
+        let n = chips.len();
+        let remove = move |s: &mut Window| drop(s.draft_mut().pictures.remove(i));
+        chips.push(chip(look, &icons::PICTURE, look.w.pasted, n, width, remove));
     }
-    row()
-        .key("attached")
-        .w_full()
-        .flex_wrap()
-        .gap(6.0)
-        .padding(3.0)
-        .children(chips)
+    row().key("attached").w_full().flex_wrap().gap(6.0).padding(3.0).children(chips)
 }
 
 fn chip(

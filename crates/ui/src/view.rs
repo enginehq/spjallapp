@@ -57,6 +57,8 @@ fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
 
     let narrow = width < NARROW;
     s.narrow.set(narrow);
+    s.roomy.set(width >= ROOMY);
+    s.touch.set(look.touch);
     let mut over = Vec::new();
     let mut panes = row().key("panes").w_full().grow(1.0).min_h(0.0);
     if !narrow || s.picked.is_none() {
@@ -86,28 +88,22 @@ fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
             panes = panes.child(chat::view(s, look, own, pane, narrow));
         }
         if beside {
-            let own = Edges {
-                left: 0.0,
-                leading: 0.0,
-                ..edges
-            };
+            let own = Edges { left: 0.0, leading: 0.0, ..edges };
             panes = panes.child(details::view(s, look, own, DETAILS + right, false));
         }
     }
     line::menu(s, look, &mut over);
     emoji::picker(s, look, &mut over);
+    let sheet = over.len() + 1;
     sheets::view(s, cx, look, (width, height), &mut over);
-    call::ringing(
-        s,
-        look,
-        edges.top + chrome.height.max(0.0),
-        width,
-        &mut over,
-    );
+    // A tall one keeps clear of a phone's clock and camera. What comes first is the shade behind it.
+    if look.touch && sheet < over.len() {
+        let layer = over.remove(sheet).pt(edges.top.max(16.0)).pb(edges.bottom.max(16.0));
+        over.insert(sheet, layer);
+    }
+    call::ringing(s, look, edges.top + chrome.height.max(0.0), width, &mut over);
 
-    root.child(panes)
-        .children(trouble(s, look, edges))
-        .children(over)
+    root.child(panes).children(trouble(s, look, edges)).children(over)
 }
 
 /// Something went wrong that belongs to no message.
@@ -129,10 +125,7 @@ fn trouble(s: &Window, look: &Look, edges: Edges) -> Option<El> {
         .fill(k.c.layer_01)
         .border(1.0, k.c.danger.border)
         .shadow(6.0, 24.0, rune::Color::BLACK.alpha(0.22))
-        .child(
-            look.icon(&icons::WARNING, 20.0, k.c.danger.icon)
-                .a11y_hidden(),
-        )
+        .child(look.icon(&icons::WARNING, 20.0, k.c.danger.icon).a11y_hidden())
         .child(look.body(&**words).wrap().shrink())
         .child(
             look.icon_button(&icons::CLOSE, look.w.close)
@@ -155,11 +148,7 @@ pub fn connection(s: &Window, look: &Look) -> Option<El> {
         Line::Connecting => (look.w.connecting, false),
         Line::Offline => (look.w.offline, true),
     };
-    let c = if bad {
-        look.k.c.warning.fg
-    } else {
-        look.k.c.text_muted
-    };
+    let c = if bad { look.k.c.warning.fg } else { look.k.c.text_muted };
     Some(
         row()
             .key("connection")

@@ -51,6 +51,16 @@ impl Now {
         }
     }
 
+    /// Something that has yet to come.
+    pub fn until(&self, at: Millis, w: &Words) -> String {
+        let clock = self.clock(at);
+        if self.days_ago(at) == 0 {
+            return clock;
+        }
+        let t = LocalTime::at(at as i64);
+        format!("{}, {clock}", w.date(weekday(day_number(at)), t.day, t.month, None))
+    }
+
     fn days_ago(&self, at: Millis) -> i64 {
         day_number(self.at) - day_number(at)
     }
@@ -80,23 +90,14 @@ mod tests {
     fn days_are_named_from_the_nearest() {
         // 2026-12-28, a Monday, noon UTC: the same day anywhere this is run.
         let monday = 1_798_459_200_000;
-        let now = Now {
-            at: monday,
-            day_clock: true,
-        };
+        let now = Now { at: monday, day_clock: true };
         let en = Lang::En.words();
         assert_eq!(now.day(monday, en), "Today");
         assert_eq!(now.day(monday - DAY as u64, en), "Yesterday");
         assert_eq!(now.day(monday - 4 * DAY as u64, en), "Thursday 24 December");
         assert_eq!(now.short(monday - 4 * DAY as u64, en), "Thu");
-        assert_eq!(
-            now.day(monday - 4 * DAY as u64, Lang::Is.words()),
-            "fimmtudagur 24. desember"
-        );
-        assert_eq!(
-            now.day(monday - 362 * DAY as u64, en),
-            "Wednesday 31 December 2025"
-        );
+        assert_eq!(now.day(monday - 4 * DAY as u64, Lang::Is.words()), "fimmtudagur 24. desember");
+        assert_eq!(now.day(monday - 362 * DAY as u64, en), "Wednesday 31 December 2025");
         assert_eq!(length(14_000), "0:14");
     }
 }

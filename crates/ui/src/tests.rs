@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 use spjalla_model::*;
 
-use crate::call::CallAsk;
+use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
 use crate::window::{Sheet, Window};
 use crate::{Lang, scenes};
 
@@ -57,10 +57,25 @@ impl App {
         self.show(view);
     }
 
+    /// The newest of what I said has reached the server.
+    fn all_sent(&mut self) {
+        self.change(|view| {
+            let open = Arc::make_mut(view.open.as_mut().unwrap());
+            for row in Arc::make_mut(&mut open.lines) {
+                if let What::Message(message) = &mut row.what {
+                    Arc::make_mut(message).sent = Sent::Yes;
+                }
+            }
+        });
+    }
+
+    fn calls_are(&mut self, calls: Calls) {
+        self.rt.update(|s, _| s.set_calls(calls));
+        self.wait(0.4);
+    }
+
     fn at(&self, key: &str) -> (f32, f32) {
-        self.rt
-            .find(key)
-            .unwrap_or_else(|| panic!("nothing is called {key}"))
+        self.rt.find(key).unwrap_or_else(|| panic!("nothing is called {key}"))
     }
 
     fn press(&mut self, key: &str) {
@@ -78,15 +93,17 @@ impl App {
 
     /// The app hands these to the window when nothing else wanted them.
     fn command(&mut self, letter: char) {
-        let event = KeyEvent {
-            key: Key::Command(letter),
-            mods: Mods {
-                cmd: true,
-                ..Mods::default()
-            },
-        };
+        let event =
+            KeyEvent { key: Key::Command(letter), mods: Mods { cmd: true, ..Mods::default() } };
         self.rt.update(|s, tx| assert!(s.key(&event, tx)));
         self.wait(0.4);
+    }
+
+    /// Everything in the field, to write over it.
+    fn command_a(&mut self) {
+        self.rt
+            .key(KeyEvent { key: Key::Command('a'), mods: Mods { cmd: true, ..Mods::default() } });
+        self.wait(0.05);
     }
 
     fn write(&mut self, words: &str) {
@@ -98,31 +115,40 @@ impl App {
         &self.rt.state.draft().text.text
     }
 
-    /// What was asked for since the last time, without what the window does by itself.
+    /// What was asked for since the last time, without what the window does by itself. What belongs
+    /// in a chat was asked for in the one that is chosen.
     fn asked(&mut self) -> Vec<Ask> {
-        let quiet =
-            |ask: &Ask| matches!(ask, Ask::Fetch(_) | Ask::Seen | Ask::Typing(_) | Ask::Older);
-        self.asks
-            .take()
-            .into_iter()
-            .filter(|ask| !quiet(ask))
-            .collect()
+        let picked = self.rt.state.picked.clone();
+        let asks = self.asked_in().into_iter().map(|ask| match ask {
+            Ask::In(chat, ask) => {
+                assert_eq!(Some(chat), picked);
+                *ask
+            }
+            ask => ask,
+        });
+        asks.collect()
+    }
+
+    /// The same with the chat that each was asked in.
+    fn asked_in(&mut self) -> Vec<Ask> {
+        let quiet = |ask: &Ask| {
+            matches!(ask, Ask::Fetch(_) | Ask::Draft { .. })
+                || matches!(ask, Ask::In(_, ask) if matches!(**ask, Ask::Seen(_) | Ask::Typing(_) | Ask::Older))
+        };
+        self.asks.take().into_iter().filter(|ask| !quiet(ask)).collect()
     }
 
     fn count(&self, kind: &str) -> usize {
         self.asks
             .borrow()
             .iter()
-            .filter(|ask| format!("{ask:?}") == kind)
+            .filter(|ask| format!("{ask:?}").starts_with(&format!("In({kind}")))
             .count()
     }
 }
 
 fn say(text: &str) -> Ask {
-    Ask::Say {
-        text: text.into(),
-        reply: None,
-    }
+    Ask::Say { text: text.into(), reply: None }
 }
 
 #[test]
@@ -133,10 +159,7 @@ fn enter_sends_once_and_shift_enter_does_not() {
     assert_eq!(app.asked(), [], "nothing to send");
     app.write("  one ");
     let mut enter = KeyEvent::from(Key::Enter);
-    enter.mods = Mods {
-        shift: true,
-        ..Mods::default()
-    };
+    enter.mods = Mods { shift: true, ..Mods::default() };
     app.rt.key(enter);
     app.write("two");
     assert_eq!(app.text(), "  one \ntwo");
@@ -154,8 +177,7 @@ fn enter_sends_once_and_shift_enter_does_not() {
 fn enter_while_composing_does_not_send() {
     let mut app = App::wide();
     app.press("write");
-    app.rt
-        .ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+    app.rt.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
     app.key(Key::Enter);
     assert_eq!(app.asked(), []);
     app.write("日本");
@@ -189,9 +211,56 @@ fn every_chat_has_its_own_draft() {
 }
 
 #[test]
+fn a_draft_is_there_the_next_time_the_app_starts() {
+    let mut app = App::wide();
+    let chat = app.rt.state.picked.clone().unwrap();
+    let kept = |app: &App| {
+        let asks = app.asks.take().into_iter();
+        let kept = asks.filter_map(|ask| match ask {
+            Ask::Draft { chat, text } => Some((chat, text)),
+            _ => None,
+        });
+        kept.collect::<Vec<_>>()
+    };
+    app.press("write");
+    app.write("I will ");
+    app.write("think");
+    assert_eq!(kept(&app), []);
+    app.wait(1.1);
+    assert_eq!(kept(&app), [(chat.clone(), "I will think".into())]);
+    app.wait(1.1);
+    assert_eq!(kept(&app), [], "nothing new");
+    // Going elsewhere does not wait.
+    app.write(" about it");
+    app.press("!dora:example.org");
+    let mut elsewhere = scenes::view();
+    let dora = Arc::make_mut(elsewhere.open.as_mut().unwrap());
+    (dora.id, dora.draft) = ("!dora:example.org".into(), "Hi Do".into());
+    app.show(elsewhere);
+    assert_eq!(kept(&app), [(chat, "I will think about it".into())]);
+    assert_eq!(app.text(), "Hi Do");
+    // What is sent is no draft any more.
+    app.press("send");
+    assert_eq!(kept(&app), [("!dora:example.org".into(), "".into())]);
+    // It does not come back when the chat is opened once more.
+    let mut again = scenes::view();
+    app.show(again.clone());
+    assert_eq!(app.text(), "I will think about it");
+    let dora = Arc::make_mut(again.open.as_mut().unwrap());
+    (dora.id, dora.draft) = ("!dora:example.org".into(), "Hi Do".into());
+    app.show(again);
+    assert_eq!(app.text(), "");
+}
+
+#[test]
 fn an_edit_puts_the_draft_aside() {
     let mut app = App::wide();
     app.press("write");
+    // What is on its way has no name yet that lasts, so it cannot be changed.
+    app.key(Key::Up);
+    assert_eq!(app.text(), "Then red it is 🎨");
+    app.key(Key::Escape);
+    app.all_sent();
     app.key(Key::Up);
     // The newest of mine that can be edited: m14.
     assert_eq!(app.text(), "I will bring lunch");
@@ -200,10 +269,7 @@ fn an_edit_puts_the_draft_aside() {
     let line = LineId::from("m14");
     assert_eq!(
         app.asked(),
-        [Ask::Edit {
-            line: line.clone(),
-            text: "I will bring lunch and cake".into()
-        }]
+        [Ask::Edit { line: line.clone(), text: "I will bring lunch and cake".into() }]
     );
     assert_eq!(app.text(), "");
 
@@ -233,13 +299,7 @@ fn a_reply_goes_with_the_next_message_only() {
     app.key(Key::Enter);
     assert_eq!(
         app.asked(),
-        [
-            Ask::Say {
-                text: "yes".into(),
-                reply: Some("m12".into())
-            },
-            say("more")
-        ]
+        [Ask::Say { text: "yes".into(), reply: Some("m12".into()) }, say("more")]
     );
     app.rt.update(|s, _| s.start_reply(&"m12".into()));
     app.wait(0.2);
@@ -251,22 +311,14 @@ fn a_reply_goes_with_the_next_message_only() {
 fn files_wait_for_their_caption() {
     let mut app = App::wide();
     let (x, y) = app.at("lines");
-    app.rt
-        .drop_files(vec!["/tmp/a.png".into(), "/tmp/b.pdf".into()], Some((x, y)));
+    app.rt.drop_files(vec!["/tmp/a.png".into(), "/tmp/b.pdf".into()], Some((x, y)));
     app.wait(0.3);
     assert_eq!(app.asked(), []);
     app.press("write");
     app.write("look");
     app.key(Key::Enter);
     let paths = vec!["/tmp/a.png".into(), "/tmp/b.pdf".into()];
-    assert_eq!(
-        app.asked(),
-        [Ask::SendFiles {
-            paths,
-            caption: Some("look".into()),
-            reply: None
-        }]
-    );
+    assert_eq!(app.asked(), [Ask::SendFiles { paths, caption: Some("look".into()), reply: None }]);
 }
 
 /// Where a line stands on the screen.
@@ -306,17 +358,28 @@ fn older_lines_do_not_move_what_is_read() {
         open.lines = Arc::new(lines);
     });
     app.wait(0.5);
-    assert!(
-        (top_of(&app, "l5") - before).abs() < 1.5,
-        "{} was {before}",
-        top_of(&app, "l5")
-    );
+    assert!((top_of(&app, "l5") - before).abs() < 1.5, "{} was {before}", top_of(&app, "l5"));
 }
 
 #[test]
 fn a_quote_leads_to_its_line() {
     let mut app = App::new(scenes::long(400), (1080.0, 760.0));
-    app.rt.update(|s, tx| s.jump(&"l40".into(), tx));
+    app.change(|view| {
+        let open = Arc::make_mut(view.open.as_mut().unwrap());
+        let last = Arc::make_mut(&mut open.lines).last_mut().unwrap();
+        let What::Message(message) = &mut last.what else { unreachable!() };
+        Arc::make_mut(message).reply =
+            Some(Quote { line: Some("l40".into()), from: "Dora".into(), text: "Long ago".into() });
+    });
+    app.wait(0.3);
+    let all = app.rt.elements();
+    // The lowest one.
+    let quotes = all.iter().filter(|e| e.key.as_deref() == Some("quote"));
+    let [x, y, w, h] = quotes.map(|e| e.rect).max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    app.rt.pointer_move(x, y);
+    app.rt.pointer_down(x, y);
+    app.rt.pointer_up(x, y);
     app.wait(1.0);
     let (lines, line) = (app.at("lines"), top_of(&app, "l40"));
     assert!((line - lines.1).abs() < 330.0, "{line} in {lines:?}");
@@ -348,10 +411,7 @@ fn a_narrow_window_shows_one_thing_at_a_time() {
     app.command('k');
     app.write("cho");
     app.key(Key::Enter);
-    assert_eq!(
-        app.asked(),
-        [Ask::Close, Ask::Open("!choir:example.org".into())]
-    );
+    assert_eq!(app.asked(), [Ask::Close, Ask::Open("!choir:example.org".into())]);
 }
 
 #[test]
@@ -360,12 +420,6 @@ fn seen_when_the_end_is_on_the_screen_and_the_window_is_in_front() {
     assert_eq!(app.count("Seen"), 1);
     app.rt.window_focus(false);
     app.wait(0.2);
-    let add = |view: &mut View, id: &str| {
-        let open = Arc::make_mut(view.open.as_mut().unwrap());
-        let mut row = open.lines[0].clone();
-        row.id = id.into();
-        Arc::make_mut(&mut open.lines).push(row);
-    };
     app.change(|view| add(view, "x1"));
     assert_eq!(app.count("Seen"), 1);
     app.rt.window_focus(true);
@@ -394,11 +448,9 @@ fn typing_is_told_once_and_ends_by_itself() {
             .borrow()
             .iter()
             .filter_map(|a| {
-                if let Ask::Typing(on) = a {
-                    Some(*on)
-                } else {
-                    None
-                }
+                let Ask::In(_, a) = a else { return None };
+                let Ask::Typing(on) = **a else { return None };
+                Some(on)
             })
             .collect::<Vec<_>>()
     };
@@ -422,14 +474,85 @@ fn people_are_looked_for_when_the_typing_rests() {
     assert_eq!(app.asked(), [Ask::FindPeople("dor".into())]);
     let dora = scenes::view().open.unwrap().members[2].person.clone();
     app.change(|view| {
-        view.found = Arc::new(Found {
-            words: "dor".into(),
-            people: vec![dora.clone()],
-        })
+        view.found = Arc::new(Found { words: "dor".into(), people: vec![dora.clone()] })
     });
     app.press(&dora.id.0);
     assert_eq!(app.asked(), [Ask::StartPrivate(dora.id)]);
     assert!(app.rt.state.sheet.is_none());
+}
+
+#[test]
+fn an_old_message_is_looked_for_and_shown() {
+    let mut app = App::wide();
+    let (chat, line) = {
+        let open = scenes::view().open.unwrap();
+        (open.id.clone(), open.lines[3].id.clone())
+    };
+    app.press("find-chat");
+    for c in ["h", "i", "k"] {
+        app.write(c);
+    }
+    assert_eq!(app.asked(), []);
+    app.wait(0.5);
+    assert_eq!(app.asked(), [Ask::FindMessages("hik".into())]);
+    let hit = Hit {
+        chat: chat.clone(),
+        message: "$old".into(),
+        from: "Dora".into(),
+        mine: false,
+        at: 0,
+        text: "Hike or swim?".into(),
+    };
+    app.change(|view| view.said = Arc::new(Said { words: "hik".into(), messages: vec![hit] }));
+    // What was found belongs to other words than those in the field by now.
+    app.write("x");
+    app.key(Key::Enter);
+    app.wait(0.5);
+    assert_eq!(app.asked(), [Ask::FindMessages("hikx".into())]);
+    app.key(Key::Backspace);
+    app.wait(0.5);
+    app.asked();
+    app.press("$old/row");
+    assert_eq!(app.asked(), [Ask::Reach { chat, message: "$old".into() }]);
+    assert!(app.rt.state.flash.is_none());
+    // Another one, from before, is not it.
+    let reach = |app: &mut App, message: &str| {
+        let line = line.clone();
+        app.change(|view| {
+            Arc::make_mut(view.open.as_mut().unwrap()).reached = Some((message.into(), line))
+        });
+    };
+    reach(&mut app, "$other");
+    assert!(app.rt.state.flash.is_none());
+    reach(&mut app, "$old");
+    assert_eq!(app.rt.state.flash.as_ref().map(|(at, _)| at), Some(&line));
+}
+
+#[test]
+fn people_for_a_group_are_picked_one_after_the_other() {
+    let mut app = App::wide();
+    app.change(|_| {});
+    app.rt.state.sheet = Some(Sheet::NewChat { group: true });
+    app.rt.state.form.name = rune::TextEdit::new("Family");
+    app.wait(0.5);
+    let members = scenes::view().open.unwrap().members.clone();
+    let mut who = vec![];
+    app.rt.state.form.find = rune::TextEdit::new("");
+    app.press("find-people");
+    for member in &members[1..3] {
+        let person = member.person.clone();
+        // The field is empty again and has the keyboard.
+        app.write("x");
+        app.change(|view| {
+            view.found = Arc::new(Found { words: "x".into(), people: vec![person.clone()] })
+        });
+        app.press(&person.id.0);
+        assert_eq!(app.rt.state.form.find.text, "");
+        who.push(person.id);
+    }
+    app.press("create-group");
+    let asked = app.asked();
+    assert_eq!(asked.last(), Some(&Ask::StartGroup { name: "Family".into(), who }));
 }
 
 #[test]
@@ -452,26 +575,16 @@ fn a_right_click_opens_the_menu_of_that_message() {
     let mut app = App::wide();
     let (x, y) = {
         let all = app.rt.elements();
-        let r = all
-            .iter()
-            .find(|e| e.key.as_deref() == Some("m12"))
-            .unwrap()
-            .rect;
+        let r = all.iter().find(|e| e.key.as_deref() == Some("m12")).unwrap().rect;
         (r[0] + 90.0, r[1] + 20.0)
     };
     app.rt.secondary_down(x, y);
     app.rt.secondary_up(x, y);
     app.wait(0.4);
-    assert_eq!(
-        app.rt.state.menu.as_ref().map(|m| m.line.clone()),
-        Some("m12".into())
-    );
+    assert_eq!(app.rt.state.menu.as_ref().map(|m| m.line.clone()), Some("m12".into()));
     app.press("menu-reply");
     assert!(app.rt.state.menu.is_none());
-    assert_eq!(
-        app.rt.state.draft().reply.as_ref().unwrap().line,
-        Some("m12".into())
-    );
+    assert_eq!(app.rt.state.draft().reply.as_ref().unwrap().line, Some("m12".into()));
     app.write("ok");
     assert_eq!(app.text(), "ok", "the keyboard is in the field");
 }
@@ -485,6 +598,7 @@ fn ringing_does_not_take_the_keyboard() {
         let from = s.view.open.as_ref().unwrap().members[1].person.clone();
         let ringing = crate::call::Ringing {
             chat: "!bjorn:example.org".into(),
+            event: "$second".into(),
             title: "Bjorn".into(),
             from,
             video: false,
@@ -492,6 +606,7 @@ fn ringing_does_not_take_the_keyboard() {
         s.set_calls(crate::call::Calls {
             current: None,
             ringing: Some(ringing),
+            ..Default::default()
         });
     });
     app.wait(0.3);
@@ -499,21 +614,468 @@ fn ringing_does_not_take_the_keyboard() {
     assert_eq!(app.asked(), [say("hello")]);
     assert!(app.calls.borrow().is_empty());
     app.press("answer");
-    assert_eq!(
-        app.calls.take(),
-        [CallAsk::Answer("!bjorn:example.org".into())]
-    );
+    let bjorn = ChatId::from("!bjorn:example.org");
+    let answer = CallAsk::Answer { chat: bjorn.clone(), event: "$second".into() };
+    assert_eq!(app.calls.take(), [answer]);
+    // What the call is steered with is in its chat.
+    assert_eq!(app.asked(), [Ask::Open(bjorn.clone())]);
+    app.change(|view| Arc::make_mut(view.open.as_mut().unwrap()).id = bjorn.clone());
+    app.rt.update(|s, _| s.set_calls(in_call(&bjorn)));
+    app.wait(0.3);
+    app.press("leave-call");
+    assert_eq!(app.calls.take(), [CallAsk::Leave]);
+}
+
+fn in_call(chat: &ChatId) -> crate::call::Calls {
+    let current = crate::call::Current {
+        chat: chat.clone(),
+        title: "The call".into(),
+        tiles: vec![],
+        muted: false,
+        camera: false,
+        sharing: false,
+        note: None,
+        link: None,
+    };
+    crate::call::Calls { current: Some(current), ..Default::default() }
+}
+
+#[test]
+fn another_microphone_is_chosen() {
+    let mut app = App::wide();
+    let device = |id: &str| Device { id: id.into(), name: format!("The {id}").into() };
+    let microphones =
+        Devices { all: vec![device("desk"), device("lap")], chosen: Some(device("gone")) };
+    let calls = Calls {
+        devices: Arc::new(AllDevices { microphones, ..Default::default() }),
+        ..in_call(&app.rt.state.view.open.as_ref().unwrap().id.clone())
+    };
+    app.rt.update(|s, _| s.set_calls(calls));
+    app.wait(0.2);
+    app.press("call-devices");
+    assert_eq!(app.calls.take(), [CallAsk::FindDevices]);
+    app.press("microphones-trigger");
+    // The one that is unplugged is still in the list, and is what is used now.
+    app.press("microphones-option-gone");
+    assert_eq!(app.calls.take(), []);
+    for id in ["lap", ""] {
+        app.press("microphones-trigger");
+        app.press(&format!("microphones-option-{id}"));
+        let chosen = (!id.is_empty()).then(|| device(id));
+        assert_eq!(app.calls.take(), [CallAsk::Use(DeviceKind::Microphone, chosen)]);
+    }
+    // Escape closes the list first, and the sheet after that.
+    app.press("microphones-trigger");
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.state.sheet == Some(Sheet::CallDevices));
+    app.key(Key::Escape);
+    assert!(app.rt.state.sheet.is_none());
+}
+
+/// Another message comes in the open chat.
+#[test]
+fn a_call_by_link_is_shown_instead_of_a_chat() {
+    let mut app = App::wide();
+    let chat = app.rt.state.view.open.as_ref().unwrap().id.clone();
+    app.press("write");
+    app.write("half a thought");
+    app.rt.update(|s, _| s.set_calls(scenes::by_link()));
+    // It is shown at once, and the chat closes behind it.
+    assert_eq!(app.asked(), [Ask::Close]);
+    app.change(|view| view.open = None);
+    app.press("microphone");
+    assert_eq!(app.calls.take(), [CallAsk::Mute(true)]);
+    assert!(app.rt.find("call-size").is_none(), "there is no chat behind it");
+
+    // A chat can be read meanwhile, and leads back.
+    app.rt.update(|s, tx| s.pick(&chat, tx));
+    app.show(scenes::view());
+    assert_eq!(app.asked(), [Ask::Open(chat.clone())]);
+    assert_eq!(app.text(), "half a thought");
+    // It is still there when somebody is in a call here, and beside what there is to know.
+    app.change(|view| {
+        let open = Arc::make_mut(view.open.as_mut().unwrap());
+        open.call = Some(Call { who: vec![], since: 0, ringing: false });
+    });
+    assert!(app.rt.find("join").is_some() && app.rt.find("to-call").is_some());
+    app.rt.update(|s, _| s.show_details(true));
+    app.wait(0.4);
+    app.press("to-call");
+    app.change(|view| view.open = None);
+    app.press("leave-call");
+    assert_eq!(app.calls.take(), [CallAsk::Leave]);
+    app.rt.update(|s, _| s.set_calls(Default::default()));
+    app.wait(0.2);
+    assert_eq!(app.rt.state.picked, None);
+    assert!(app.rt.find("leave-call").is_none());
+    // And whatever is opened then is shown.
+    app.show(scenes::view());
+    assert_eq!(app.rt.state.picked, Some(chat));
+}
+
+#[test]
+fn a_call_link_is_asked_about_before_it_is_joined() {
+    let mut app = App::wide();
+    app.rt.update(|s, _| {
+        let new = std::mem::replace(s, Window::new(|_| ()));
+        *s = new.reads_link(|to| Some(to.strip_prefix("https://calls/")?.into()));
+    });
+    app.rt.update(|s, tx| s.follow("https://calls/one", tx));
+    app.wait(0.4);
+    assert_eq!(app.calls.take(), []);
+    app.press("yes");
+    assert_eq!(app.calls.take(), [CallAsk::JoinLink("https://calls/one".into())]);
+    assert!(app.rt.state.sheet.is_none());
+
+    app.press("call-link");
+    app.press("make-link");
+    assert_eq!(app.calls.take(), [CallAsk::MakeLink]);
+    app.press("paste-link");
+    app.write("https://elsewhere/two");
+    app.key(Key::Enter);
+    assert!(app.rt.state.sheet == Some(Sheet::CallLink), "it is no call link");
+    app.command_a();
+    app.write(" https://calls/two ");
+    app.key(Key::Enter);
+    app.wait(0.4);
+    app.press("yes");
+    assert_eq!(app.calls.take(), [CallAsk::JoinLink("https://calls/two".into())]);
+}
+
+fn add(view: &mut View, id: &str) {
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    let mut row = open.lines[0].clone();
+    row.id = id.into();
+    Arc::make_mut(&mut open.lines).push(row);
+}
+
+#[test]
+fn lines_behind_something_else_are_not_seen() {
+    let mut app = App::new(scenes::long(50), (760.0, 700.0));
+    let chat = app.rt.state.picked.clone().unwrap();
+    let seen = Rc::new(RefCell::new(vec![]));
+    let to = seen.clone();
+    app.rt.update(|s, _| {
+        let window = std::mem::replace(s, Window::new(|_| ()));
+        *s = window.on_look(move |chat| to.borrow_mut().push(chat));
+        s.set_calls(in_call(&chat));
+    });
+    app.wait(0.2);
+    app.asks.take();
+    let covers: [(fn(&mut Window), fn(&mut Window)); 5] = [
+        (|s| s.show(Sheet::Settings), |s| s.hide()),
+        (
+            |s| {
+                let mut view = s.view.clone();
+                view.safety.new_key = Some("EsTc 5rr7".into());
+                s.set_view(view);
+            },
+            |s| {
+                let mut view = s.view.clone();
+                view.safety.new_key = None;
+                s.set_view(view);
+            },
+        ),
+        (|s| s.enlarge_call(true), |s| s.enlarge_call(false)),
+        // This window is too small for both.
+        (|s| s.show_details(true), |s| s.show_details(false)),
+        (
+            |s| s.show(Sheet::Picture { media: "house".into(), name: "house.jpg".into() }),
+            |s| s.hide(),
+        ),
+    ];
+    for (i, (cover, uncover)) in covers.into_iter().enumerate() {
+        app.rt.update(|s, _| cover(s));
+        app.wait(0.3);
+        assert_eq!(seen.take(), [None], "{i}");
+        app.change(|view| add(view, &format!("x{i}")));
+        assert_eq!(app.count("Seen"), 0, "{i}");
+        app.rt.update(|s, _| uncover(s));
+        app.wait(0.6);
+        assert_eq!(seen.take(), [Some(chat.clone())], "{i}");
+        assert_eq!(app.count("Seen"), 1, "{i}");
+        app.asks.take();
+    }
+}
+
+#[test]
+fn a_chat_that_does_not_open_is_not_waited_for() {
+    let mut app = App::wide();
+    let dora = ChatId::from("!dora:example.org");
+    for turn in 0..2 {
+        app.press("!dora:example.org");
+        app.change(|view| view.open = None);
+        assert_eq!(app.rt.state.picked, Some(dora.clone()), "still on its way");
+        app.change(|view| view.not_opened = Some((dora.clone(), turn)));
+        assert_eq!(app.rt.state.picked, None);
+    }
+    app.show(scenes::view());
+    assert!(app.rt.find("write").is_some());
+}
+
+#[test]
+fn what_could_not_be_sent_can_be_sent_again() {
+    let mut app = App::wide();
+    let chat = app.rt.state.picked.clone().unwrap();
+    app.press("write");
+    app.write("and");
+    let unsent = |chat: &ChatId, text: &str| Unsent {
+        chat: chat.clone(),
+        text: Some(text.into()),
+        reply: None,
+        edit: None,
+        files: vec!["/tmp/a.png".into()],
+        picture: None,
+        called: None,
+    };
+    let all = [
+        (4, unsent(&chat, "first")),
+        (5, unsent(&"!dora:example.org".into(), "elsewhere")),
+        (7, unsent(&chat, "third")),
+    ];
+    app.change(|view| view.unsent = Arc::new(all.to_vec()));
+    // What is being written has nothing to do with it.
+    assert_eq!(app.text(), "and");
+    assert!(app.rt.find("unsent 4").is_some() && app.rt.find("unsent 7").is_some());
+    assert!(app.rt.find("unsent 5").is_none());
+    app.asks.take();
+    app.press("resend");
+    app.change(|view| view.unsent = Arc::new(all[1..].to_vec()));
+    app.press("let-be");
+    assert_eq!(app.asked_in(), [Ask::Resend(4), Ask::Drop(7)]);
+    app.change(|view| view.unsent = Arc::new(all[1..2].to_vec()));
+    assert!(app.rt.find("unsent").is_none());
+}
+
+#[test]
+fn a_question_about_a_chat_goes_when_the_chat_does() {
+    let mut app = App::wide();
+    let chat = app.rt.state.picked.clone().unwrap();
+    app.rt.update(|s, _| s.show(Sheet::Delete("m10".into())));
+    app.wait(0.4);
+    app.asked_in();
+    app.press("yes");
+    let delete = Ask::In(chat, Box::new(Ask::Delete("m10".into())));
+    assert_eq!(app.asked_in(), [delete]);
+    app.rt.update(|s, _| s.show(Sheet::Leave));
+    app.rt.update(|s, _| s.go_to(&"!dora:example.org".into()));
+    app.wait(0.4);
+    assert!(app.rt.state.sheet.is_none());
+    assert!(app.rt.find("yes").is_none());
+    // One that is about nothing in particular stays.
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.rt.update(|s, _| s.close());
+    assert!(app.rt.state.sheet == Some(Sheet::Settings));
+}
+
+#[test]
+fn a_backup_of_another_device_is_not_replaced_without_asking() {
+    let mut app = App::wide();
+    let question = |app: &mut App, there| {
+        app.change(|view| view.safety.other_backup = there);
+        app.wait(0.4);
+        app.asked_in();
+    };
+    question(&mut app, Some("7".into()));
+    app.press("keep-backup");
+    assert_eq!(app.asked_in(), [Ask::KeepBackup]);
+    app.key(Key::Escape);
+    assert_eq!(app.asked_in(), [Ask::KeepBackup]);
+    app.press("replace");
+    assert_eq!(app.asked_in(), [Ask::ReplaceBackup("7".into())]);
+    question(&mut app, None);
+    assert!(app.rt.find("replace").is_none());
+}
+
+#[test]
+fn signing_out_asks_again_when_something_would_be_lost() {
+    let mut app = App::wide();
+    let out = |anyway, told| Ask::SignOut { anyway, told };
+    app.change(|view| view.safety.backup = Backup::On);
+    app.rt.update(|s, _| s.show(Sheet::SignOut));
+    app.wait(0.4);
+    app.asked_in();
+    app.press("yes");
+    assert_eq!(app.asked_in(), [out(false, Backup::On)]);
+    assert!(app.rt.find("yes").is_none() && app.rt.find("anyway").is_none());
+    for behind in 1..3 {
+        app.change(|view| view.safety.behind = behind);
+        app.wait(0.4);
+        app.press("wait-again");
+        assert_eq!(app.asked_in(), [out(false, Backup::On)]);
+    }
+    // It cannot be put away while it waits, nor is anything else begun.
+    app.key(Key::Escape);
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.4);
+    assert!(app.rt.state.sheet == Some(Sheet::SignOut));
+    app.change(|view| {
+        view.safety.new_key = Some("EsTc Key1".into());
+        view.safety.checking = Some(Checking {
+            id: "1".into(),
+            with: scenes::people()[1].clone(),
+            own: false,
+            step: CheckStep::Asked,
+        });
+    });
+    app.calls_are(scenes::ringing());
+    app.calls.take();
+    assert!(app.rt.find("answer").is_none() && app.rt.find("check-start").is_none());
+    app.rt.update(|s, _| s.ask_call(CallAsk::Join("!bjorn:example.org".into())));
+    assert_eq!(app.calls.take(), []);
+    app.asked_in();
+    // It did not happen, so they are there again.
+    app.change(|view| view.safety.behind = 3);
+    app.wait(0.4);
+    assert!(app.rt.find("answer").is_some());
+    app.change(|view| (view.safety.new_key, view.safety.checking) = (None, None));
+    app.calls_are(Calls::default());
+    app.wait(0.4);
+    app.press("anyway");
+    assert_eq!(app.asked_in(), [out(true, Backup::On)]);
+
+    // Without the backup that there was, it is another question. Also when that is only heard of
+    // while the sheet is there.
+    app.change(|view| view.safety.behind = 4);
+    app.wait(0.4);
+    assert!(app.rt.find("anyway").is_some());
+    app.change(|view| view.safety.backup = Backup::Off);
+    app.wait(0.4);
+    assert!(app.rt.find("anyway").is_none());
+    assert!(app.rt.find("wait-again").is_none());
+    app.press("yes");
+    assert_eq!(app.asked_in(), [out(false, Backup::Off)]);
+}
+
+#[test]
+fn what_was_written_in_a_chat_that_is_gone_can_still_be_read() {
+    let mut app = App::wide();
+    let what = |chat: &str| Unsent {
+        chat: chat.into(),
+        text: Some("Wait for me".into()),
+        reply: None,
+        edit: None,
+        files: vec![],
+        picture: None,
+        called: None,
+    };
+    app.change(|view| view.unsent = Arc::new(vec![(1, what("!dora:example.org"))]));
+    assert!(app.rt.find("unsent").is_none());
+    app.change(|view| view.unsent = Arc::new(vec![(2, what("!gone:example.org"))]));
+    assert!(app.rt.find("resend").is_none() && app.rt.find("copy-unsent").is_some());
+    app.asked_in();
+    app.press("let-be");
+    assert_eq!(app.asked_in(), [Ask::Drop(2)]);
+    // Before the list has come, every chat would seem to be gone.
+    app.change(|view| (view.chats, view.line) = (Arc::default(), Line::Connecting));
+    assert!(app.rt.find("unsent").is_none());
+}
+
+#[test]
+fn only_faces_on_the_screen_are_fetched() {
+    let mut view = scenes::view();
+    let one = view.chats[1].clone();
+    let many = (0..500).map(|i| Chat {
+        id: format!("!{i}:example.org").as_str().into(),
+        picture: Some(format!("face-{i}").as_str().into()),
+        ..one.clone()
+    });
+    view.chats = Arc::new(many.collect());
+    let mut app = App::new(view, (1080.0, 760.0));
+    let faces = |app: &App| {
+        let asks = app.asks.borrow();
+        let faces =
+            asks.iter().filter(|ask| matches!(ask, Ask::Fetch(id) if id.0.starts_with("face-")));
+        faces.count()
+    };
+    let first = faces(&app);
+    assert!((5..30).contains(&first), "{first}");
+    app.rt.wheel(100.0, 400.0, -3000.0);
+    app.wait(0.5);
+    assert!((first + 5..60).contains(&faces(&app)), "{}", faces(&app));
+}
+
+#[test]
+fn an_edit_outlives_its_line() {
+    let mut app = App::wide();
+    app.all_sent();
+    let named = |view: &mut View, id: &str| {
+        let open = Arc::make_mut(view.open.as_mut().unwrap());
+        for row in Arc::make_mut(&mut open.lines) {
+            if row.id == LineId::from("m14") {
+                row.id = id.into();
+                let What::Message(message) = &mut row.what else { unreachable!() };
+                Arc::make_mut(message).event = Some("$lunch".into());
+            }
+        }
+    };
+    app.press("write");
+    app.key(Key::Up);
+    app.write(" and cake");
+    // It was on its way when that was begun, and has a name now.
+    app.change(|view| named(view, "m14"));
+    let mut elsewhere = app.rt.state.view.clone();
+    Arc::make_mut(elsewhere.open.as_mut().unwrap()).id = "!dora:example.org".into();
+    let mut back = scenes::view();
+    named(&mut back, "again-14");
+    app.press("!dora:example.org");
+    app.show(elsewhere);
+    app.press("!summer house:example.org");
+    app.show(back);
+    app.asked();
+    app.press("write");
+    app.key(Key::Enter);
+    let edit = Ask::Edit { line: "$lunch".into(), text: "I will bring lunch and cake".into() };
+    assert_eq!(app.asked(), [edit]);
+}
+
+#[test]
+fn whoever_signs_in_next_finds_nothing_of_the_last_one() {
+    let mut app = App::wide();
+    app.press("write");
+    app.write("a secret");
+    app.press("find-chat");
+    app.write("choir");
+    app.rt.update(|s, _| s.show_details(true));
+    app.wait(0.2);
+    let out = View { stage: Stage::SignedOut { busy: false, why: None }, ..View::default() };
+    app.show(out);
+    app.show(scenes::view());
+    let s = &app.rt.state;
+    assert_eq!((app.text(), &*s.filter.text), ("", ""));
+    assert!(!s.details);
+    app.asked();
+    app.press("write");
+    app.write("hello");
+    app.key(Key::Enter);
+    assert_eq!(app.asked(), [say("hello")]);
+}
+
+#[test]
+fn a_tall_sheet_can_be_scrolled() {
+    let mut app = App::new(scenes::view(), (360.0, 420.0));
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.4);
+    let last = |app: &App| {
+        let all = app.rt.elements();
+        let button = all.iter().find(|e| e.key.as_deref() == Some("sign-out"));
+        button.map(|e| e.rect[1] + e.rect[3])
+    };
+    assert!(last(&app).is_none_or(|bottom| bottom > 420.0));
+    for _ in 0..40 {
+        app.rt.wheel(180.0, 210.0, -120.0);
+        app.wait(0.02);
+    }
+    app.wait(0.5);
+    assert!(last(&app).unwrap() <= 420.0);
+    app.press("sign-out");
+    assert!(app.rt.state.sheet == Some(Sheet::SignOut));
 }
 
 #[test]
 fn signing_in_needs_everything_and_forgets_the_password() {
-    let out = View {
-        stage: Stage::SignedOut {
-            busy: false,
-            why: None,
-        },
-        ..View::default()
-    };
+    let out = View { stage: Stage::SignedOut { busy: false, why: None }, ..View::default() };
     let mut app = App::new(out, (900.0, 700.0));
     for (field, words) in [("server", "example.org"), ("name", "anna")] {
         app.press(field);
@@ -587,14 +1149,7 @@ fn a_phone_keeps_clear_of_its_edges_and_has_room_for_fingers() {
             .unwrap_or_else(|| panic!("no {key}"))
             .rect
     };
-    for key in [
-        "back",
-        "call",
-        "details-button",
-        "attach",
-        "emoji-button",
-        "send",
-    ] {
+    for key in ["back", "call", "details-button", "attach", "emoji-button", "send"] {
         let [_, y, w, h] = rect(&app, key);
         assert!(w > 43.5 && h > 43.5, "{key} is {w} by {h}");
         assert!(y >= 59.0 && y + h <= 844.0 - 34.0, "{key} is at {y}");
@@ -608,13 +1163,201 @@ fn a_phone_keeps_clear_of_its_edges_and_has_room_for_fingers() {
 #[test]
 fn escape_closes_a_picture_that_has_not_come() {
     let mut app = App::wide();
-    let sheet = Sheet::Picture {
-        media: "house".into(),
-        name: "house.jpg".into(),
-    };
+    let sheet = Sheet::Picture { media: "house".into(), name: "house.jpg".into() };
     app.rt.update(|s, _| s.show(sheet));
     app.wait(0.4);
     app.key(Key::Escape);
     app.wait(0.4);
     assert!(app.rt.state.sheet.is_none());
+}
+
+#[test]
+fn a_spoilt_picture_is_fetched_once_more() {
+    let house = scenes::view().media[&MediaId::from("house")].clone();
+    let with = |media: Media| {
+        let mut view = scenes::view();
+        view.media = Arc::new([(MediaId::from("house"), media)].into());
+        view
+    };
+    let spoilt = with(Media::Ready(vec![1, 2, 3].into()));
+    let mut app = App::new(spoilt.clone(), (1080.0, 760.0));
+    let shown = |app: &App| app.rt.state.pictures.shown(&"house".into()).is_some();
+    // It is decoded beside everything else.
+    let wait = |app: &mut App, what: &dyn Fn(&App) -> bool| {
+        for _ in 0..100 {
+            app.wait(0.05);
+            if what(app) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("it does not happen");
+    };
+    app.rt.update(|s, _| {
+        s.pictures.start(Arc::new(|| {}), &s.view.media);
+        s.want(&"house".into());
+    });
+    wait(&mut app, &|app| app.rt.state.pictures.broken(&"house".into()));
+    app.asks.take();
+    app.rt.update(|s, _| s.fetch_again(&"house".into()));
+    assert_eq!(app.asks.take(), [Ask::FetchAgain("house".into())]);
+    // The same is not tried again.
+    app.show(spoilt);
+    assert!(!shown(&app));
+    // It can be asked for also when the file itself has been let go of.
+    app.change(|view| view.media = Arc::default());
+    assert!(app.rt.state.pictures.broken(&"house".into()));
+    app.wait(0.4);
+    app.asks.take();
+    app.rt.wheel(574.0, 400.0, 600.0);
+    app.wait(0.4);
+    app.press("fetch");
+    assert_eq!(app.asks.take(), [Ask::FetchAgain("house".into())]);
+    app.show(with(house));
+    wait(&mut app, &shown);
+}
+
+#[test]
+fn a_device_is_removed_only_with_the_password() {
+    let mut app = App::wide();
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.4);
+    app.press("remove-device-1");
+    app.press("yes");
+    assert!(!app.asks.borrow().iter().any(|ask| matches!(ask, Ask::RemoveDevice { .. })));
+    app.press("password");
+    app.key(Key::Text(" secret ".into()));
+    app.press("yes");
+    let asked =
+        app.asks.borrow().iter().any(|ask| {
+            *ask == Ask::RemoveDevice { device: "B".into(), password: " secret ".into() }
+        });
+    assert!(asked);
+    // It is not left in any field.
+    let form = &app.rt.state.form;
+    assert!(![&form.name.text, &form.find.text].iter().any(|text| text.contains("secret")));
+}
+
+fn phone(size: (f32, f32), edges: [f32; 4]) -> App {
+    let mut app = App::new(scenes::view(), size);
+    app.rt.set_touch_controls(true);
+    app.rt.set_safe_area(edges);
+    app.wait(0.3);
+    app
+}
+
+fn rect(app: &App, key: &str) -> [f32; 4] {
+    let found = app.rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+#[test]
+fn a_chat_opens_on_a_phone_without_its_keyboard() {
+    let open = |app: &mut App| {
+        let id = app.rt.state.picked.clone().unwrap();
+        app.rt.update(|s, tx| s.pick(&id, tx));
+        app.wait(0.3);
+        app.write("Hæ");
+        app.text() == "Hæ"
+    };
+    assert!(open(&mut App::wide()));
+    assert!(!open(&mut phone((390.0, 844.0), [59.0, 0.0, 34.0, 0.0])));
+}
+
+#[test]
+fn a_phones_top_bar_holds_large_letters() {
+    let mut app = phone((390.0, 844.0), [59.0, 0.0, 34.0, 0.0]);
+    let before = rect(&app, "chat-top")[3];
+    app.rt.set_system_text_scale(2.0);
+    app.wait(0.3);
+    let (bar, who) = (rect(&app, "chat-top"), rect(&app, "who"));
+    assert!(bar[3] > before);
+    assert!(who[1] >= 59.0 && who[1] + who[3] <= bar[1] + bar[3], "{who:?} in {bar:?}");
+}
+
+#[test]
+fn the_list_keeps_clear_of_a_phones_camera() {
+    let app = phone((844.0, 390.0), [0.0, 62.0, 21.0, 62.0]);
+    for key in ["row", "me", "find-chat"] {
+        let [x, _, w, _] = rect(&app, key);
+        assert!(x >= 62.0 && x + w <= 62.0 + 304.0, "{key} is at {x}, {w} wide");
+    }
+}
+
+#[test]
+fn a_phone_has_its_own_ways_to_choose_in_a_call() {
+    let mut app = phone((390.0, 844.0), [59.0, 0.0, 34.0, 0.0]);
+    let id = app.rt.state.picked.clone().unwrap();
+    app.calls_are(in_call(&id));
+    assert_eq!(app.calls.take(), [CallAsk::FindDevices]);
+    assert!(app.rt.find("loud").is_none() && app.rt.find("camera-turn").is_none());
+
+    let two = |a: &str, b: &str| Devices {
+        all: [a, b].map(|id| Device { id: id.into(), name: id.into() }).to_vec(),
+        chosen: None,
+    };
+    let mut calls = in_call(&id);
+    calls.current.as_mut().unwrap().camera = true;
+    calls.devices = Arc::new(AllDevices {
+        speakers: two("loud", "ear"),
+        cameras: two("front", "back"),
+        ..Default::default()
+    });
+    app.calls_are(calls.clone());
+    for button in ["loud", "loud", "camera-turn"] {
+        app.press(button);
+        // A press as from a mouse makes a desktop of it.
+        app.rt.set_touch_controls(true);
+        app.wait(0.4);
+    }
+    let used = |asked: Vec<CallAsk>| -> Vec<_> {
+        let id = |ask| match ask {
+            CallAsk::Use(kind, device) => (kind, device.map(|device| device.id.to_string())),
+            ask => panic!("{ask:?}"),
+        };
+        asked.into_iter().map(id).collect()
+    };
+    let to = |id: &str| Some(id.to_string());
+    assert_eq!(
+        used(app.calls.take()),
+        [
+            (DeviceKind::Speaker, to("ear")),
+            (DeviceKind::Speaker, to("loud")),
+            (DeviceKind::Camera, to("back")),
+        ]
+    );
+    // The next call does not begin with what is behind the phone.
+    app.calls_are(Calls { current: None, ..app.rt.state.calls.clone() });
+    assert_eq!(used(app.calls.take()), [(DeviceKind::Camera, None)]);
+}
+
+#[test]
+fn a_tall_sheet_keeps_clear_of_a_phones_clock() {
+    let mut app = phone((390.0, 500.0), [59.0, 0.0, 34.0, 0.0]);
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.4);
+    let [_, y, _, height] = rect(&app, "settings-dialog");
+    assert!(y >= 59.0 && y + height <= 500.0 - 34.0, "{y} {height}");
+}
+
+#[test]
+fn the_recovery_key_is_told_of_before_it_is_drawn() {
+    let told = Rc::new(RefCell::new(vec![]));
+    let to = told.clone();
+    let mut window = Window::new(|_| ()).on_secret(move |shown| to.borrow_mut().push(shown));
+    let mut view = scenes::view();
+    window.set_view(view.clone());
+    view.safety.new_key = Some("EsTc 5rr7".into());
+    window.set_view(view.clone());
+    window.set_view(view.clone());
+    // Also when somebody signs out while it is shown.
+    view.stage = Stage::SignedOut { busy: false, why: None };
+    view.safety.new_key = None;
+    window.set_view(view);
+    assert_eq!(told.take(), [true, false]);
+    // One that is typed is worth as much.
+    window.set_view(scenes::view());
+    window.show(Sheet::EnterKey);
+    window.hide();
+    assert_eq!(told.take(), [true, false]);
 }

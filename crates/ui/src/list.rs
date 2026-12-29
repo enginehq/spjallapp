@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use rune::{El, ScrollSpec, col, el, row, spacer};
 use rune_kit::TextInput;
-use spjalla_model::{Ask, Chat, Kind, Person, Standing};
+use spjalla_model::{Ask, Chat, Hit, Kind, Line, Person, Standing};
 
+use crate::chat::{to_call, unsent};
 use crate::icons;
-use crate::style::{Look, TOP};
+use crate::style::Look;
 use crate::view::{Edges, connection};
 use crate::window::{Sheet, Window};
 
@@ -16,7 +17,7 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
     let top = row()
         .key("list-top")
         .w_full()
-        .h(TOP + edges.top)
+        .h(look.top + edges.top)
         .pt(edges.top)
         .pl(18.0 + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
@@ -25,12 +26,14 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .child(look.title(w.chats).role("heading").level(1))
         .child(spacer())
         .child(
+            look.icon_button(&icons::LINK, w.call_link)
+                .on_press(|s: &mut Window| s.show(Sheet::CallLink))
+                .build(k)
+                .key("call-link"),
+        )
+        .child(
             look.icon_button(&icons::COMPOSE, w.new_chat)
-                .shortcut(if cfg!(target_vendor = "apple") {
-                    "⌘N"
-                } else {
-                    "Ctrl+N"
-                })
+                .shortcut(if cfg!(target_vendor = "apple") { "⌘N" } else { "Ctrl+N" })
                 .on_press(|s: &mut Window| s.show(Sheet::NewChat { group: false }))
                 .build(k)
                 .key("new-chat"),
@@ -43,19 +46,24 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .clear_button()
         .clear_button_label(w.cancel)
         .on_edit(|s: &mut Window| &mut s.filter)
+        .on_change(|s: &mut Window, tx| s.search_typed(tx))
         .on_submit(|s: &mut Window, tx| {
             if let Some(chat) = matching(s).first().map(|i| s.view.chats[*i].clone())
                 && chat.standing == Standing::In
             {
                 s.filter = Default::default();
                 s.pick(&chat.id, tx);
+            } else if let Some(hit) = s.first_hit().cloned() {
+                s.pick_message(&hit, tx);
             }
         })
         .build(k)
         .key("find-chat");
 
     let shown = Rc::new(matching(s));
-    let body = if shown.is_empty() {
+    let known = !s.view.chats.is_empty() || s.view.line == Line::Online;
+    let hits = s.hits();
+    let body = if shown.is_empty() && hits.is_empty() {
         let (title, help) = if s.view.chats.is_empty() {
             (w.no_chats, w.no_chats_help)
         } else {
@@ -72,7 +80,10 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
             .child(look.quiet(help).wrap().align(rune::Align::Center))
     } else {
         let (keys, build, look) = (shown.clone(), shown.clone(), look.clone());
-        let labels = shown.clone();
+        // Clear of what the system has at the sides: a phone's camera, when it lies on its side.
+        let sides = (edges.left, edges.right);
+        let (labels, seen) = (shown.clone(), shown.clone());
+        let found = (!hits.is_empty()).then(|| messages(s, &look, hits, sides));
         col()
             .key("chats")
             .w_full()
@@ -89,12 +100,20 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
                         shown.len(),
                         66.0,
                         move |s: &Window, i| (&*s.view.chats[keys[i]].id.0).into(),
-                        move |s: &Window, i| chat(s, &look, &s.view.chats[build[i]], width),
+                        move |s: &Window, i| chat(s, &look, &s.view.chats[build[i]], width, sides),
                     )
+                    .on_visible_rows(move |s: &mut Window, rows| {
+                        let all = seen.get(rows).unwrap_or_default().iter();
+                        let chats = all.filter_map(|i| Some(s.view.chats.get(*i)?.id.clone()));
+                        let chats = chats.collect();
+                        s.saw_chats(chats);
+                        false
+                    })
                     .virtual_row_labels(move |s: &Window, i| {
                         (&*s.view.chats[labels[i]].name).into()
                     }),
             )
+            .children(found)
     };
 
     col()
@@ -106,25 +125,113 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .fill(k.c.bg_deep)
         .child(top)
         .children(connection(s, look))
+        // In a chat, it is above the lines.
+        .children(s.picked.is_none().then(|| to_call(s, look)).flatten())
         .child(
             el().w_full()
                 .px(12.0)
                 .pb(8.0)
                 .pl(12.0 + edges.left)
+                .pr(12.0 + edges.right)
                 .child(find.w_full()),
         )
         .child(body)
+        // Until the server is there or the first chat is, no chat is known to be gone.
+        .children(known.then(|| unsent(s, look, None, 1)).flatten())
         .child(own(s, look, me, edges))
+}
+
+/// Messages with the words in the field.
+fn messages(s: &Window, look: &Look, hits: &[Hit], (left, right): (f32, f32)) -> El {
+    let title = el()
+        .pl(18.0)
+        .pt(14.0)
+        .pb(4.0)
+        .child(look.section(look.w.messages).role("heading").level(2));
+    let hits = hits.iter().map(|hit| message(s, look, hit));
+    col()
+        .key("messages")
+        .w_full()
+        .pl(left)
+        .pr(right)
+        .pb(8.0)
+        .child(title)
+        .child(col().w_full().role("listbox").label(look.w.messages).focus_group().children(hits))
+}
+
+fn message(s: &Window, look: &Look, hit: &Hit) -> El {
+    let (k, w) = (&look.k, look.w);
+    let chat = s.view.chats.iter().find(|chat| chat.id == hit.chat);
+    let (name, picture) = chat.map_or(("", None), |chat| (&*chat.name, chat.picture.as_ref()));
+    // In a private chat its name says who it was.
+    let from = match chat.map(|chat| chat.kind) {
+        _ if hit.mine => format!("{}: ", w.you),
+        Some(Kind::Private) => String::new(),
+        _ => format!("{}: ", hit.from),
+    };
+    let text = around(&hit.text, &s.view.said.words);
+    let first = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .child(look.body(name).truncate().shrink())
+        .child(spacer())
+        .child(look.small(look.now.short(hit.at, w)));
+    let to = hit.clone();
+    let row = row()
+        .key("row")
+        .role("option")
+        .label(format!("{name}. {from}{}", hit.text))
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(12.0)
+        .items_center()
+        .radius(k.radius.md)
+        .hover(k.c.hover)
+        .press(k.c.pressed)
+        .on_press(move |s: &mut Window, tx: &mut rune::Tx| s.pick_message(&to, tx))
+        .child(look.face(s, name, picture, 42.0))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(1.0)
+                .child(first)
+                .child(look.small(format!("{from}{text}")).truncate()),
+        );
+    el().key(hit.message.to_string()).w_full().px(8.0).py(1.0).child(row)
+}
+
+/// The part of a long message where the first of the words is.
+fn around(text: &str, words: &str) -> String {
+    const BEFORE: usize = 12;
+    let Some(word) = words.split_whitespace().next() else {
+        return text.into();
+    };
+    let small: Vec<_> = text.chars().flat_map(char::to_lowercase).collect();
+    let word: Vec<_> = word.chars().flat_map(char::to_lowercase).collect();
+    let at = small.windows(word.len()).position(|part| *part == *word);
+    match at {
+        // As many letters as there were, or the place is not the same in both.
+        Some(at) if at > BEFORE + 8 && small.len() == text.chars().count() => {
+            let part: String = text.chars().skip(at - BEFORE).collect();
+            // From the beginning of a word.
+            let part = part.split_once(' ').map_or(&*part, |(_, rest)| rest);
+            format!("…{part}")
+        }
+        _ => text.into(),
+    }
 }
 
 /// Which chats the words in the field stand for.
 fn matching(s: &Window) -> Vec<usize> {
     let words = s.filter.text.trim().to_lowercase();
     let chats = s.view.chats.iter().enumerate();
-    chats
-        .filter(|(_, chat)| chat.name.to_lowercase().contains(&words))
-        .map(|(i, _)| i)
-        .collect()
+    chats.filter(|(_, chat)| chat.name.to_lowercase().contains(&words)).map(|(i, _)| i).collect()
 }
 
 /// Me, at the bottom, where the settings are.
@@ -137,7 +244,8 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
         .label(look.w.settings)
         .focusable(true)
         .press_on_return()
-        .mx(8.0)
+        .ml(8.0 + edges.left)
+        .mr(8.0 + edges.right)
         .mt(6.0)
         .mb(8.0 + edges.bottom)
         .px(10.0)
@@ -152,18 +260,12 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
         .child(look.strong(&*me.name).truncate().grow(1.0).shrink());
     if !safe {
         // Quiet, but there until it is seen to.
-        row = row.child(
-            look.icon(&icons::SHIELD, 20.0, look.k.c.warning.icon)
-                .a11y_hidden(),
-        );
+        row = row.child(look.icon(&icons::SHIELD, 20.0, look.k.c.warning.icon).a11y_hidden());
     }
-    row.child(
-        look.icon(&icons::SETTINGS, 20.0, look.k.c.icon_muted)
-            .a11y_hidden(),
-    )
+    row.child(look.icon(&icons::SETTINGS, 20.0, look.k.c.icon_muted).a11y_hidden())
 }
 
-fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
+fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f32)) -> El {
     let (k, w) = (&look.k, look.w);
     let c = &k.c;
     let open = s.picked.as_ref() == Some(&chat.id);
@@ -171,13 +273,9 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
     let loud = chat.unread > 0 && !chat.muted;
 
     let mut first = row().w_full().gap(6.0).items_center().child(
-        if loud || invited {
-            look.strong(&*chat.name)
-        } else {
-            look.body(&*chat.name)
-        }
-        .truncate()
-        .shrink(),
+        if loud || invited { look.strong(&*chat.name) } else { look.body(&*chat.name) }
+            .truncate()
+            .shrink(),
     );
     if chat.muted {
         first = first.child(look.icon(&icons::BELL_OFF, 16.0, c.icon_faint));
@@ -201,16 +299,16 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
             None => String::new(),
         },
     };
+    let unsent = s.view.unsent.iter().any(|(_, what)| what.chat == chat.id);
     let mut second = row().w_full().h(20.0).gap(6.0).items_center();
-    if chat.call {
+    if unsent {
+        second = second
+            .child(look.icon(&icons::WARNING, 16.0, c.danger.icon))
+            .child(look.small(w.not_sent).color(c.danger.fg).truncate().shrink());
+    } else if chat.call {
         second = second
             .child(look.icon(&icons::PHONE, 16.0, c.text_accent))
-            .child(
-                look.small(w.in_call)
-                    .color(c.text_accent)
-                    .truncate()
-                    .shrink(),
-            );
+            .child(look.small(w.in_call).color(c.text_accent).truncate().shrink());
     } else {
         second = second.child(look.small(words.replace('\n', " ")).truncate().shrink());
     }
@@ -220,12 +318,18 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
     }
 
     let id = chat.id.clone();
-    let mut label = format!("{}. {}", chat.name, words);
+    let mut label = chat.name.to_string();
+    if !words.is_empty() {
+        label += &format!(". {words}");
+    }
     if chat.unread > 0 {
         label += &format!(". {}", w.unread(chat.unread));
     }
     if chat.named {
         label += &format!(". {}", w.names_you);
+    }
+    if unsent {
+        label += &format!(". {}", w.not_sent);
     }
     if chat.call {
         label += &format!(". {}", w.in_call);
@@ -240,29 +344,17 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
         .a11y_selected(open)
         .focus_selected(open)
         .focusable(true)
-        .w(width - 16.0)
+        .w(width - 16.0 - left - right)
         .px(10.0)
         .py(9.0)
         .gap(12.0)
         .items_center()
         .radius(k.radius.lg)
         .child(look.face(s, &chat.name, chat.picture.as_ref(), 42.0))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(1.0)
-                .child(first)
-                .child(second),
-        );
+        .child(col().grow(1.0).shrink().min_w(0.0).gap(1.0).child(first).child(second));
     if !invited {
-        let row = if open {
-            row.fill(c.pressed)
-        } else {
-            row.hover(c.hover)
-        };
-        return el().px(8.0).py(1.0).child(
+        let row = if open { row.fill(c.pressed) } else { row.hover(c.hover) };
+        return el().pl(8.0 + left).pr(8.0 + right).py(1.0).child(
             row.press_on_return()
                 .on_press(move |s: &mut Window, tx: &mut rune::Tx| s.pick(&id, tx)),
         );
@@ -281,7 +373,7 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32) -> El {
             .key("decline"),
     );
     // Lined up with the name above it.
-    col().px(8.0).pb(8.0).child(row).child(answer.pl(64.0))
+    col().pl(8.0 + left).pr(8.0 + right).pb(8.0).child(row).child(answer.pl(64.0))
 }
 
 fn row_of_two(a: El, b: El) -> El {
@@ -296,21 +388,15 @@ fn badge(look: &Look, chat: &Chat) -> El {
     } else {
         (c.bg_accent, c.text_contrast)
     };
-    let number = if chat.unread > 99 {
-        "99+".into()
-    } else {
-        chat.unread.to_string()
-    };
-    let number = if chat.named {
-        format!("@{number}")
-    } else {
-        number
-    };
-    el().h(18.0)
-        .min_w(18.0)
+    let number = if chat.unread > 99 { "99+".into() } else { chat.unread.to_string() };
+    let number = if chat.named { format!("@{number}") } else { number };
+    // As large as the letters are.
+    let size = look.k.text_size(18.0);
+    el().h(size)
+        .min_w(size)
         .px(6.0)
         .center()
-        .radius(9.0)
+        .radius(size / 2.0)
         .fill(fill)
         .child(look.small(number).font(look.k.ty.small_medium).color(ink))
 }

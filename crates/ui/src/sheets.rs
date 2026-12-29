@@ -1,14 +1,18 @@
 //! What stands over the window, one at a time.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
-use rune::{Align, Cx, El, SurfaceFit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Dialog, Preview, SegmentedControl, Spinner, TextInput};
-use spjalla_model::{Ask, Backup, CheckStep, Checking, MediaId, Stage};
+use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune_kit::{
+    Dialog, Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextInput,
+};
+use spjalla_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
 
+use crate::call::{self, CallAsk, DeviceKind, MyLink};
 use crate::people::{Pick, finder};
 use crate::style::Look;
-use crate::window::{Sheet, Window};
+use crate::window::{Leaving, Sheet, Window};
 use crate::{icons, settings};
 
 pub fn view(
@@ -20,14 +24,22 @@ pub fn view(
 ) {
     let w = look.w;
     let wide = width - 24.0;
-    // These two come by themselves, and what was open is there again after them.
+    // Nothing is begun any more that the account may be gone for.
+    if s.sheet == Some(Sheet::SignOut) && s.leaving == Leaving::Waiting {
+        return signing_out(s, look, wide, over);
+    }
+    // These come by themselves, and what was open is there again after them.
     if let Some(key) = &s.view.safety.new_key {
         return new_key(look, key, wide, over);
+    }
+    if let Some(name) = &s.view.safety.other_backup {
+        return other_backup(look, name, wide, over);
     }
     if let Some(checking) = &s.view.safety.checking {
         return checks(s, look, checking, wide, over);
     }
     let list = (height - 300.0).clamp(120.0, 320.0);
+    let here = s.open().map(|open| open.id.clone());
     match &s.sheet {
         None => (),
         Some(Sheet::NewChat { group }) => new_chat(s, look, *group, wide, list, over),
@@ -41,40 +53,49 @@ pub fn view(
             }
         }
         Some(Sheet::EnterKey) => enter_key(s, look, wide, over),
+        Some(Sheet::RemoveDevice(device)) => {
+            let id = device.id.to_string();
+            let title = format!("{}: {}", device.name, w.device_remove_ask);
+            let words = (&*title, w.device_remove_help, w.device_remove);
+            with_password(s, look, words, wide, over, move |password| Ask::RemoveDevice {
+                device: id.clone(),
+                password,
+            });
+        }
+        Some(Sheet::StartOver) => {
+            let words = (w.start_over_ask, w.start_over_help, w.start_over_yes);
+            with_password(s, look, words, wide, over, |password| Ask::StartOver { password });
+        }
+        Some(Sheet::ChangePassword) => change_password(s, look, wide, over),
         Some(Sheet::SignOut) => sign_out(s, look, wide, over),
+        Some(Sheet::CallLink) => call_link(s, look, wide, over),
+        Some(Sheet::CallDevices) => call_devices(s, look, wide, over),
+        Some(Sheet::JoinLink { address, server }) => join_link(look, address, server, wide, over),
         Some(Sheet::Leave) => {
-            let Some(id) = s.open().map(|open| open.id.clone()) else {
-                return;
-            };
-            confirm(
-                look,
-                w.leave_ask,
-                w.leave_help,
-                w.leave_yes,
-                Ask::Leave(id),
-                wide,
-                over,
-            );
+            let Some(id) = here else { return };
+            confirm(look, w.leave_ask, w.leave_help, w.leave_yes, Ask::Leave(id), wide, over);
         }
         Some(Sheet::Remove(person)) => {
+            let Some(id) = here else { return };
             let title = format!("{}: {}", person.name, w.remove_ask);
             confirm(
                 look,
                 &title,
                 w.remove_help,
                 w.remove_yes,
-                Ask::Remove(person.id.clone()),
+                Ask::In(id, Box::new(Ask::Remove(person.id.clone()))),
                 wide,
                 over,
             );
         }
         Some(Sheet::Delete(line)) => {
+            let Some(id) = here else { return };
             confirm(
                 look,
                 w.delete_message,
                 w.delete_message_help,
                 w.delete,
-                Ask::Delete(line.clone()),
+                Ask::In(id, Box::new(Ask::Delete(line.clone()))),
                 wide,
                 over,
             );
@@ -90,10 +111,7 @@ fn dialog(key: &str, title: &str, wide: f32, look: &Look) -> Dialog {
 }
 
 fn cancel(look: &Look) -> El {
-    look.button(look.w.cancel)
-        .on_press(|s: &mut Window| s.hide())
-        .build(&look.k)
-        .key("cancel")
+    look.button(look.w.cancel).on_press(|s: &mut Window| s.hide()).build(&look.k).key("cancel")
 }
 
 fn confirm(
@@ -127,7 +145,7 @@ fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over
         .on_pick(|s: &mut Window, i, _| s.sheet = Some(Sheet::NewChat { group: i == 1 }))
         .build(k)
         .key("kind");
-    let mut body = col().w_full().gap(12.0).child(kinds);
+    let mut body = col().key("new-chat").w_full().gap(12.0).child(kinds);
     if !group {
         return dialog("new-chat-sheet", w.new_chat, wide, look)
             .child(body.child(finder(s, look, Pick::Talk, list)))
@@ -158,19 +176,14 @@ fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over
                 .radius(20.0)
                 .fill(look.bubble(true))
                 .hover(k.c.hover)
-                .on_press(move |s: &mut Window| s.toggle_person(&person))
+                .on_press(move |s: &mut Window| {
+                    s.toggle_person(&person);
+                })
                 .child(look.person(s, p, 22.0))
                 .child(look.body(&*p.name))
                 .child(look.icon(&icons::CLOSE, 14.0, k.c.icon_muted))
         });
-        body = body.child(
-            row()
-                .key("who-comes")
-                .w_full()
-                .flex_wrap()
-                .gap(6.0)
-                .children(chips),
-        );
+        body = body.child(row().key("who-comes").w_full().flex_wrap().gap(6.0).children(chips));
     }
     let ready = !s.form.name.text.trim().is_empty() && !s.form.who.is_empty();
     let create = look
@@ -198,7 +211,7 @@ fn rename(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
             return;
         }
         if s.open().is_some_and(|open| *open.name != *name) {
-            s.ask(Ask::Rename(name));
+            s.ask_here(Ask::Rename(name));
         }
         s.hide();
     };
@@ -218,6 +231,147 @@ fn rename(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         .child(name.w_full())
         .child(look.buttons([cancel(look), save]))
         .build(k, over);
+}
+
+/// Calls that belong to no chat, for whoever has their link.
+fn call_devices(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    let devices = &s.calls.devices;
+    let kinds = [
+        (DeviceKind::Microphone, "microphones", w.microphone, &devices.microphones),
+        (DeviceKind::Speaker, "speakers", w.speaker, &devices.speakers),
+        (DeviceKind::Camera, "cameras", w.camera, &devices.cameras),
+    ];
+    // Their lists stand over the sheet, so they come after it.
+    let mut lists = Vec::new();
+    let fields = kinds.into_iter().enumerate().map(|(i, (kind, key, label, devices))| {
+        let gone = |device: &&call::Device| devices.all.iter().all(|other| other.id != device.id);
+        let gone = devices.chosen.as_ref().filter(gone);
+        let gone = gone.map(|d| SelectOption::new(&*d.id, format!("{} ({})", d.name, w.unplugged)));
+        let all = devices.all.iter().map(|d| SelectOption::new(&*d.id, &*d.name));
+        // No device has an empty id.
+        let options = [SelectOption::new("", w.system_device)].into_iter().chain(all).chain(gone);
+        let current = devices.chosen.as_ref().map_or("", |device| &*device.id);
+        let select = Select::options(key, options)
+            .appearance(SelectAppearance::Field)
+            .fill()
+            .label(label)
+            .current(Some(current))
+            .open_state(&s.form.lists[i], move |s: &mut Window| &mut s.form.lists[i])
+            .on_choose(move |s: &mut Window, id, _| s.use_device(kind, id))
+            .build(k, &mut lists);
+        look.labelled(label, select)
+    });
+    let body = col().w_full().gap(16.0).children(fields);
+    dialog("call-devices-sheet", w.call_devices, wide, look).child(body).build(k, over);
+    over.append(&mut lists);
+}
+
+fn call_link(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    let mut body =
+        col().key("call-link").w_full().gap(12.0).child(look.quiet(w.call_link_help).wrap());
+    match &s.calls.link {
+        MyLink::Ready { address, until } => {
+            let (copied, joined) = (address.clone(), address.clone());
+            let shown = row()
+                .w_full()
+                .padding(12.0)
+                .radius(k.radius.md)
+                .fill(k.c.bg_deep)
+                .child(look.body(&**address).truncate());
+            let copy = look
+                .button(w.copy_link)
+                .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(copied.to_string()))
+                .build(k)
+                .key("copy-link");
+            let join = look
+                .primary(w.join_own)
+                .on_press(move |s: &mut Window| s.join_link(&joined))
+                .build(k)
+                .key("join-own");
+            body = body
+                .child(shown)
+                .child(look.small(w.link_until(&look.now.until(*until, w))))
+                .child(look.buttons([copy, join]));
+        }
+        other => {
+            let coming = *other == MyLink::Coming;
+            let make = look
+                .primary(if coming { w.making_link } else { w.make_link })
+                .disabled(coming)
+                .on_press(|s: &mut Window| s.ask_call(CallAsk::MakeLink))
+                .build(k)
+                .key("make-link");
+            body = body.child(make);
+        }
+    }
+    let pasted = s.pasted_link();
+    let wrong = pasted.is_none() && !s.form.find.text.trim().is_empty();
+    let field = TextInput::new(&s.form.find)
+        .label(w.paste_link)
+        .placeholder(w.paste_link)
+        .autocorrect(false)
+        .spellcheck(false)
+        .autocapitalize(rune::Autocapitalize::None)
+        .on_edit(|s: &mut Window| &mut s.form.find)
+        .on_submit(|s: &mut Window, _| s.join_pasted())
+        .build(k)
+        .key("paste-link");
+    let join = look
+        .button(w.join)
+        .disabled(pasted.is_none())
+        .on_press(Window::join_pasted)
+        .build(k)
+        .key("join-pasted");
+    body = body
+        .child(
+            row()
+                .key("somebody-elses")
+                .w_full()
+                .pt(8.0)
+                .gap(8.0)
+                .items_center()
+                .child(field.grow(1.0).shrink().min_w(0.0))
+                .child(join),
+        )
+        .children(wrong.then(|| look.small(w.not_a_link).key("not-a-link")))
+        .child(
+            col()
+                .key("all-links")
+                .w_full()
+                .pt(8.0)
+                .gap(4.0)
+                .child(
+                    look.button(w.end_links)
+                        .on_press(|s: &mut Window| s.ask_call(CallAsk::EndLinks))
+                        .build(k)
+                        .key("end-links"),
+                )
+                .child(look.small(w.end_links_help).wrap()),
+        );
+    dialog("call-link-sheet", w.call_link, wide, look).child(body).build(k, over);
+}
+
+/// A link in a message must not turn on the microphone just because it was pressed.
+fn join_link(look: &Look, address: &Arc<str>, server: &str, wide: f32, over: &mut Vec<El>) {
+    let w = look.w;
+    let address = address.clone();
+    let yes = look
+        .primary(w.join)
+        .on_press(move |s: &mut Window| s.join_link(&address))
+        .build(&look.k)
+        .key("yes");
+    look.sheet("join-link", w.join_ask, wide.min(380.0), Some(Window::hide))
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(look.strong(w.call_on(server)).truncate())
+                .child(look.quiet(w.join_help).wrap()),
+        )
+        .child(look.buttons([cancel(look), yes]))
+        .build(&look.k, over);
 }
 
 fn enter_key(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
@@ -257,6 +411,99 @@ fn enter_key(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         .build(k, over);
 }
 
+fn secret(label: &str, edit: &TextEdit, lens: fn(&mut Window) -> &mut TextEdit) -> TextInput {
+    TextInput::new(edit)
+        .label(label)
+        .on_edit(lens)
+        .autocorrect(false)
+        .spellcheck(false)
+        .autocapitalize(rune::Autocapitalize::None)
+        .secure()
+}
+
+/// Asks for something that cannot be taken back, with the password to it.
+fn with_password(
+    s: &Window,
+    look: &Look,
+    (title, help, yes): (&str, &str, &str),
+    wide: f32,
+    over: &mut Vec<El>,
+    ask: impl Fn(String) -> Ask + 'static,
+) {
+    let (k, w) = (&look.k, look.w);
+    let go = Rc::new(move |s: &mut Window| {
+        // Not trimmed: a password may begin or end with a space.
+        let password = s.form.name.text.to_string();
+        if !password.is_empty() {
+            s.ask(ask(password));
+            s.show(Sheet::Settings);
+        }
+    });
+    let field = secret(w.password_needed, &s.form.name, |s| &mut s.form.name)
+        .autofill(rune::Autofill::CurrentPassword)
+        .on_submit({
+            let go = go.clone();
+            move |s: &mut Window, _| go(s)
+        })
+        .build(k)
+        .key("password");
+    let yes = look
+        .danger(yes)
+        .disabled(s.form.name.text.is_empty())
+        .on_press(move |s: &mut Window| go(s))
+        .build(k)
+        .key("yes");
+    dialog("password-sheet", title, wide, look)
+        .role("alertdialog")
+        .child(
+            col()
+                .w_full()
+                .gap(16.0)
+                .child(look.quiet(help).wrap())
+                .child(look.labelled(w.password_needed, field)),
+        )
+        .child(look.buttons([cancel(look), yes]))
+        .build(k, over);
+}
+
+fn change_password(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    let ready = |s: &Window| !s.form.name.text.is_empty() && !s.form.find.text.is_empty();
+    let go = move |s: &mut Window| {
+        if ready(s) {
+            s.ask(Ask::ChangePassword {
+                old: s.form.name.text.to_string(),
+                new: s.form.find.text.to_string(),
+            });
+            s.show(Sheet::Settings);
+        }
+    };
+    let now = secret(w.password_now, &s.form.name, |s| &mut s.form.name)
+        .autofill(rune::Autofill::CurrentPassword)
+        .on_submit(move |s: &mut Window, _| go(s))
+        .build(k)
+        .key("password");
+    let new = secret(w.password_new, &s.form.find, |s| &mut s.form.find)
+        .autofill(rune::Autofill::NewPassword)
+        .on_submit(move |s: &mut Window, _| go(s))
+        .build(k)
+        .key("new-password");
+    let save = look.primary(w.save).disabled(!ready(s)).on_press(go).build(k).key("yes");
+    dialog("password-sheet", w.change_password, wide, look)
+        .child(
+            col()
+                .w_full()
+                .gap(16.0)
+                .child(look.labelled(w.password_now, now))
+                .child(look.labelled(w.password_new, new)),
+        )
+        .child(look.buttons([cancel(look), save]))
+        .build(k, over);
+}
+
+/// How long the recovery key can be pasted somewhere.
+const COPIED: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The key that was just made. Only the button closes it: it is not shown again.
 fn new_key(look: &Look, key: &str, wide: f32, over: &mut Vec<El>) {
     let (k, w) = (&look.k, look.w);
@@ -266,12 +513,14 @@ fn new_key(look: &Look, key: &str, wide: f32, over: &mut Vec<El>) {
         .font(TextStyle::new(size, 500.0).lh(size * 1.6))
         .color(k.c.text_base)
         .wrap()
-        .selectable(true)
         .align(Align::Center);
+    // Not by selecting it: that would leave it in what other apps keep of the clipboard.
     let copy = {
         let key = key.to_string();
         look.button(w.copy)
-            .on_press(move |_: &mut Window, tx: &mut Tx| tx.copy(key.clone()))
+            .on_press(move |_: &mut Window, tx: &mut Tx| {
+                drop(tx.copy_secret(key.clone(), COPIED));
+            })
             .build(k)
             .key("copy-key")
     };
@@ -282,25 +531,40 @@ fn new_key(look: &Look, key: &str, wide: f32, over: &mut Vec<El>) {
         .key("key-written");
     look.sheet("new-key", w.key_title, wide.min(440.0), None)
         .child(
-            col()
-                .w_full()
-                .gap(16.0)
-                .child(look.quiet(w.key_help).wrap())
-                .child(
-                    el().w_full()
-                        .padding(16.0)
-                        .justify_center()
-                        .radius(k.radius.lg)
-                        .fill(look.bubble(true))
-                        .child(shown.shrink()),
-                ),
+            col().w_full().gap(16.0).child(look.quiet(w.key_help).wrap()).child(
+                el().w_full()
+                    .padding(16.0)
+                    .justify_center()
+                    .radius(k.radius.lg)
+                    .fill(look.bubble(true))
+                    .child(shown.shrink()),
+            ),
         )
         .child(look.buttons([copy, written]))
         .build(k, over);
 }
 
+fn other_backup(look: &Look, name: &std::sync::Arc<str>, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    let press = |button: rune_kit::Button, ask: Ask| {
+        button.on_press(move |s: &mut Window| s.ask(ask.clone())).build(k)
+    };
+    let keep = press(look.button(w.cancel), Ask::KeepBackup).key("keep-backup");
+    let yes = Ask::ReplaceBackup(name.clone());
+    let replace = press(look.danger(w.other_backup_yes), yes).key("replace");
+    let close = |s: &mut Window| s.ask(Ask::KeepBackup);
+    look.sheet("other-backup", w.other_backup, wide.min(480.0), Some(close))
+        .role("alertdialog")
+        .child(look.note(&icons::WARNING, w.other_backup_help, true))
+        .child(look.buttons([keep, replace]))
+        .build(k, over);
+}
+
 fn sign_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     let (k, w) = (&look.k, look.w);
+    if s.leaving != Leaving::No {
+        return signing_out(s, look, wide, over);
+    }
     let backup = s.view.safety.backup;
     let safe = backup == Backup::On;
     let words = match backup {
@@ -309,45 +573,57 @@ fn sign_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         Backup::Locked => w.sign_out_locked,
         Backup::Unknown => w.sign_out_unsure,
     };
-    let words = if safe {
-        look.quiet(words).wrap()
-    } else {
-        look.note(&icons::WARNING, words, true)
-    };
+    let words =
+        if safe { look.quiet(words).wrap() } else { look.note(&icons::WARNING, words, true) };
     let first = match backup {
+        Backup::Off if s.view.safety.device == Device::Unconfirmed => None,
         Backup::Off => Some(look.primary(w.make_key).on_press(|s: &mut Window| {
             s.ask(Ask::MakeRecoveryKey);
             s.show(Sheet::Settings);
         })),
-        Backup::Locked => Some(
-            look.primary(w.enter_key)
-                .on_press(|s: &mut Window| s.show(Sheet::EnterKey)),
-        ),
+        Backup::Locked => {
+            Some(look.primary(w.enter_key).on_press(|s: &mut Window| s.show(Sheet::EnterKey)))
+        }
         _ => None,
     };
-    let yes = if safe {
-        look.danger(w.sign_out)
-    } else {
-        look.quiet_danger(w.sign_out_anyway)
-    };
-    let yes = yes
-        .on_press(|s: &mut Window| {
-            s.ask(Ask::SignOut);
-            s.hide();
-        })
-        .build(k)
-        .key("yes");
+    let yes = if safe { look.danger(w.sign_out) } else { look.quiet_danger(w.sign_out_anyway) };
+    let yes = yes.on_press(|s: &mut Window| s.sign_out(false)).build(k).key("yes");
     let first = first.map(|b| b.build(k).key("safe-first"));
-    look.sheet(
-        "sign-out-sheet",
-        w.sign_out_ask,
-        wide.min(480.0),
-        Some(Window::hide),
-    )
-    .role("alertdialog")
-    .child(words)
-    .child(look.buttons([Some(cancel(look)), Some(yes), first].into_iter().flatten()))
-    .build(k, over);
+    look.sheet("sign-out-sheet", w.sign_out_ask, wide.min(480.0), Some(Window::hide))
+        .role("alertdialog")
+        .child(col().w_full().gap(12.0).child(words).child(look.quiet(w.sign_out_drafts).wrap()))
+        .child(look.buttons([Some(cancel(look)), Some(yes), first].into_iter().flatten()))
+        .build(k, over);
+}
+
+/// It was asked for, but does not happen at once.
+fn signing_out(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    // What would be written while it waits would be lost.
+    let close = (s.leaving == Leaving::Behind).then_some(Window::hide as fn(&mut Window));
+    let sheet =
+        look.sheet("sign-out-sheet", w.sign_out_ask, wide.min(480.0), close).role("alertdialog");
+    let sheet = if s.leaving == Leaving::Waiting {
+        let wait = row()
+            .role("status")
+            .gap(12.0)
+            .items_center()
+            .child(Spinner::new().size(20.0).build(k))
+            .child(look.quiet(w.sign_out_waiting).wrap().shrink());
+        sheet.child(wait)
+    } else {
+        let press = |button: rune_kit::Button, anyway: bool| {
+            button.on_press(move |s: &mut Window| s.sign_out(anyway)).build(k)
+        };
+        let anyway = press(look.quiet_danger(w.sign_out_anyway), true).key("anyway");
+        let again = press(look.primary(w.again), false).key("wait-again");
+        sheet.child(look.note(&icons::WARNING, w.sign_out_behind, true)).child(look.buttons([
+            cancel(look),
+            anyway,
+            again,
+        ]))
+    };
+    sheet.build(k, over);
 }
 
 fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Vec<El>) {
@@ -355,17 +631,13 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
     let own = checking.own;
     let pick = |a, b| if own { a } else { b };
     let press = |key: &'static str, label: &str, main: bool, ask: Ask| {
-        let button = if main {
-            look.primary(label)
-        } else {
-            look.button(label)
-        };
-        button
-            .on_press(move |s: &mut Window| s.ask(ask.clone()))
-            .build(k)
-            .key(key)
+        let button = if main { look.primary(label) } else { look.button(label) };
+        button.on_press(move |s: &mut Window| s.ask(ask.clone())).build(k).key(key)
     };
-    let stop = || press("check-stop", w.cancel, false, Ask::CheckCancel);
+    let (accept, same) =
+        (Ask::CheckAccept(checking.id.clone()), Ask::CheckSame(checking.id.clone()));
+    let cancel = || Ask::CheckCancel(checking.id.clone());
+    let stop = || press("check-stop", w.cancel, false, cancel());
     let centred = |words: &str| look.quiet(words).wrap().align(Align::Center);
     let mut body = col().w_full().gap(16.0).items_center();
     if !own {
@@ -380,10 +652,7 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
     let (body, buttons) = match &checking.step {
         CheckStep::Asked => (
             body.child(centred(pick(w.check_asked_own, w.check_asked))),
-            vec![
-                stop(),
-                press("check-start", w.check_start, true, Ask::CheckAccept),
-            ],
+            vec![stop(), press("check-start", w.check_start, true, accept)],
         ),
         CheckStep::Waiting => (
             body.child(Spinner::new().size(24.0).build(k))
@@ -403,38 +672,35 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
                     .child(look.small(&**name).wrap().align(Align::Center))
             };
             // In the same rows on both sides, so that they can be read out: four, then three.
-            let rows = pictures.chunks(4).map(|some| {
-                row()
-                    .w_full()
-                    .justify_center()
-                    .children(some.iter().map(one))
-            });
+            let rows = pictures
+                .chunks(4)
+                .map(|some| row().w_full().justify_center().children(some.iter().map(one)));
             (
                 body.child(col().w_full().role("list").gap(12.0).children(rows))
                     .child(centred(pick(w.check_compare_own, w.check_compare))),
                 vec![
-                    press("check-differs", w.check_not_same, false, Ask::CheckCancel),
-                    press("check-same", w.check_same, true, Ask::CheckSame),
+                    press("check-differs", w.check_not_same, false, cancel()),
+                    press("check-same", w.check_same, true, same),
                 ],
             )
         }
         CheckStep::Done => (
             body.child(look.icon(&icons::SHIELD_CHECK, 40.0, k.c.text_accent))
                 .child(centred(pick(w.check_done_own, w.check_done))),
-            vec![press("check-close", w.done, true, Ask::CheckCancel)],
+            vec![press("check-close", w.done, true, cancel())],
         ),
         CheckStep::Stopped(why) => (
             body.child(look.icon(&icons::WARNING, 40.0, k.c.warning.icon))
                 .child(look.strong(w.check_stopped))
                 .child(centred(why)),
-            vec![press("check-close", w.close, true, Ask::CheckCancel)],
+            vec![press("check-close", w.close, true, cancel())],
         ),
     };
     look.sheet(
         "checking",
         pick(w.check_own, w.check_person),
         wide.min(420.0),
-        Some(|s| s.ask(Ask::CheckCancel)),
+        Some(Window::stop_checking),
     )
     .click_outside(false)
     .child(body)
@@ -459,28 +725,20 @@ fn picture(
             .build(k, over);
     };
     let [wide, high] = image.size().unwrap_or([1, 1]);
-    let shown = el()
-        .w_full()
-        .h_full()
-        .pixels_fit(image.pixels(), SurfaceFit::Fill)
-        .role("img")
-        .label(name);
+    let shown =
+        el().w_full().h_full().pixels_fit(image.pixels(), SurfaceFit::Fill).role("img").label(name);
     let (id, file) = (media.clone(), name.to_string());
     let save = look
         .icon_button(&icons::SAVE, w.save_as)
         .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&id, &file, tx))
         .build(k)
         .key("save-picture");
-    let viewer = Preview::new(
-        |s: &mut Window| &mut s.zoom,
-        [wide as f32, high as f32],
-        shown,
-    )
-    .label(name)
-    .labels(w.zoom_out, w.zoom_fit, w.zoom_in, w.close)
-    .trailing(save)
-    .on_close(|s: &mut Window, _| s.hide())
-    .build(&s.zoom, k, [window.0, window.1], cx.is_reduced_motion());
+    let viewer = Preview::new(|s: &mut Window| &mut s.zoom, [wide as f32, high as f32], shown)
+        .label(name)
+        .labels(w.zoom_out, w.zoom_fit, w.zoom_in, w.close)
+        .trailing(save)
+        .on_close(|s: &mut Window, _| s.hide())
+        .build(&s.zoom, k, [window.0, window.1], cx.is_reduced_motion());
     let behind = el()
         .key("picture-viewer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

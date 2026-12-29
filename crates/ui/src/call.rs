@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use rune::{Color, El, Icon, LiveRegion, NativeSurface, SurfaceFit, col, el, row, spacer};
-use spjalla_model::{ChatId, Person};
+use spjalla_model::{ChatId, Millis, Person};
 
 use crate::icons;
 use crate::style::Look;
-use crate::window::Window;
+use crate::window::{Leaving, Sheet, Window};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CallAsk {
@@ -18,13 +18,60 @@ pub enum CallAsk {
         video: bool,
     },
     Join(ChatId),
-    Answer(ChatId),
-    Decline(ChatId),
+    /// These are about [`Ringing::event`]: another call may ring in the same chat by then.
+    Answer {
+        chat: ChatId,
+        event: Arc<str>,
+    },
+    Decline {
+        chat: ChatId,
+        event: Arc<str>,
+    },
     Leave,
     /// True turns my microphone off.
     Mute(bool),
     Camera(bool),
     Share(bool),
+    /// Make a link that lets anybody into a call of its own.
+    MakeLink,
+    /// End every link I have made, and the calls with them.
+    EndLinks,
+    /// Join the call of a link that somebody gave me, or of my own.
+    JoinLink(Arc<str>),
+    /// Look for microphones, speakers and cameras. [`Calls::devices`] follows.
+    FindDevices,
+    /// Use this one from now on, or whatever the system uses.
+    Use(DeviceKind, Option<Device>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    Microphone,
+    Speaker,
+    Camera,
+}
+
+/// A microphone, a speaker or a camera.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+}
+
+/// The devices of one kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Devices {
+    /// On a phone the one that is used now comes first.
+    pub all: Vec<Device>,
+    /// It may be unplugged, and is used again when it comes back. None is what the system uses.
+    pub chosen: Option<Device>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AllDevices {
+    pub microphones: Devices,
+    pub speakers: Devices,
+    pub cameras: Devices,
 }
 
 /// The calls that concern this window.
@@ -33,6 +80,21 @@ pub struct Calls {
     /// The one I am in.
     pub current: Option<Current>,
     pub ringing: Option<Ringing>,
+    pub link: MyLink,
+    pub devices: Arc<AllDevices>,
+}
+
+/// The link I have made to give to others.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum MyLink {
+    #[default]
+    None,
+    /// It is being made.
+    Coming,
+    Ready {
+        address: Arc<str>,
+        until: Millis,
+    },
 }
 
 #[derive(Clone)]
@@ -46,6 +108,8 @@ pub struct Current {
     pub sharing: bool,
     /// Something the person should know: "Connecting…", or why there is no camera.
     pub note: Option<Arc<str>>,
+    /// The address of a call by link. It belongs to no chat then, and `chat` only names it.
+    pub link: Option<Arc<str>>,
 }
 
 /// One rectangle in a call: a person, or a screen that somebody shares.
@@ -57,6 +121,8 @@ pub struct Tile {
     pub mine: bool,
     pub muted: bool,
     pub speaking: bool,
+    /// Their identity is not what it was. The chat says what can be done about it.
+    pub changed: bool,
     pub shows: Shows,
 }
 
@@ -66,6 +132,8 @@ pub enum Shows {
     Voice,
     /// In the call, but what they send cannot be opened yet.
     WaitingForKey,
+    /// Their device is not confirmed as theirs, so it is neither heard nor seen.
+    Untrusted,
     /// No surface yet: the first picture is on its way.
     Camera(Option<NativeSurface>),
     Screen(Option<NativeSurface>),
@@ -74,6 +142,8 @@ pub enum Shows {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ringing {
     pub chat: ChatId,
+    /// Which invitation it is.
+    pub event: Arc<str>,
     pub title: Arc<str>,
     pub from: Person,
     pub video: bool,
@@ -122,10 +192,7 @@ pub(crate) fn panel(
         .pb(bottom)
         .fill(ink.back);
     let mut room = height - bar - pad;
-    let note = call
-        .note
-        .as_deref()
-        .or((call.tiles.iter().all(|t| t.mine)).then_some(look.w.alone));
+    let note = call.note.as_deref().or((call.tiles.iter().all(|t| t.mine)).then_some(look.w.alone));
     if let Some(note) = note {
         room -= 32.0;
         let note = look.small(note).color(ink.faint).truncate();
@@ -142,30 +209,32 @@ pub(crate) fn panel(
         );
     }
     let area = (width - 2.0 * pad, room.max(80.0));
+    if call.tiles.is_empty() {
+        // Nobody is in it yet, not even I: whom it is with.
+        let picture = s.open().and_then(|open| open.picture.as_ref());
+        let size = (area.1 * 0.45).clamp(48.0, 128.0);
+        let face = look.face(s, &call.title, picture, size);
+        let face = el().key("tiles").size(area.0, area.1).center().child(face);
+        return body.child(face.mx(pad).mt(pad)).child(controls(s, look, &ink, call, bar));
+    }
     body.child(tiles(s, look, &ink, &call.tiles, area).mx(pad).mt(pad))
         .child(controls(s, look, &ink, call, bar))
 }
 
 fn tiles(s: &Window, look: &Look, ink: &Ink, tiles: &[Tile], (w, h): (f32, f32)) -> El {
     let whole = el().key("tiles").size(w, h);
-    let screen = tiles
-        .iter()
-        .position(|t| matches!(t.shows, Shows::Screen(_)));
+    let screen = tiles.iter().position(|t| matches!(t.shows, Shows::Screen(_)));
     let Some(screen) = screen.filter(|_| tiles.len() > 1) else {
         return whole.children(
-            places(tiles.len(), (w, h))
+            places(tiles.len(), (w, h), look.touch)
                 .into_iter()
                 .zip(tiles)
                 .map(|(at, t)| tile(s, look, ink, t, at)),
         );
     };
     // A shared screen is there to be read: it gets the room, and the people stand beside it.
-    let others: Vec<_> = tiles
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != screen)
-        .map(|(_, t)| t)
-        .collect();
+    let others: Vec<_> =
+        tiles.iter().enumerate().filter(|(i, _)| *i != screen).map(|(_, t)| t).collect();
     let n = others.len() as f32;
     let beside = w > h * 1.3;
     let (big, strip) = if beside {
@@ -176,30 +245,32 @@ fn tiles(s: &Window, look: &Look, ink: &Ink, tiles: &[Tile], (w, h): (f32, f32))
     let whole = whole.child(tile(s, look, ink, &tiles[screen], big));
     let long = if beside { h } else { w };
     let each = ((long - GAP * (n - 1.0)) / n).min(strip * if beside { 0.75 } else { 1.4 });
+    // So many in so little room that nothing is left for each.
+    let each = each.max(0.0);
     whole.children(others.into_iter().enumerate().map(|(i, t)| {
         let along = i as f32 * (each + GAP);
-        let at = if beside {
-            [w - strip, along, strip, each]
-        } else {
-            [along, h - strip, each, strip]
-        };
+        let at =
+            if beside { [w - strip, along, strip, each] } else { [along, h - strip, each, strip] };
         tile(s, look, ink, t, at)
     }))
 }
 
-/// Where `n` equal tiles stand: as many beside each other as makes them largest.
-fn places(n: usize, (w, h): (f32, f32)) -> Vec<[f32; 4]> {
+/// Where `n` equal tiles stand: as many beside each other as makes them largest. On a phone they
+/// rather stand under each other, where that makes them only a little smaller.
+fn places(n: usize, (w, h): (f32, f32), touch: bool) -> Vec<[f32; 4]> {
     let size = |across: usize| {
         let down = n.div_ceil(across);
         let tile = (
-            (w - GAP * (across - 1) as f32) / across as f32,
-            (h - GAP * (down - 1) as f32) / down as f32,
+            ((w - GAP * (across - 1) as f32) / across as f32).max(0.0),
+            ((h - GAP * (down - 1) as f32) / down as f32).max(0.0),
         );
         // Faces fit in anything between a square and a wide picture.
         let tile = (tile.0.min(tile.1 * 1.8), tile.1.min(tile.0 * 1.2));
         (across, down, tile)
     };
-    let area = |(_, _, (w, h)): &(usize, usize, (f32, f32))| w * h;
+    let area = |(across, _, (w, h)): &(usize, usize, (f32, f32))| {
+        w * h * if touch && *across == 1 { 1.25 } else { 1.0 }
+    };
     let best = (1..=n).map(size).max_by(|a, b| area(a).total_cmp(&area(b)));
     let Some((across, down, (tw, th))) = best else {
         return Vec::new();
@@ -209,18 +280,9 @@ fn places(n: usize, (w, h): (f32, f32)) -> Vec<[f32; 4]> {
         .map(|i| {
             let (x, y) = (i % across, i / across);
             // The last row may be shorter, and stands in the middle.
-            let here = if y == down - 1 {
-                n - across * y
-            } else {
-                across
-            } as f32;
+            let here = if y == down - 1 { n - across * y } else { across } as f32;
             let left = (w - tw * here - GAP * (here - 1.0)) / 2.0;
-            [
-                left + x as f32 * (tw + GAP),
-                top + y as f32 * (th + GAP),
-                tw,
-                th,
-            ]
+            [left + x as f32 * (tw + GAP), top + y as f32 * (th + GAP), tw, th]
         })
         .collect()
 }
@@ -236,9 +298,13 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
     if t.muted && !screen {
         said.push(words.microphone_off);
     }
-    if matches!(t.shows, Shows::WaitingForKey) {
-        said.push(words.waiting_key);
-    }
+    let locked = match t.shows {
+        Shows::WaitingForKey => Some(words.waiting_key),
+        Shows::Untrusted => Some(words.untrusted_device),
+        _ => None,
+    };
+    said.extend(locked);
+    said.extend(t.changed.then_some(words.changed));
     let place = el()
         .key(format!("tile {}", t.id))
         .role("group")
@@ -250,38 +316,24 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
         .fill(ink.tile);
     let place = match &t.shows {
         Shows::Camera(Some(surface)) => place.child(
-            el().size(w, h)
-                .radius(look.k.radius.lg)
-                .native_surface(surface, SurfaceFit::Fill),
+            el().size(w, h).radius(look.k.radius.lg).native_surface(surface, SurfaceFit::Fill),
         ),
         Shows::Screen(Some(surface)) => place.child(
-            el().size(w, h)
-                .radius(look.k.radius.lg)
-                .native_surface(surface, SurfaceFit::Fit),
+            el().size(w, h).radius(look.k.radius.lg).native_surface(surface, SurfaceFit::Fit),
         ),
-        Shows::Screen(None) => place
-            .center()
-            .child(look.icon(&icons::SCREEN, 32.0, ink.faint)),
-        Shows::Voice | Shows::Camera(None) | Shows::WaitingForKey => {
-            let waiting = matches!(t.shows, Shows::WaitingForKey) && h > 170.0;
+        Shows::Screen(None) => place.center().child(look.icon(&icons::SCREEN, 32.0, ink.faint)),
+        Shows::Voice | Shows::Camera(None) | Shows::WaitingForKey | Shows::Untrusted => {
             let face = look.person(s, &t.person, (w.min(h) * 0.4).clamp(28.0, 96.0));
-            let words = waiting.then(|| {
+            let words = locked.filter(|_| h > 170.0).map(|locked| {
                 row()
                     .gap(6.0)
                     .items_center()
                     .child(look.icon(&icons::LOCK, 14.0, ink.faint))
-                    .child(look.small(words.waiting_key).color(ink.faint))
+                    .child(look.small(locked).color(ink.faint))
             });
             // Above the name, where that comes near.
             let up = if h < 130.0 { 24.0 } else { 0.0 };
-            place.center().child(
-                col()
-                    .items_center()
-                    .gap(10.0)
-                    .pb(up)
-                    .child(face)
-                    .children(words),
-            )
+            place.center().child(col().items_center().gap(10.0).pb(up).child(face).children(words))
         }
     };
     let mut plate = row()
@@ -301,6 +353,23 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
         plate = plate.child(look.icon(&icons::SCREEN, 14.0, ink.text));
     }
     let place = place.child(plate.child(look.small(name).color(ink.text).truncate().shrink()));
+    let place = place.children(t.changed.then(|| {
+        // On what is dark in every theme.
+        let warning = Color::srgb(0xF5C66B);
+        row()
+            .key("tile-changed")
+            .pin(Some(8.0), Some(8.0), None, None)
+            .max_w(w - 16.0)
+            .h(24.0)
+            .px(8.0)
+            .gap(5.0)
+            .items_center()
+            .radius(7.0)
+            .fill(Color::BLACK.alpha(0.58))
+            .a11y_hidden()
+            .child(look.icon(&icons::WARNING, 14.0, warning))
+            .child(look.small(words.changed).color(warning).truncate().shrink())
+    }));
     if t.speaking {
         // Over the picture, so that a bright one does not hide it.
         return place.child(
@@ -317,11 +386,7 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
     let w = look.w;
     let round =
         |key: &'static str, icon: &'static Icon, label: &str, lit: bool, ask: Option<CallAsk>| {
-            let (fill, color) = if lit {
-                (ink.text, ink.back)
-            } else {
-                (ink.button, ink.text)
-            };
+            let (fill, color) = if lit { (ink.text, ink.back) } else { (ink.button, ink.text) };
             let button = el()
                 .key(key)
                 .role("button")
@@ -333,33 +398,23 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
                 .center()
                 .radius(22.0)
                 .fill(fill)
-                .hover(if lit {
-                    ink.faint
-                } else {
-                    Color::srgb(0x424C51)
-                })
+                .hover(if lit { ink.faint } else { Color::srgb(0x424C51) })
                 .child(look.icon(icon, 22.0, color));
             match ask {
                 Some(ask) => button.on_press(move |s: &mut Window| s.ask_call(ask.clone())),
                 None => button,
             }
         };
-    let (mic, mic_label) = if call.muted {
-        (&icons::MIC_OFF, w.unmute)
-    } else {
-        (&icons::MIC, w.mute)
-    };
+    let (mic, mic_label) =
+        if call.muted { (&icons::MIC_OFF, w.unmute) } else { (&icons::MIC, w.mute) };
     let (camera, camera_label) = if call.camera {
         (&icons::CAMERA, w.camera_off)
     } else {
         (&icons::CAMERA_OFF, w.camera_on)
     };
     let share_label = if call.sharing { w.share_stop } else { w.share };
-    let (size, size_label) = if s.call_big {
-        (&icons::SMALLER, w.smaller)
-    } else {
-        (&icons::BIGGER, w.bigger)
-    };
+    let (size, size_label) =
+        if s.call_big { (&icons::SMALLER, w.smaller) } else { (&icons::BIGGER, w.bigger) };
     row()
         .key("call-controls")
         .role("toolbar")
@@ -368,23 +423,29 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
         .px(12.0)
         .gap(10.0)
         .items_center()
-        // As wide as the button at the other end, so that these stand in the middle.
-        .child(el().w(44.0))
+        // A phone has its own ways to choose. As wide as the button at the other end, so that
+        // these stand in the middle.
+        .child(if look.touch {
+            match s.is_loud() {
+                Some(loud) => {
+                    let label = if loud { w.loud_off } else { w.loud_on };
+                    round("loud", &icons::LOUD, label, loud, None)
+                        .on_press(|s: &mut Window| s.other_device(DeviceKind::Speaker))
+                }
+                None => el().w(44.0),
+            }
+        } else {
+            round("call-devices", &icons::SETTINGS, w.call_devices, false, None)
+                .fill(Color::TRANSPARENT)
+                .on_press(|s: &mut Window| s.show(Sheet::CallDevices))
+        })
         .child(spacer())
-        .child(round(
-            "microphone",
-            mic,
-            mic_label,
-            call.muted,
-            Some(CallAsk::Mute(!call.muted)),
-        ))
-        .child(round(
-            "camera",
-            camera,
-            camera_label,
-            false,
-            Some(CallAsk::Camera(!call.camera)),
-        ))
+        .child(round("microphone", mic, mic_label, call.muted, Some(CallAsk::Mute(!call.muted))))
+        .child(round("camera", camera, camera_label, false, Some(CallAsk::Camera(!call.camera))))
+        .children((look.touch && call.camera && s.calls.devices.cameras.all.len() > 1).then(|| {
+            round("camera-turn", &icons::CAMERA_TURN, w.camera_turn, false, None)
+                .on_press(|s: &mut Window| s.other_device(DeviceKind::Camera))
+        }))
         // A phone cannot be asked for its screen from here.
         .children((!look.touch).then(|| {
             round(
@@ -396,37 +457,31 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
             )
         }))
         .child(
-            round(
-                "leave-call",
-                &icons::HANG_UP,
-                w.end_call,
-                false,
-                Some(CallAsk::Leave),
-            )
-            .fill(ink.leave)
-            .hover(ink.leave.alpha(0.85)),
+            round("leave-call", &icons::HANG_UP, w.end_call, false, Some(CallAsk::Leave))
+                .fill(ink.leave)
+                .hover(ink.leave.alpha(0.85)),
         )
         .child(spacer())
-        .child(
-            round("call-size", size, size_label, false, None)
+        // Behind a call by link there is no chat to show.
+        .child(match call.link {
+            Some(_) => el().w(44.0),
+            None => round("call-size", size, size_label, false, None)
                 .fill(Color::TRANSPARENT)
-                .on_press(|s: &mut Window| s.call_big = !s.call_big),
-        )
+                .on_press(|s: &mut Window| s.enlarge_call(!s.call_big)),
+        })
 }
 
 /// Somebody is calling. It does not take the keyboard: whoever is writing would answer with the
 /// next Enter.
 pub(crate) fn ringing(s: &Window, look: &Look, top: f32, width: f32, over: &mut Vec<El>) {
-    let Some(ringing) = &s.calls.ringing else {
-        return;
-    };
+    // Whoever signs out cannot answer any more.
+    let ringing = s.calls.ringing.as_ref().filter(|_| s.leaving != Leaving::Waiting);
+    let Some(ringing) = ringing else { return };
     let (k, w) = (&look.k, look.w);
-    let what = if ringing.video {
-        w.ringing_video
-    } else {
-        w.ringing
-    };
-    let (yes, no) = (ringing.chat.clone(), ringing.chat.clone());
+    let what = if ringing.video { w.ringing_video } else { w.ringing };
+    let chat = ringing.chat.clone();
+    let yes = CallAsk::Answer { chat: chat.clone(), event: ringing.event.clone() };
+    let no = CallAsk::Decline { chat: chat.clone(), event: ringing.event.clone() };
     let button = |key: &'static str, icon: &'static Icon, label: &str, fill: Color| {
         row()
             .key(key)
@@ -467,25 +522,18 @@ pub(crate) fn ringing(s: &Window, look: &Look, top: f32, width: f32, over: &mut 
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_base)
         .shadow(10.0, 36.0, Color::BLACK.alpha(0.28))
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .items_center()
-                .child(look.person(s, from, 48.0))
-                .child(who),
-        )
+        .child(row().w_full().gap(12.0).items_center().child(look.person(s, from, 48.0)).child(who))
         .child(
             row()
                 .w_full()
                 .gap(8.0)
                 .child(
                     button("hang-up", &icons::HANG_UP, w.hang_up, Color::srgb(0xB4321E))
-                        .on_press(move |s: &mut Window| s.ask_call(CallAsk::Decline(no.clone()))),
+                        .on_press(move |s: &mut Window| s.ask_call(no.clone())),
                 )
                 .child(
                     button("answer", &icons::PHONE, w.answer, Color::srgb(0x24744A))
-                        .on_press(move |s: &mut Window| s.ask_call(CallAsk::Answer(yes.clone()))),
+                        .on_press(move |s: &mut Window| s.go_in(&chat, yes.clone())),
                 ),
         );
     over.push(card);
@@ -497,9 +545,13 @@ mod tests {
 
     #[test]
     fn tiles_stay_inside_and_apart() {
+        // Too many for the room: they may lie over each other, but have a size.
+        for [_, _, w, h] in places(500, (150.0, 80.0), false) {
+            assert!(w >= 0.0 && h >= 0.0);
+        }
         for n in 0..14 {
             for (w, h) in [(700.0, 300.0), (320.0, 600.0), (200.0, 200.0)] {
-                let at = places(n, (w, h));
+                let at = places(n, (w, h), n % 2 == 0);
                 assert_eq!(at.len(), n);
                 for (i, a) in at.iter().enumerate() {
                     assert!(

@@ -28,9 +28,8 @@ pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
     let Some(target) = &s.emoji else { return };
     let size = if look.touch { 40.0 } else { 34.0 };
     let grid = |all: &[&'static str]| {
-        let rows = all
-            .chunks(ACROSS)
-            .map(|some| row().children(some.iter().map(|e| one(look, e, size))));
+        let rows =
+            all.chunks(ACROSS).map(|some| row().children(some.iter().map(|e| one(look, e, size))));
         col().children(rows)
     };
     let popover = Popover::new("emoji")
@@ -39,19 +38,9 @@ pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
         .padding(8.0)
         .width(size * ACROSS as f32 + 16.0)
         .on_close(|s: &mut Window| s.emoji = None)
-        .child(
-            col()
-                .focus_group()
-                .child(grid(&OFTEN))
-                .child(look.line().my(6.0))
-                .child(
-                    col()
-                        .key("emoji-all")
-                        .h(size * 6.0)
-                        .scroll(ScrollSpec::default())
-                        .child(grid(MORE)),
-                ),
-        );
+        .child(col().focus_group().child(grid(&OFTEN)).child(look.line().my(6.0)).child(
+            col().key("emoji-all").h(size * 6.0).scroll(ScrollSpec::default()).child(grid(MORE)),
+        ));
     let popover = match target {
         EmojiFor::Draft => popover.anchor_key("emoji-button").focus_return_key("write"),
         EmojiFor::Line(_, (x, y)) => popover.at(*x, *y).focus_return_key("write"),
