@@ -14,7 +14,7 @@ tooling = ["rune/tooling"]
 spjalla-model = { path = "../model" }
 rune.workspace = true
 # The same rev as `rune` in the workspace: two revs would be two copies of it.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c", default-features = false, features = ["markdown", "menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4", default-features = false, features = ["markdown", "menu"] }
 
 [[bin]]
 name = "look"

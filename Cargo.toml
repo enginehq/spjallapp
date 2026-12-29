@@ -37,8 +37,8 @@ matrix-rtc-call = { git = "https://github.com/element-hq/matrix-rust-rtc", rev =
 matrix-rtc-matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 matrix-rtc-transport = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 # Pre-release: pinned to one rev, moved by hand.
-rune = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4" }
 
 # Third-party code is optimised in debug builds too: video is unusable otherwise.
 [profile.dev.package."*"]
