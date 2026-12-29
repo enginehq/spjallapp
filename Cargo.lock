@@ -7114,6 +7114,7 @@ dependencies = [
  "socket2",
  "str0m",
  "tokio",
+ "tokio-tungstenite",
  "toml",
 ]
 
@@ -7178,6 +7179,7 @@ dependencies = [
  "combine",
  "dimpl",
  "fastrand",
+ "getrandom 0.3.4",
  "is",
  "sctp-proto",
  "serde",

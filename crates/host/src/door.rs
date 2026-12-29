@@ -19,14 +19,26 @@ use tokio::task::JoinSet;
 use tokio_rustls::LazyConfigAcceptor;
 
 use crate::certificate::{CHALLENGE, Kept, is_check};
+use crate::patient::{Busy, Line};
+use crate::places::{Place, Places};
 use crate::proxy::Proxy;
 
 /// The first byte of everything that is encrypted for the web. Voice and video begin with how long
 /// the first packet is, which is far below 5,632 bytes.
 const TLS: u8 = 22;
 const PATIENCE: Duration = Duration::from_secs(10);
-/// How long a connection may be there without a question.
-const QUIET: Duration = Duration::from_secs(90);
+/// How long a connection may be there without a question, or with half of one.
+const QUIET: Duration = Duration::from_secs(30);
+/// The newer kind, which one app asks everything over. Somebody who waits for messages always has a
+/// question open.
+const QUIET_FOR_LONG: Duration = Duration::from_secs(5 * 60);
+/// Connections, and those of one address. An app has about four, and many people may be behind one.
+const LINES: (usize, usize) = (8192, 128);
+/// Questions over one connection at once.
+const QUESTIONS: u32 = 64;
+/// How much may be under way of one upload, and of everything over one connection, before some of it
+/// was passed on.
+const UPLOAD: (u32, u32) = (1 << 20, 2 << 20);
 
 pub struct House {
     relay: Relay,
@@ -52,15 +64,20 @@ impl House {
 }
 
 pub async fn stand_at(door: TcpListener, house: Arc<House>) {
+    let places = Places::new(LINES.0, LINES.1);
     // They end with this.
     let mut lines = JoinSet::new();
     loop {
         tokio::select! {
             come = door.accept() => match come {
                 Ok((line, from)) => {
+                    let Some(place) = places.take(from.ip()) else {
+                        log::debug!("there are too many connections");
+                        continue;
+                    };
                     // What goes wrong there goes wrong for them, and there is always somebody who
                     // tries things.
-                    lines.spawn(house.clone().opens(line, from));
+                    lines.spawn(house.clone().opens(line, from, place));
                 }
                 Err(error) => {
                     log::error!("the port for the web: {error}");
@@ -73,7 +90,12 @@ pub async fn stand_at(door: TcpListener, house: Arc<House>) {
 }
 
 impl House {
-    async fn opens(self: Arc<Self>, line: TcpStream, from: SocketAddr) -> io::Result<()> {
+    async fn opens(
+        self: Arc<Self>,
+        line: TcpStream,
+        from: SocketAddr,
+        place: Place,
+    ) -> io::Result<()> {
         line.set_nodelay(true)?;
         // Otherwise a phone that lost its network would be here for hours.
         let alive = socket2::TcpKeepalive::new()
@@ -100,9 +122,15 @@ impl House {
             // They have seen what they came for.
             return line.shutdown().await;
         }
-        let service = service_fn(|request: hyper::Request<hyper::body::Incoming>| {
+        // It may go on after this function, for what a call has to say.
+        let line = Line { line, _place: place };
+        let busy = Busy::new();
+        let wanted = busy.clone();
+        let service = service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
             let house = self.clone();
+            let wants = wanted.wants();
             async move {
+                let _wants = wants;
                 Ok::<_, std::convert::Infallible>(
                     house.proxy.answer(from, request.map(Body::new)).await,
                 )
@@ -115,13 +143,18 @@ impl House {
             .timer(TokioTimer::new())
             .keep_alive_interval(QUIET)
             .keep_alive_timeout(PATIENCE)
-            // One upload of a large file does not wait for the others.
-            .adaptive_window(true)
-            .max_concurrent_streams(100);
-        server
-            .serve_connection_with_upgrades(TokioIo::new(line), service)
-            .await
-            .map_err(io::Error::other)
+            .initial_stream_window_size(UPLOAD.0)
+            .initial_connection_window_size(UPLOAD.1)
+            .max_concurrent_streams(QUESTIONS);
+        let served = server.serve_connection_with_upgrades(TokioIo::new(line), service);
+        let mut served = std::pin::pin!(served);
+        tokio::select! {
+            done = served.as_mut() => return done.map_err(io::Error::other),
+            () = busy.over(QUIET_FOR_LONG) => {}
+        }
+        // What is still on its way gets there.
+        served.as_mut().graceful_shutdown();
+        served.await.map_err(io::Error::other)
     }
 }
 

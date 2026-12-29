@@ -11,6 +11,8 @@
 
 mod certificate;
 mod door;
+mod patient;
+mod places;
 mod proxy;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

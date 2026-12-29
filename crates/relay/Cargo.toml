@@ -31,3 +31,4 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 
 [dev-dependencies]
 livekit-protocol = "0.13"
+tokio-tungstenite = "0.29"

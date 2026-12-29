@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -16,25 +16,27 @@ use base64::Engine;
 use base64::alphabet::URL_SAFE;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
 use crate::Shared;
+use crate::limits::{self, MESSAGE, NAME, Pace};
 use crate::net::PeerId;
-use crate::peer::Signal;
-use crate::proto::{self, JoinRequest, SignalRequest, WrappedJoinRequest};
-use crate::room::{self, Ask, Join, Refused, RoomHandle};
+use crate::peer::{Messages, Signal};
+use crate::proto::{self, JoinRequest, Request, SignalRequest, WrappedJoinRequest};
+use crate::room::{self, Ask, Join, Order, Refused, RoomHandle};
 use crate::token::{self, Claims};
 
-/// An offer of many videos has some hundred thousand letters.
-const MESSAGE: usize = 1 << 20;
-/// Messages that wait for somebody whose line is slow.
-const WAITING: usize = 512;
 /// A client says something every five seconds.
 const QUIET: Duration = Duration::from_secs(20);
-const NAME: usize = 256;
+/// How much a client may say at once, and how often from then on. Somebody who looks at another page
+/// of a large call says something about everybody on it.
+const SAYS: (u32, Duration) = (300, Duration::from_millis(50));
+/// Of that, offers. They are much more work.
+const OFFERS: (u32, Duration) = (20, Duration::from_millis(500));
 
 pub fn router(shared: Arc<Shared>) -> Router {
     Router::new()
@@ -75,9 +77,8 @@ fn allowed(
     if room.len() > NAME || claims.sub.len() > NAME {
         return Err(no(StatusCode::BAD_REQUEST, "a name is too long"));
     }
-    let since = shared.put_out.lock().unwrap().get(&(room.clone(), claims.sub.clone())).copied();
-    if since.is_some_and(|since| claims.since().is_none_or(|given| given < since)) {
-        return Err(no(StatusCode::UNAUTHORIZED, "invalid token: revoked"));
+    if shared.is_put_out(&claims) {
+        return Err(put_out());
     }
     if shared.auto_create && shared.room(room).is_none() {
         create(shared, &Managed { name: room.clone(), ..Managed::default() });
@@ -86,6 +87,10 @@ fn allowed(
         Some(room) => Ok((claims, room)),
         None => Err(no(StatusCode::NOT_FOUND, "requested room does not exist")),
     }
+}
+
+fn put_out() -> No {
+    no(StatusCode::UNAUTHORIZED, "invalid token: revoked")
 }
 
 fn claims(shared: &Shared, headers: &HeaderMap, token: Option<&str>) -> Result<Claims, No> {
@@ -114,19 +119,23 @@ async fn join(
 ) -> Result<Response, No> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let (claims, room) = allowed(&shared, &headers, &asked)?;
-    let request = asked.join_request.as_deref().and_then(unwrap);
+    let request = asked.join_request.as_deref().and_then(unwrap).filter(|request| {
+        let tracks = &request.add_track_requests;
+        tracks.len() <= limits::TRACKS_EACH && tracks.iter().all(limits::track_fits)
+    });
     let request = request.ok_or_else(|| no(StatusCode::BAD_REQUEST, "invalid join request"))?;
-    let (to, messages) = mpsc::channel(WAITING);
     let id = NEXT.fetch_add(1, Relaxed);
+    let (signal, messages) = Signal::new(id);
     let (done, joined) = oneshot::channel();
-    let join = Join { claims, request, signal: Signal { id, to }, done };
+    let join = Join { claims, request, signal, done };
     let gone = || no(StatusCode::NOT_FOUND, "requested room does not exist");
-    room.ask.send(Ask::Join(Box::new(join))).map_err(|_| gone())?;
+    room.ask.send(Ask::Join(Box::new(join))).await.map_err(|_| gone())?;
     let peer = match joined.await.map_err(|_| gone())? {
         Ok(peer) => peer,
         Err(Refused::Full) => {
             return Err(no(StatusCode::FORBIDDEN, "room has exceeded its max participants"));
         }
+        Err(Refused::PutOut) => return Err(put_out()),
     };
     Ok(upgrade
         .max_message_size(MESSAGE)
@@ -134,49 +143,71 @@ async fn join(
         .on_failed_upgrade({
             let room = room.clone();
             move |_| {
-                let _ = room.ask.send(Ask::Hung { peer, signal: id });
+                let hung = async move { room.ask.send(Ask::Hung { peer, signal: id }).await };
+                tokio::spawn(hung);
             }
         })
         .on_upgrade(async move |socket| {
             talk(socket, messages, &room, peer, id).await;
-            let _ = room.ask.send(Ask::Hung { peer, signal: id });
+            let _ = room.ask.send(Ask::Hung { peer, signal: id }).await;
         }))
 }
 
 async fn talk(
-    mut socket: WebSocket,
-    mut messages: mpsc::Receiver<Vec<u8>>,
+    socket: WebSocket,
+    mut messages: Messages,
     room: &RoomHandle,
     peer: PeerId,
     signal: u64,
 ) {
-    loop {
-        tokio::select! {
-            biased;
-            message = messages.recv() => {
-                // Nobody has anything more to say to them.
-                let Some(message) = message else { break };
-                let sent = tokio::time::timeout(QUIET, socket.send(Message::Binary(message.into())));
-                if !matches!(sent.await, Ok(Ok(()))) {
-                    return;
-                }
-            }
-            message = tokio::time::timeout(QUIET, socket.recv()) => {
-                let data = match message {
-                    Ok(Some(Ok(Message::Binary(data)))) => data,
-                    Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
-                    _ => break,
-                };
-                // What it does not know is of a newer client, and nothing it needs an answer to.
-                if let Ok(SignalRequest { message: Some(request) }) = SignalRequest::decode(data)
-                    && room.ask.send(Ask::Signal { peer, signal, request }).is_err()
-                {
-                    break;
-                }
+    let (mut to, mut from) = socket.split();
+    let writing = async {
+        while let Some(message) = messages.next().await {
+            let sent = tokio::time::timeout(QUIET, to.send(Message::Binary(message.into())));
+            if !matches!(sent.await, Ok(Ok(()))) {
+                return false;
             }
         }
+        // Nobody has anything more to say to them.
+        true
+    };
+    let reading = async {
+        let now = Instant::now();
+        let (mut says, mut offers) =
+            (Pace::new(SAYS.0, SAYS.1, now), Pace::new(OFFERS.0, OFFERS.1, now));
+        while let Ok(Some(Ok(message))) = tokio::time::timeout(QUIET, from.next()).await {
+            let data = match message {
+                Message::Binary(data) => data,
+                Message::Ping(_) | Message::Pong(_) => continue,
+                _ => return,
+            };
+            let mut wait = says.wait(Instant::now());
+            // What it does not know is of a newer client, and nothing it needs an answer to.
+            let request = SignalRequest::decode(data).ok().and_then(|said| said.message);
+            if let Some(Request::Offer(_)) = request {
+                wait = wait.max(offers.wait(Instant::now()));
+            }
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            let Some(request) = request else { continue };
+            if !limits::fits(&request) {
+                log::warn!("somebody asks for more than any client of ours");
+                return;
+            }
+            // Everybody waits here for their turn, with one question each.
+            if room.ask.send(Ask::Signal { peer, signal, request }).await.is_err() {
+                return;
+            }
+        }
+    };
+    let there = tokio::select! {
+        there = writing => there,
+        () = reading => true,
+    };
+    if there {
+        let _ = tokio::time::timeout(Duration::from_secs(2), to.send(Message::Close(None))).await;
     }
-    let _ = tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Close(None))).await;
 }
 
 fn unwrap(text: &str) -> Option<JoinRequest> {
@@ -188,9 +219,12 @@ fn unwrap(text: &str) -> Option<JoinRequest> {
         return JoinRequest::decode(wrapped.join_request.as_slice()).ok();
     }
     let mut whole = Vec::new();
-    let mut packed =
-        flate2::read::GzDecoder::new(wrapped.join_request.as_slice()).take(MESSAGE as u64);
-    packed.read_to_end(&mut whole).ok()?;
+    // A few letters can become very many.
+    let packed = flate2::read::GzDecoder::new(wrapped.join_request.as_slice());
+    packed.take(MESSAGE as u64 + 1).read_to_end(&mut whole).ok()?;
+    if whole.len() > MESSAGE {
+        return None;
+    }
     JoinRequest::decode(whole.as_slice()).ok()
 }
 
@@ -254,13 +288,18 @@ async fn manage(
             if ask.name.is_empty() || ask.name.len() > NAME {
                 return failed(StatusCode::BAD_REQUEST, "invalid_argument", "no good name");
             }
-            Json(create(&shared, &ask)).into_response()
+            match create(&shared, &ask) {
+                Some(room) => Json(room).into_response(),
+                None => {
+                    failed(StatusCode::TOO_MANY_REQUESTS, "resource_exhausted", "too many rooms")
+                }
+            }
         }
         "DeleteRoom" => {
             let room = shared.rooms.lock().unwrap().remove(&ask.room);
             let Some(room) = room else { return no_room() };
             let (done, closed) = oneshot::channel();
-            let _ = room.ask.send(Ask::Close(done));
+            let _ = room.order.send(Order::Close(done));
             let _ = closed.await;
             Json(json!({})).into_response()
         }
@@ -275,7 +314,7 @@ async fn manage(
         _ => {
             let Some(room) = shared.room(&ask.room) else { return no_room() };
             let (done, people) = oneshot::channel();
-            let _ = room.ask.send(Ask::People(done));
+            let _ = room.order.send(Order::People(done));
             let Ok(people) = people.await else { return no_room() };
             if what == "ListParticipants" {
                 let all: Vec<_> = people.iter().map(said).collect();
@@ -289,42 +328,41 @@ async fn manage(
     }
 }
 
-fn create(shared: &Arc<Shared>, ask: &Managed) -> Value {
+/// Unless there are too many already.
+fn create(shared: &Arc<Shared>, ask: &Managed) -> Option<Value> {
     let mut rooms = shared.rooms.lock().unwrap();
     let there = rooms.get(&ask.name).filter(|room| !room.ask.is_closed()).cloned();
     let room = match there {
         Some(room) => {
             if ask.max_participants > 0 {
-                let _ = room.ask.send(Ask::Most(ask.max_participants));
+                let _ = room.order.send(Order::Most(ask.max_participants));
             }
             room
         }
         None => {
+            if rooms.len() >= limits::ROOMS {
+                log::error!("there are {} rooms, and no more are made", rooms.len());
+                return None;
+            }
             let room = room::open(&ask.name, ask.max_participants, shared);
             rooms.insert(ask.name.clone(), room.clone());
             room
         }
     };
-    json!({
+    Some(json!({
         "sid": room.sid,
         "name": ask.name,
         "max_participants": ask.max_participants,
         "creation_time": room.created.to_string(),
-    })
+    }))
 }
 
 async fn remove(shared: &Shared, ask: &Managed) -> bool {
-    let now = token::now();
-    let since = if ask.revoke_token_ts > 0 { ask.revoke_token_ts } else { now };
-    {
-        let mut put_out = shared.put_out.lock().unwrap();
-        // No permission is good for longer than that.
-        put_out.retain(|_, since| now.saturating_sub(*since) < 2 * 60 * 60);
-        put_out.insert((ask.room.clone(), ask.identity.clone()), since);
-    }
+    let since = if ask.revoke_token_ts > 0 { ask.revoke_token_ts } else { token::now() };
+    shared.put_out(&ask.room, &ask.identity, since);
     let Some(room) = shared.room(&ask.room) else { return false };
     let (done, removed) = oneshot::channel();
-    let _ = room.ask.send(Ask::Remove { who: ask.identity.clone(), done });
+    let _ = room.order.send(Order::Remove { who: ask.identity.clone(), done });
     removed.await.unwrap_or(false)
 }
 

@@ -12,6 +12,7 @@ use str0m::rtp::{RtpPacket, Ssrc};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::Shared;
+use crate::limits::{PEOPLE, TRACKS_EACH};
 use crate::net::{Arrived, PeerId};
 use crate::peer::{Happened, Peer, Signal, Want};
 use crate::proto::{
@@ -48,10 +49,15 @@ const FILL_EVERY: Duration = Duration::from_secs(15);
 const STOP_AFTER: Duration = Duration::from_secs(3);
 const FRESH_TOKEN_EVERY: Duration = Duration::from_secs(5 * 60);
 const FRESH_TOKEN_LASTS: u64 = 10 * 60;
-const TRACKS_EACH: usize = 12;
+/// Questions that wait. Whoever asks more waits with the next one until it is their turn, so nobody
+/// can push in before the others.
+const ASKS: usize = 64;
+/// Packets that are seen to between two questions.
+const AT_ONCE: usize = 64;
 /// How loud somebody has to be to count as speaking, in dB below the loudest there is.
 const LOUD: i8 = -35;
 
+/// By the people in it, and those who want to be.
 pub enum Ask {
     Join(Box<Join>),
     Signal {
@@ -64,11 +70,12 @@ pub enum Ask {
         peer: PeerId,
         signal: u64,
     },
+}
+
+/// By our other servers. These come first.
+pub enum Order {
     People(oneshot::Sender<Vec<ParticipantInfo>>),
-    Remove {
-        who: String,
-        done: oneshot::Sender<bool>,
-    },
+    Remove { who: String, done: oneshot::Sender<bool> },
     Close(oneshot::Sender<()>),
     Most(u32),
 }
@@ -82,13 +89,15 @@ pub struct Join {
 
 pub enum Refused {
     Full,
+    PutOut,
 }
 
 #[derive(Clone)]
 pub struct RoomHandle {
     pub sid: String,
     pub created: u64,
-    pub ask: mpsc::UnboundedSender<Ask>,
+    pub ask: mpsc::Sender<Ask>,
+    pub order: mpsc::UnboundedSender<Order>,
 }
 
 struct Track {
@@ -157,7 +166,8 @@ struct Room {
 
 /// Makes a room, which runs until it was empty for a while.
 pub fn open(name: &str, most: u32, shared: &Arc<Shared>) -> RoomHandle {
-    let (ask, asked) = mpsc::unbounded_channel();
+    let (ask, asked) = mpsc::channel(ASKS);
+    let (order, ordered) = mpsc::unbounded_channel();
     let (packets, arrived) = mpsc::channel(4096);
     let now = Instant::now();
     let room = Room {
@@ -175,8 +185,8 @@ pub fn open(name: &str, most: u32, shared: &Arc<Shared>) -> RoomHandle {
         ticks: 0,
         fresh_tokens: now,
     };
-    let handle = RoomHandle { sid: room.sid.clone(), created: room.created, ask };
-    tokio::spawn(room.run(asked, arrived));
+    let handle = RoomHandle { sid: room.sid.clone(), created: room.created, ask, order };
+    tokio::spawn(room.run(asked, ordered, arrived));
     handle
 }
 
@@ -191,22 +201,30 @@ pub fn random_id(kind: &str) -> String {
 impl Room {
     async fn run(
         mut self,
-        mut asked: mpsc::UnboundedReceiver<Ask>,
+        mut asked: mpsc::Receiver<Ask>,
+        mut ordered: mpsc::UnboundedReceiver<Order>,
         mut arrived: mpsc::Receiver<Arrived>,
     ) {
         let mut tick = Instant::now() + TICK;
         let mut before = Instant::now();
-        let mut some = Vec::with_capacity(64);
+        let mut some = Vec::with_capacity(AT_ONCE);
         loop {
             let wake = self.peers.values().map(|peer| peer.wake).min().unwrap_or(tick).min(tick);
             tokio::select! {
                 biased;
+                Some(order) = ordered.recv() => self.ordered(order),
                 ask = asked.recv() => match ask {
                     Some(ask) => self.asked(ask),
                     None => break,
                 },
-                _ = arrived.recv_many(&mut some, 64) => {}
+                _ = arrived.recv_many(&mut some, AT_ONCE) => {}
                 () = tokio::time::sleep_until(wake.into()) => {}
+            }
+            // However much is asked, voices and pictures go on.
+            while some.len() < AT_ONCE
+                && let Ok(packet) = arrived.try_recv()
+            {
+                some.push(packet);
             }
             let now = Instant::now();
             if now - before > Duration::from_secs(2) {
@@ -232,7 +250,9 @@ impl Room {
                 tick = now + TICK;
                 self.tick(now);
                 self.poll(now);
-                if self.is_over(now) && self.shared.end(&self.name, &self.sid, &mut asked) {
+                if self.is_over(now)
+                    && self.shared.end(&self.name, &self.sid, &mut asked, &mut ordered)
+                {
                     break;
                 }
             }
@@ -290,30 +310,42 @@ impl Room {
                     peer.silent = Some(Instant::now());
                 }
             }
-            Ask::People(done) => {
+        }
+    }
+
+    fn ordered(&mut self, order: Order) {
+        match order {
+            Order::People(done) => {
                 let _ = done.send(self.peers.keys().map(|id| self.info(*id)).collect());
             }
-            Ask::Remove { who, done } => {
+            Order::Remove { who, done } => {
                 let there = self.peers.values().find(|peer| peer.claims.sub == who);
                 let there = there.map(|peer| peer.id);
                 if let Some(id) = there {
+                    // They were given newer permissions while they were here.
+                    self.shared.put_out(&self.name, &who, token::now());
                     self.leaves(id, Reason::ParticipantRemoved, Some(Action::Disconnect));
                 }
                 let _ = done.send(there.is_some());
             }
-            Ask::Close(done) => {
+            Order::Close(done) => {
                 for id in self.peers.keys().copied().collect::<Vec<_>>() {
                     self.leaves(id, Reason::RoomDeleted, Some(Action::Disconnect));
                 }
                 let _ = done.send(());
             }
-            Ask::Most(most) => self.most = most,
+            Order::Most(most) => self.most = most,
         }
     }
 
     fn join(&mut self, join: Join) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let Join { claims, request, signal, done } = join;
+        // Again, as they may have been put out while they waited to get in.
+        if self.shared.is_put_out(&claims) {
+            let _ = done.send(Err(Refused::PutOut));
+            return;
+        }
         let same = self.peers.values().find(|peer| peer.claims.sub == claims.sub);
         let same = same.map(|peer| (peer.id, peer.sid.clone()));
         if request.reconnect {
@@ -324,7 +356,7 @@ impl Room {
                     action: Action::Reconnect as i32,
                 };
                 let message = proto::SignalResponse { message: Some(Response::Leave(leave)) };
-                let _ = signal.to.try_send(prost::Message::encode_to_vec(&message));
+                signal.say(prost::Message::encode_to_vec(&message));
                 let _ = done.send(Ok(0));
                 return;
             };
@@ -335,7 +367,8 @@ impl Room {
         if let Some((id, _)) = same {
             self.leaves(id, Reason::DuplicateIdentity, Some(Action::Disconnect));
         }
-        if self.most > 0 && self.peers.len() >= self.most as usize {
+        let most = if self.most == 0 { PEOPLE } else { PEOPLE.min(self.most as usize) };
+        if self.peers.len() >= most {
             let _ = done.send(Err(Refused::Full));
             return;
         }
@@ -452,7 +485,7 @@ impl Room {
         }
         let many = self.tracks.values().filter(|track| track.owner == id).count() >= TRACKS_EACH;
         if many || !peer.may_send(asked.source) || asked.cid.is_empty() {
-            log::warn!("somebody may not send that");
+            log::debug!("somebody may not send that");
             let reason = if many { LIMIT_EXCEEDED } else { NOT_ALLOWED };
             let refused = RequestResponse { reason, add_track: Some(asked) };
             return self.tell(id, Response::Refused(refused));
@@ -494,7 +527,8 @@ impl Room {
             stereo: asked.stereo,
             disable_red: true,
             encryption: asked.encryption,
-            stream: asked.stream,
+            // It gets into what others are answered, where anything else would mean something.
+            stream: if is_plain(&asked.stream) { asked.stream } else { String::new() },
             audio_features: asked.audio_features,
             backup_codec_policy: asked.backup_codec_policy,
             packet_trailer_features: asked.packet_trailer_features,
@@ -517,7 +551,13 @@ impl Room {
     }
 
     fn offer(&mut self, id: PeerId, offer: &proto::SessionDescription) {
-        let sections = sdp::sections(&offer.sdp);
+        let sections = match sdp::sections(&offer.sdp) {
+            Ok(sections) => sections,
+            Err(error) => {
+                log::warn!("somebody offers too much: {error:#}");
+                return self.leaves(id, Reason::JoinFailure, Some(Action::Reconnect));
+            }
+        };
         let (mut new, mut gone) = (Vec::new(), Vec::new());
         for (sid, track) in self.tracks.iter_mut().filter(|(_, track)| track.owner == id) {
             let called = |section: &&sdp::Section| {
@@ -531,9 +571,10 @@ impl Room {
             };
             match (place, track.mid) {
                 (Some(place), None) => {
-                    track.mid = Some(Mid::from(place.mid.as_str()));
-                    track.info.mid = place.mid.clone();
-                    track.info.codecs.iter_mut().for_each(|one| one.mid = place.mid.clone());
+                    let mid = Mid::from(place.mid.as_str());
+                    track.mid = Some(mid);
+                    track.info.mid = mid.to_string();
+                    track.info.codecs.iter_mut().for_each(|one| one.mid = mid.to_string());
                     new.push(sid.clone());
                 }
                 (None, Some(_)) => gone.push(sid.clone()),
@@ -1070,6 +1111,10 @@ fn wanted_quality(want: &Want, info: &TrackInfo) -> i32 {
     let mut layers: Vec<_> = info.layers.iter().filter(|layer| layer.width > 0).collect();
     layers.sort_by_key(|layer| layer.width);
     layers.into_iter().find(enough).map_or(2, |layer| layer.quality)
+}
+
+fn is_plain(name: &str) -> bool {
+    name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
 fn mime_type(codec: Codec) -> &'static str {

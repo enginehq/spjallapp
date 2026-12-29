@@ -107,7 +107,15 @@ async fn everything_goes_where_it_belongs() {
     healthy(&running.settings).unwrap();
     for old in [true, false] {
         let client = running.client(old);
-        for path in ["/", "/_matrix", "/_tuwunel/livekit/webhook", "/call", "/calls", "/x?/call/"] {
+        let servers = ["/_matrix/federation/v1/version", "/_matrix/key/v2/server"];
+        for path in servers.into_iter().chain([
+            "/",
+            "/_matrix",
+            "/_tuwunel/livekit/webhook",
+            "/call",
+            "/calls",
+            "/x?/call/",
+        ]) {
             assert_eq!(client.get(at(path)).send().await.unwrap().status(), 404, "{path}");
         }
         let calls = client.get(at("/calls/")).send().await.unwrap();

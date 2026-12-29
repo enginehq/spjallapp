@@ -1,6 +1,12 @@
 //! The little that is read of what a client offers, and changed in what it is answered: which
 //! section of the connection has which voice or video in it.
 
+use std::collections::HashSet;
+
+use anyhow::{Result, ensure};
+
+use crate::limits::{LINES, SECTIONS, STREAMS};
+
 /// A section of an offer for sound or video.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
@@ -16,11 +22,18 @@ pub struct Section {
     pub rids: Vec<String>,
 }
 
-pub fn sections(offer: &str) -> Vec<Section> {
+/// Also sees to it that nobody is kept busy by an offer. Reading one takes far longer when there is
+/// very much of the same thing in it.
+pub fn sections(offer: &str) -> Result<Vec<Section>> {
     let mut all: Vec<Section> = Vec::new();
     let mut inside = false;
+    let (mut many, mut lines) = (0, 0);
     for line in offer.lines() {
+        lines += 1;
+        ensure!(lines <= LINES, "a section is too long");
         if let Some(rest) = line.strip_prefix("m=") {
+            (many, lines) = (many + 1, 0);
+            ensure!(many <= SECTIONS, "there are too many sections");
             let audio = rest.starts_with("audio ");
             inside = audio || rest.starts_with("video ");
             if inside {
@@ -49,15 +62,17 @@ pub fn sections(offer: &str) -> Vec<Section> {
                 } else if let Some(ssrc) = line.strip_prefix("a=ssrc:") {
                     let ssrc = ssrc.split(' ').next().and_then(|ssrc| ssrc.parse().ok());
                     section.ssrcs.extend(ssrc.filter(|ssrc| !section.ssrcs.contains(ssrc)));
+                    ensure!(section.ssrcs.len() <= STREAMS, "a section has too many streams");
                 } else if let Some(rid) = line.strip_prefix("a=rid:")
                     && let Some((rid, "send")) = rid.split_once(' ')
                 {
                     section.rids.push(rid.into());
+                    ensure!(section.rids.len() <= STREAMS, "a section has too many streams");
                 }
             }
         }
     }
-    all
+    Ok(all)
 }
 
 /// An offer without what this server does not go by. That is the addresses of whoever makes it, as
@@ -65,7 +80,7 @@ pub fn sections(offer: &str) -> Vec<Section> {
 /// With those left in, str0m may say in its reports of what arrived that they are on such a stream,
 /// and the client, which never sent it, leaves the reports unread and thinks that its line is dead.
 pub fn readable(offer: &str) -> String {
-    let repairs: Vec<&str> = offer
+    let repairs: HashSet<&str> = offer
         .lines()
         .filter_map(|line| line.strip_prefix("a=ssrc-group:FEC"))
         .filter_map(|group| group.split_whitespace().nth(2))
@@ -75,7 +90,7 @@ pub fn readable(offer: &str) -> String {
         let ssrc = line.strip_prefix("a=ssrc:").and_then(|rest| rest.split(' ').next());
         if line.starts_with("a=candidate:")
             || line.starts_with("a=ssrc-group:FEC")
-            || ssrc.is_some_and(|ssrc| repairs.contains(&ssrc))
+            || ssrc.is_some_and(|ssrc| repairs.contains(ssrc))
         {
             continue;
         }
@@ -181,17 +196,31 @@ mod tests {
             section("3", false, false, false, None),
         ];
         all[1].ssrcs = vec![7, 8, 9];
-        assert_eq!(sections(OFFER), all);
+        assert_eq!(sections(OFFER).unwrap(), all);
         let readable = readable(OFFER);
         assert!(!readable.contains("10.0.0.1") && !readable.contains("FEC"));
         all[1].ssrcs = vec![7, 8];
-        assert_eq!(sections(&readable), all);
+        assert_eq!(sections(&readable).unwrap(), all);
     }
 
     #[test]
     fn layers_have_names() {
         let offer = "m=video 9 X 96\r\na=mid:0\r\na=sendonly\r\na=rid:q send\r\na=rid:h send\r\n";
-        assert_eq!(sections(offer)[0].rids, ["q", "h"]);
+        assert_eq!(sections(offer).unwrap()[0].rids, ["q", "h"]);
+    }
+
+    #[test]
+    fn an_offer_cannot_be_endless() {
+        let video = "m=video 9 X 96\r\n";
+        let many = |what: &str, times| what.repeat(times);
+        assert_eq!(sections(&many(video, SECTIONS)).unwrap().len(), SECTIONS);
+        assert!(sections(&many(video, SECTIONS + 1)).is_err());
+        assert!(sections(&many("m=application 9 X y\r\n", SECTIONS + 1)).is_err());
+        assert!(sections(&many("a=x\r\n", LINES + 1)).is_err());
+        let streams =
+            |many| (0..many).map(|n| format!("a=ssrc:{n} cname:x\r\n")).collect::<String>();
+        assert!(sections(&format!("{video}{}", streams(STREAMS))).is_ok());
+        assert!(sections(&format!("{video}{}", streams(STREAMS + 1))).is_err());
     }
 
     #[test]

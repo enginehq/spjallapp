@@ -199,6 +199,11 @@ If nothing works at all, not even step 2, look at `sudo docker compose logs web`
 certificate is missing, because the DNS record is wrong or port 443 is closed. It is tried again after a
 minute, and then less and less often. `sudo docker compose restart web` tries at once.
 
+A call takes 64 people, and one address may have 128 connections open, which is enough for some thirty
+devices behind one router. `docker compose logs web` says when somebody asks for more than any app of
+ours does. The program gets 1 GB of memory at most (`mem_limit` in `compose.yaml`), so that chats go on
+if somebody finds a way to keep it busy.
+
 With many people in calls, let Linux keep more of what arrives while the program is busy:
 `echo net.core.rmem_max=8388608 | sudo tee /etc/sysctl.d/60-spjalla.conf`, then `sudo sysctl --system`
 and `sudo docker compose restart web`.

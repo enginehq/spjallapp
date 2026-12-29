@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use hyper_util::client::legacy::Client;
@@ -145,23 +145,33 @@ impl Kept {
     }
 }
 
+/// How long getting one may take, and how long until another is asked for, whatever its dates say.
+/// They give only a few in a week.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
 /// Sees to it that there is always one.
 pub async fn keep(kept: Arc<Kept>, authority: Authority) {
     let mut failed = 0;
+    let mut got: Option<Instant> = None;
     loop {
-        let mut look = Duration::from_secs(60 * 60);
+        let mut look = HOUR;
         if let Err(error) = kept.write() {
             log::error!("the new certificate is in use, but cannot be written: {error:#}");
             look = Duration::from_secs(60);
         }
-        let wait = kept.wait();
+        let mut wait = kept.wait();
+        if let Some(got) = got {
+            wait = wait.max(HOUR.saturating_sub(got.elapsed()));
+        }
         if !wait.is_zero() {
             // By the clock of the machine, which may be set or have slept.
             tokio::time::sleep(wait.min(look)).await;
             continue;
         }
-        match get(&kept, &authority).await {
-            Ok(()) => failed = 0,
+        let one = tokio::time::timeout(PATIENCE, get(&kept, &authority)).await;
+        match one.unwrap_or_else(|_| Err(anyhow::anyhow!("it takes too long"))) {
+            Ok(()) => (failed, got) = (0, Some(Instant::now())),
             Err(error) => {
                 let again = AGAIN[failed.min(AGAIN.len() - 1)];
                 failed += 1;

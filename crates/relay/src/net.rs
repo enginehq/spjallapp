@@ -20,6 +20,10 @@ pub type PeerId = u64;
 
 /// Larger than anything that WebRTC sends.
 const PACKET: usize = 2048;
+/// How many people may be at one address, or say so.
+const AT_ONE_PLACE: usize = 4;
+/// How long somebody who connects with TCP has for showing that they are in a call.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// At 1200 bytes and 30 Mbit/s, what comes in 300 ms.
 const WAITING: usize = 1024;
 
@@ -69,7 +73,9 @@ pub struct Net {
     /// By the name that their first packet has in it, which they were told over the web.
     names: RwLock<HashMap<String, Route>>,
     /// By where they were seen, once a packet from there was signed as it should be.
-    paths: RwLock<HashMap<Path, Route>>,
+    /// Somebody can say that they are where somebody else is. Both get what comes from there then,
+    /// and can only read what is theirs.
+    paths: RwLock<HashMap<Path, Vec<Route>>>,
     lines: RwLock<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>,
 }
 
@@ -128,13 +134,23 @@ impl Net {
     }
 
     pub fn path(&self, path: Path, room: &mpsc::Sender<Arrived>, peer: PeerId) {
-        self.paths.write().unwrap().insert(path, Route { room: room.clone(), peer });
+        let there = |routes: &Vec<Route>| routes.iter().any(|route| route.peer == peer);
+        if self.paths.read().unwrap().get(&path).is_some_and(there) {
+            return;
+        }
+        let mut paths = self.paths.write().unwrap();
+        let routes = paths.entry(path).or_default();
+        if routes.len() >= AT_ONE_PLACE {
+            routes.remove(0);
+        }
+        routes.push(Route { room: room.clone(), peer });
     }
 
-    /// Unless somebody else has it by now.
     pub fn forget_path(&self, path: Path, peer: PeerId) {
         let mut paths = self.paths.write().unwrap();
-        if paths.get(&path).is_some_and(|route| route.peer == peer) {
+        let Some(routes) = paths.get_mut(&path) else { return };
+        routes.retain(|route| route.peer != peer);
+        if routes.is_empty() {
             paths.remove(&path);
         }
     }
@@ -183,15 +199,16 @@ impl Net {
         }
     }
 
-    /// Whether it was from anybody.
-    fn arrived(&self, path: Path, data: &[u8]) -> bool {
-        let route = match stun_name(data) {
-            Some(name) => self.names.read().unwrap().get(name).cloned(),
-            None => self.paths.read().unwrap().get(&path).cloned(),
+    fn arrived(&self, path: Path, data: &[u8]) {
+        let at = Instant::now();
+        let pass = |route: &Route| {
+            // A room that is behind loses packets here instead of getting further behind.
+            let _ = route.room.try_send(Arrived { peer: route.peer, path, at, data: data.into() });
         };
-        let Some(Route { room, peer }) = route else { return false };
-        // A room that is behind loses packets here instead of getting further behind.
-        room.try_send(Arrived { peer, path, at: Instant::now(), data: data.to_vec() }).is_ok()
+        match stun_name(data) {
+            Some(name) => self.names.read().unwrap().get(name).into_iter().for_each(pass),
+            None => self.paths.read().unwrap().get(&path).into_iter().flatten().for_each(pass),
+        }
     }
 
     /// Voice and video over TCP (RFC 4571), from a connection that began like it.
@@ -201,7 +218,7 @@ impl Net {
     {
         let path = Path { tcp: true, address };
         let (mut from, mut to) = tokio::io::split(stream);
-        let first = tokio::time::timeout(Duration::from_secs(10), frame(&mut from)).await;
+        let first = tokio::time::timeout(PATIENCE, frame(&mut from)).await;
         let Ok(Ok(first)) = first else { return };
         // It says whose it is before anything is kept for it.
         let known =
@@ -212,11 +229,17 @@ impl Net {
         let (line, mut outgoing) = mpsc::channel::<Vec<u8>>(WAITING);
         self.lines.write().unwrap().insert(address, line);
         self.arrived(path, &first);
+        let start = Instant::now();
         let reading = async {
             // Everybody says something every few seconds.
             while let Ok(Ok(data)) =
                 tokio::time::timeout(Duration::from_secs(30), frame(&mut from)).await
             {
+                // Not after whoever it was left, nor for somebody who only knows a name.
+                let known = self.paths.read().unwrap().contains_key(&path);
+                if !known && start.elapsed() > PATIENCE {
+                    break;
+                }
                 self.arrived(path, &data);
             }
         };
@@ -274,6 +297,11 @@ async fn frame(from: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Whether somebody shows with it that they are where it comes from.
+pub fn is_stun(data: &[u8]) -> bool {
+    stun_name(data).is_some()
+}
+
 /// Of a STUN request, the part of its user name that we gave out.
 fn stun_name(data: &[u8]) -> Option<&str> {
     const MAGIC: [u8; 4] = 0x2112_A442_u32.to_be_bytes();
@@ -308,6 +336,29 @@ mod tests {
             data.resize(data.len().next_multiple_of(4), 0);
         }
         data
+    }
+
+    #[tokio::test]
+    async fn nobody_takes_the_place_of_somebody_else() {
+        let ip = Reached::Ip([127, 0, 0, 1].into());
+        let net = Net::new(&["127.0.0.1:0".parse().unwrap()], &[ip], None).unwrap();
+        let path = Path { tcp: false, address: "198.51.100.1:5".parse().unwrap() };
+        let (room, mut arrived) = mpsc::channel::<Arrived>(99);
+        let mut who = || {
+            net.arrived(path, &[0x80; 40]);
+            std::iter::from_fn(|| arrived.try_recv().ok()).map(|one| one.peer).collect::<Vec<_>>()
+        };
+        net.path(path, &room, 1);
+        net.path(path, &room, 2);
+        net.path(path, &room, 1);
+        assert_eq!(who(), [1, 2]);
+        (3..20).for_each(|peer| net.path(path, &room, peer));
+        assert_eq!(who().len(), AT_ONE_PLACE);
+        // They say something every few seconds.
+        net.path(path, &room, 1);
+        assert!(who().contains(&1));
+        (1..20).for_each(|peer| net.forget_path(path, peer));
+        assert!(who().is_empty() && net.paths.read().unwrap().is_empty());
     }
 
     #[test]

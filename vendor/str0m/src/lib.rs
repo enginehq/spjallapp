@@ -858,6 +858,16 @@ use crate::poll::Readiness;
 mod session;
 use session::Session;
 
+/// A name and a password for finding a way, from the randomness of the system. Those that the `is`
+/// crate makes come from a generator that can be calculated from other numbers that it gave out.
+fn ice_creds() -> IceCreds {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = [0; 40];
+    getrandom::fill(&mut bytes).expect("the system has randomness");
+    let mut letters = bytes.map(|byte| LETTERS[byte as usize % 64] as char).into_iter();
+    IceCreds { ufrag: letters.by_ref().take(16).collect(), pass: letters.collect() }
+}
+
 pub mod stats;
 
 use stats::{CandidatePairStats, CandidateStats, MediaEgressStats, MediaIngressStats};
@@ -1249,7 +1259,7 @@ impl Rtc {
         // Capture before any partial moves of `config` below.
         let mtu = config.mtu.clone();
 
-        let local_creds = config.local_ice_credentials.unwrap_or_else(IceCreds::new);
+        let local_creds = config.local_ice_credentials.unwrap_or_else(ice_creds);
         let mut ice = IceAgent::with_hmac(local_creds, crypto_provider.sha1_hmac_provider);
         if config.ice_lite {
             ice.set_ice_lite(config.ice_lite);

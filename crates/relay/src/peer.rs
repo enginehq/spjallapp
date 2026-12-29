@@ -1,7 +1,8 @@
 //! One person in a call: their connection, what they are sent, and what it is sent in.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
@@ -16,7 +17,8 @@ use str0m::{Event, Input, Output, Rtc};
 use tokio::sync::mpsc;
 
 use crate::forward::{Forward, Packet};
-use crate::net::{Arrived, Net, Path, PeerId};
+use crate::limits::Pace;
+use crate::net::{self, Arrived, Net, Path, PeerId};
 use crate::proto::{
     MediaSectionsRequirement, ParticipantInfo, Permission, Response, SessionDescription,
     SignalResponse, Source, State,
@@ -30,8 +32,59 @@ const FIRST_GUESS: Bitrate = Bitrate::mbps(5);
 /// A web connection. Somebody whose connection breaks comes back with another one.
 pub struct Signal {
     pub id: u64,
-    pub to: mpsc::Sender<Vec<u8>>,
+    to: mpsc::Sender<Vec<u8>>,
+    /// Bytes.
+    waiting: Arc<AtomicUsize>,
 }
+
+/// The other end of it.
+pub struct Messages {
+    from: mpsc::Receiver<Vec<u8>>,
+    waiting: Arc<AtomicUsize>,
+    last: usize,
+}
+
+/// Messages that wait for somebody whose line is slow, and all of them together.
+const MESSAGES: usize = 512;
+const BYTES: usize = 2 << 20;
+
+impl Signal {
+    pub fn new(id: u64) -> (Self, Messages) {
+        let (to, from) = mpsc::channel(MESSAGES);
+        let waiting = Arc::new(AtomicUsize::new(0));
+        (Self { id, to, waiting: waiting.clone() }, Messages { from, waiting, last: 0 })
+    }
+
+    /// Whether they are there and not too far behind.
+    pub fn say(&self, message: Vec<u8>) -> bool {
+        let length = message.len();
+        let before = self.waiting.load(Relaxed);
+        // One that is large by itself is not their fault.
+        if before > 0 && before + length > BYTES {
+            return false;
+        }
+        self.waiting.fetch_add(length, Relaxed);
+        self.to.try_send(message).is_ok()
+    }
+}
+
+impl Messages {
+    /// The one before counts until it is sent, which is when somebody wants the next.
+    pub async fn next(&mut self) -> Option<Vec<u8>> {
+        self.waiting.fetch_sub(std::mem::take(&mut self.last), Relaxed);
+        let message = self.from.recv().await?;
+        self.last = message.len();
+        Some(message)
+    }
+}
+
+/// New addresses that somebody may turn up from at once, how often from then on, and how many until
+/// their client begins anew with finding a way. A computer has a few networks, a phone changes
+/// between two. Every one is looked at with each packet, and all of them are kept.
+const PLACES: (u32, Duration) = (32, Duration::from_secs(1));
+const PLACES_IN_ALL: usize = 128;
+/// When a client begins anew, a place that nothing came from for that long is forgotten.
+const PLACE_LASTS: Duration = Duration::from_secs(10);
 
 pub struct Peer {
     pub id: PeerId,
@@ -66,8 +119,11 @@ pub struct Peer {
     pub rtc: Rtc,
     /// When it has something to do by itself.
     pub wake: Instant,
-    names: Vec<String>,
-    paths: HashSet<Path>,
+    /// What their packets say who they are for.
+    name: Option<String>,
+    /// Where they were seen, and when last.
+    paths: HashMap<Path, Instant>,
+    places: Pace,
     net: Arc<Net>,
     packets: mpsc::Sender<Arrived>,
 }
@@ -206,8 +262,9 @@ impl Peer {
             clock: None,
             rtc,
             wake: now,
-            names: Vec::new(),
-            paths: HashSet::new(),
+            name: None,
+            paths: HashMap::new(),
+            places: Pace::new(PLACES.0, PLACES.1, now),
             net,
             packets,
         }
@@ -267,8 +324,7 @@ impl Peer {
 
     pub fn tell(&mut self, message: Response) {
         let Some(signal) = &self.signal else { return };
-        let message = SignalResponse { message: Some(message) }.encode_to_vec();
-        if signal.to.try_send(message).is_err() {
+        if !signal.say(SignalResponse { message: Some(message) }.encode_to_vec()) {
             // Far behind, or gone. They can come back and are told everything again.
             self.signal = None;
             self.silent = Some(Instant::now());
@@ -316,9 +372,14 @@ impl Peer {
             SdpOffer::from_sdp_string(&sdp::readable(&offer.sdp)).context("reading an offer")?;
         let answer = self.rtc.sdp_api().accept_offer(theirs).context("an offer")?;
         let name = self.rtc.direct_api().local_ice_credentials().ufrag;
-        if !self.names.contains(&name) {
+        if self.name.as_ref() != Some(&name) {
             self.net.name(&name, &self.packets, self.id);
-            self.names.push(name);
+            // Their client begins anew. What still comes by the old name is not accepted any more,
+            // but voices and pictures come the old way until there is a new one.
+            if let Some(old) = self.name.replace(name) {
+                self.net.forget_name(&old);
+            }
+            self.forget_paths(PLACE_LASTS);
         }
 
         let filled: Vec<_> = self
@@ -434,13 +495,20 @@ impl Peer {
         if !self.rtc.accepts(&input) {
             return false;
         }
+        // Its signature was right, or it would not have been accepted.
+        if !self.paths.contains_key(&packet.path)
+            && (self.paths.len() >= PLACES_IN_ALL || !self.places.takes(packet.at))
+        {
+            return false;
+        }
+        self.paths.insert(packet.path, packet.at);
+        // Every time, as somebody else may have said that they are there.
+        if net::is_stun(&packet.data) {
+            self.net.path(packet.path, &self.packets, self.id);
+        }
         self.heard = packet.at;
         if self.rtc.handle_input(input).is_err() {
             self.rtc.disconnect();
-        }
-        // Its signature was right, or it would not have been accepted.
-        if self.paths.insert(packet.path) {
-            self.net.path(packet.path, &self.packets, self.id);
         }
         true
     }
@@ -562,12 +630,28 @@ impl Peer {
 
     /// Everything that finds them, so that nothing does.
     pub fn forget(&mut self) {
-        for name in self.names.drain(..) {
+        if let Some(name) = self.name.take() {
             self.net.forget_name(&name);
         }
-        for path in self.paths.drain() {
-            self.net.forget_path(path, self.id);
-        }
+        self.forget_paths(Duration::ZERO);
+    }
+
+    /// Those that nothing came from for so long.
+    fn forget_paths(&mut self, quiet: Duration) {
+        let now = Instant::now();
+        self.paths.retain(|path, last| {
+            let stays = now.saturating_duration_since(*last) < quiet;
+            if !stays {
+                self.net.forget_path(*path, self.id);
+            }
+            stays
+        });
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        self.forget();
     }
 }
 
@@ -575,6 +659,19 @@ impl Peer {
 mod tests {
     use super::*;
     use str0m::media::{Direction, MediaKind};
+
+    #[tokio::test]
+    async fn whoever_does_not_listen_is_let_go() {
+        let (signal, mut messages) = Signal::new(1);
+        let say = |length| signal.say(vec![0; length]);
+        assert!(say(BYTES + 1), "one that is large by itself");
+        assert!(!say(1));
+        assert_eq!(messages.next().await.map(|message| message.len()), Some(BYTES + 1));
+        assert!(!say(1), "it counts until it is sent");
+        // They want the next one, which is not there yet.
+        assert!(tokio::time::timeout(Duration::ZERO, messages.next()).await.is_err());
+        assert!(say(BYTES / 2) && say(BYTES / 2) && !say(1));
+    }
 
     #[test]
     fn something_else_in_a_section_is_a_stream_that_is_found() {

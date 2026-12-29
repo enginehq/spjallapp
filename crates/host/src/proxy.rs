@@ -1,6 +1,7 @@
 //! Who gets what is asked over the web.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Router;
@@ -14,6 +15,9 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use std::time::Duration;
 use tower::ServiceExt;
+
+use crate::patient::Sent;
+use crate::places::Places;
 
 /// These are about one connection, and there are two of them here.
 const ONE_CONNECTION: [HeaderName; 7] = [
@@ -35,6 +39,16 @@ const OURS: [&str; 6] = [
     "x-real-ip",
 ];
 
+/// Questions to the servers behind this that are not answered yet, and those of one address. An app
+/// always has one open, which waits for messages.
+const QUESTIONS: (usize, usize) = (4096, 512);
+/// How long there may be nothing more of what somebody sends.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// And of what one of our servers answers.
+const WAITS: Duration = Duration::from_secs(5 * 60);
+/// Of the chat server, what is only for other chat servers. It has nothing to do with any.
+const FOR_SERVERS: [&str; 2] = ["/_matrix/federation/", "/_matrix/key/"];
+
 pub struct Ways {
     /// What everybody calls this server.
     pub host: String,
@@ -47,6 +61,7 @@ pub struct Proxy {
     ways: Ways,
     host: HeaderValue,
     client: Client<HttpConnector, Body>,
+    questions: Arc<Places>,
 }
 
 impl Proxy {
@@ -58,7 +73,8 @@ impl Proxy {
             .pool_timer(TokioTimer::new())
             .pool_idle_timeout(Duration::from_secs(20))
             .build(connector);
-        Ok(Self { host: HeaderValue::from_str(&ways.host)?, ways, client })
+        let questions = Places::new(QUESTIONS.0, QUESTIONS.1);
+        Ok(Self { host: HeaderValue::from_str(&ways.host)?, ways, client, questions })
     }
 
     pub async fn answer(&self, from: SocketAddr, mut request: Request<Body>) -> Response {
@@ -81,6 +97,9 @@ impl Proxy {
             answer.headers_mut().insert(header::STRICT_TRANSPORT_SECURITY, year);
             return answer;
         }
+        if FOR_SERVERS.iter().any(|start| path.starts_with(start)) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         if path.starts_with("/_matrix/") || path.starts_with("/.well-known/matrix/") {
             return self.pass(&self.ways.chat, from, request).await;
         }
@@ -88,6 +107,9 @@ impl Proxy {
     }
 
     async fn pass(&self, to: &Uri, from: SocketAddr, mut request: Request<Body>) -> Response {
+        let Some(place) = self.questions.take(from.ip()) else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
         let mut there = to.clone().into_parts();
         there.path_and_query =
             request.uri().path_and_query().cloned().or(Some(PathAndQuery::from_static("/")));
@@ -105,11 +127,13 @@ impl Proxy {
         headers.insert("x-forwarded-for", ip.expect("an address has only plain letters"));
         headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
         headers.insert(header::HOST, self.host.clone());
+        let request = request.map(|body| Body::new(Sent::new(body, PATIENCE, None)));
         match self.client.request(request).await {
             Ok(mut answer) => {
                 only_for_both(answer.headers_mut());
                 *answer.version_mut() = Version::HTTP_11;
-                answer.map(Body::new)
+                // It counts until they have all of it.
+                answer.map(|body| Body::new(Sent::new(Body::new(body), WAITS, Some(place))))
             }
             Err(error) => {
                 // Not the address that was asked for: that of a call is half of what it takes to

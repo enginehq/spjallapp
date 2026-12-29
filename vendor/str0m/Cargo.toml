@@ -1,8 +1,13 @@
-# str0m 0.26.0 with one change, in src/streams/register_nack.rs: it remembers 1000 packets that did
+# str0m 0.26.0 with two changes.
+#
+# In src/lib.rs, ice_creds: passwords for finding a way come from the randomness of the system.
+#
+# In src/streams/register_nack.rs: it remembers 1000 packets that did
 # not come instead of 100; clients remember that many too. A sharp screen is 600 packets in a second. When
 # one was lost, and lost again when it was sent again, str0m had already forgotten it, and the
 # picture stood still for three seconds. Its own tests and examples are left out.
-# Drop this with the next version after 0.26.0: it can be told how many (algesten/str0m, 1178).
+# The next version after 0.26.0 can be told how many (algesten/str0m, 1178). For the passwords there is
+# RtcConfig::set_local_ice_credentials, but nothing yet for when a client begins anew.
 
 [package]
 edition = "2024"
@@ -91,6 +96,9 @@ optional = true
 
 [dependencies.fastrand]
 version = "2.0.1"
+
+[dependencies.getrandom]
+version = "0.3"
 
 [dependencies.is]
 version = "0.12.1"

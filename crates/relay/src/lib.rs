@@ -6,6 +6,9 @@
 //! either server.
 
 mod forward;
+#[cfg(test)]
+mod hostile;
+mod limits;
 mod net;
 mod peer;
 mod proto;
@@ -28,7 +31,7 @@ use tokio::sync::mpsc;
 
 use net::Net;
 pub use net::Reached;
-use room::{Ask, RoomHandle};
+use room::{Ask, Order, RoomHandle};
 use token::{Claims, Key};
 
 #[derive(Clone, Deserialize)]
@@ -97,38 +100,66 @@ pub(crate) struct Shared {
     auto_create: bool,
     before_first: Duration,
     after_last: Duration,
-    events: Option<mpsc::UnboundedSender<String>>,
+    events: Option<mpsc::Sender<String>>,
 }
+
+/// What waits for the chat server to hear of it.
+const EVENTS: usize = 4096;
 
 impl Shared {
     fn room(&self, name: &str) -> Option<RoomHandle> {
         self.rooms.lock().unwrap().get(name).cloned()
     }
 
+    /// Whether they were put out of a room after they got the permission for it. Times are in whole
+    /// seconds: one of the same second does not count any more.
+    fn is_put_out(&self, claims: &Claims) -> bool {
+        let who = (claims.video.room.clone(), claims.sub.clone());
+        let since = self.put_out.lock().unwrap().get(&who).copied();
+        since.is_some_and(|since| claims.since().is_none_or(|given| given <= since))
+    }
+
+    /// Permissions for them count again when they were given after `since`.
+    fn put_out(&self, room: &str, who: &str, since: u64) {
+        let now = token::now();
+        let mut put_out = self.put_out.lock().unwrap();
+        // No permission is good for longer than that.
+        put_out.retain(|_, since| now.saturating_sub(*since) < 2 * 60 * 60);
+        let there = put_out.entry((room.into(), who.into())).or_insert(since);
+        *there = since.max(*there);
+    }
+
     /// Takes a room away that is over. Not when somebody just asked it for something.
-    fn end(&self, name: &str, sid: &str, asked: &mut mpsc::UnboundedReceiver<Ask>) -> bool {
+    fn end(
+        &self,
+        name: &str,
+        sid: &str,
+        asked: &mut mpsc::Receiver<Ask>,
+        ordered: &mut mpsc::UnboundedReceiver<Order>,
+    ) -> bool {
         let mut rooms = self.rooms.lock().unwrap();
-        if !asked.is_empty() {
+        if !asked.is_empty() || !ordered.is_empty() {
             return false;
         }
         if rooms.get(name).is_some_and(|room| room.sid == sid) {
             rooms.remove(name);
         }
         asked.close();
+        ordered.close();
         true
     }
 
     fn happened(&self, room: &str, who: &str, what: &str) {
         let Some(events) = &self.events else { return };
-        let _ = events.send(
-            json!({
-                "event": what,
-                "room": { "name": room },
-                "participant": { "identity": who },
-                "createdAt": token::now().to_string(),
-            })
-            .to_string(),
-        );
+        let event = json!({
+            "event": what,
+            "room": { "name": room },
+            "participant": { "identity": who },
+            "createdAt": token::now().to_string(),
+        });
+        if events.try_send(event.to_string()).is_err() {
+            log::error!("the chat server is too far behind to be told who is in a call");
+        }
     }
 }
 
@@ -145,7 +176,7 @@ impl Relay {
         let net = Arc::new(Net::new(&settings.media, &settings.addresses, settings.media_tcp)?);
         let mut tasks = tokio::task::JoinSet::new();
         let events = settings.tell.clone().map(|url| {
-            let (events, happened) = mpsc::unbounded_channel();
+            let (events, happened) = mpsc::channel(EVENTS);
             tasks.spawn(tell(url, key.clone(), happened));
             events
         });
@@ -219,7 +250,7 @@ impl Relay {
 }
 
 /// Tells the chat server who comes and goes, one after the other and in order.
-async fn tell(url: String, key: Key, mut happened: mpsc::UnboundedReceiver<String>) {
+async fn tell(url: String, key: Key, mut happened: mpsc::Receiver<String>) {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
