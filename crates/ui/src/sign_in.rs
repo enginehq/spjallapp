@@ -60,7 +60,11 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
             .autocapitalize(rune::Autocapitalize::None)
             .spellcheck(false)
     };
-    let server = field(w.server, &sign.server, |s| &mut s.sign.server).placeholder("example.org");
+    let mut server =
+        field(w.server, &sign.server, |s| &mut s.sign.server).placeholder("example.org");
+    if let Some(paste) = look.paste(&sign.server, |s| &mut s.sign.server).filter(|_| !busy) {
+        server = server.trailing(paste);
+    }
     let name =
         field(w.user_name, &sign.name, |s| &mut s.sign.name).autofill(rune::Autofill::Username);
     let reveal = sign.reveal;
@@ -93,8 +97,11 @@ fn form(s: &Window, look: &Look, busy: bool, why: Option<&str>) -> El {
         .child(look.labelled(w.user_name, name.build(k).key("name")))
         .child(look.labelled(w.password, password.build(k).key("password")));
     if sign.create {
-        let invite = field(w.invite_code, &sign.invite, |s| &mut s.sign.invite)
+        let mut invite = field(w.invite_code, &sign.invite, |s| &mut s.sign.invite)
             .description(w.invite_code_help);
+        if let Some(paste) = look.paste(&sign.invite, |s| &mut s.sign.invite).filter(|_| !busy) {
+            invite = invite.trailing(paste);
+        }
         form = form.child(
             look.labelled(w.invite_code, invite.build(k).key("invite"))
                 .child(look.small(w.invite_code_help).wrap()),

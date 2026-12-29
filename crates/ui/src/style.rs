@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cx, El, Icon, TextStyle, col, el, icon, oklch, row, text};
+use rune::{Color, Cx, El, Icon, TextEdit, TextStyle, Tx, col, el, icon, oklch, row, text};
 use rune_kit::{
     Button, ButtonMetrics, ButtonSkin, ButtonVariant, BySize, ControlSize, Dialog, FieldMetrics,
     IconButton, IconButtonMetrics, IconButtonVariant, Kit, KitCx, KitEnv, KitTheme, PaletteFocus,
@@ -187,6 +187,23 @@ impl Look {
 
     pub fn button(&self, label: &str) -> Button {
         Button::new(label).press_on_return(true)
+    }
+
+    /// For the end of a field that is mostly pasted into. With fingers the system offers to paste
+    /// only after a long hold, and an empty field gives no hint of it. Gone once there is text.
+    pub fn paste(&self, edit: &TextEdit, to: fn(&mut Window) -> &mut TextEdit) -> Option<El> {
+        (self.touch && edit.text.is_empty()).then(|| {
+            self.button(self.w.paste)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |_: &mut Window, tx: &mut Tx| {
+                    tx.read_clipboard(move |s: &mut Window, content, _| {
+                        *to(s) = TextEdit::new(content.text().trim());
+                    });
+                })
+                .build(&self.k)
+                .key("paste")
+        })
     }
 
     pub fn primary(&self, label: &str) -> Button {

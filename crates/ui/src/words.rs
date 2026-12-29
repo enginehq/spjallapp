@@ -313,6 +313,7 @@ words! {
     making_link: "Making a link…", "Bý til hlekk…";
     copy_link: "Copy link", "Afrita hlekk";
     join_own: "Go into the call", "Fara í símtalið";
+    paste: "Paste", "Líma";
     paste_link: "Paste a link that you were sent", "Límdu inn hlekk sem þú fékkst";
     not_a_link: "This is not a whole call link.", "Þetta er ekki heill símtalshlekkur.";
     end_links: "End all my links", "Loka öllum mínum hlekkjum";

@@ -1252,6 +1252,19 @@ fn rect(app: &App, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn an_empty_field_on_a_phone_shows_how_to_paste_into_it() {
+    let mut app = phone((390.0, 844.0), [0.0; 4]);
+    app.rt.use_clipboard(&rune::clipboard::memory());
+    app.rt.update(|_, tx| tx.copy(" example.org:8450\n"));
+    app.show(View { stage: Stage::SignedOut { busy: false, why: None }, ..View::default() });
+    app.wait(0.3);
+    app.press("paste");
+    app.wait(0.3);
+    assert_eq!(app.rt.state.sign.server.text, "example.org:8450");
+    assert!(app.rt.find("paste").is_none());
+}
+
+#[test]
 fn a_chat_opens_on_a_phone_without_its_keyboard() {
     let open = |app: &mut App| {
         let id = app.rt.state.picked.clone().unwrap();

@@ -308,16 +308,18 @@ fn call_link(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     }
     let pasted = s.pasted_link();
     let wrong = pasted.is_none() && !s.form.find.text.trim().is_empty();
-    let field = TextInput::new(&s.form.find)
+    let mut field = TextInput::new(&s.form.find)
         .label(w.paste_link)
         .placeholder(w.paste_link)
         .autocorrect(false)
         .spellcheck(false)
         .autocapitalize(rune::Autocapitalize::None)
         .on_edit(|s: &mut Window| &mut s.form.find)
-        .on_submit(|s: &mut Window, _| s.join_pasted())
-        .build(k)
-        .key("paste-link");
+        .on_submit(|s: &mut Window, _| s.join_pasted());
+    if let Some(paste) = look.paste(&s.form.find, |s| &mut s.form.find) {
+        field = field.trailing(paste);
+    }
+    let field = field.build(k).key("paste-link");
     let join = look
         .button(w.join)
         .disabled(pasted.is_none())
