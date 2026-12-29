@@ -1,6 +1,7 @@
 //! The page: a handful of files, read once when the service starts.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,6 +11,8 @@ use axum::http::StatusCode;
 use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
 pub const FIRST: &str = "index.html";
@@ -25,6 +28,8 @@ struct File {
     kind: &'static str,
     tag: HeaderValue,
     bytes: Bytes,
+    /// The same, made smaller with gzip, and its own tag.
+    small: Option<(HeaderValue, Bytes)>,
 }
 
 impl Page {
@@ -42,12 +47,22 @@ impl Page {
             return (StatusCode::NOT_FOUND, self.headers.clone(), "not here").into_response();
         };
         let mut headers = self.headers.clone();
-        headers.insert(header::ETAG, file.tag.clone());
-        if asked.get(header::IF_NONE_MATCH) == Some(&file.tag) {
+        headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        let reads = asked.get(header::ACCEPT_ENCODING).and_then(|all| all.to_str().ok());
+        let reads = reads.is_some_and(|all| all.split(',').any(|one| one.trim() == "gzip"));
+        let (tag, bytes) = match file.small.as_ref().filter(|_| reads) {
+            Some((tag, bytes)) => {
+                headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                (tag, bytes)
+            }
+            None => (&file.tag, &file.bytes),
+        };
+        headers.insert(header::ETAG, tag.clone());
+        if asked.get(header::IF_NONE_MATCH) == Some(tag) {
             return (StatusCode::NOT_MODIFIED, headers).into_response();
         }
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(file.kind));
-        (headers, file.bytes.clone()).into_response()
+        (headers, bytes.clone()).into_response()
     }
 }
 
@@ -67,7 +82,14 @@ fn files(folder: &Path) -> Result<HashMap<String, File>> {
         let bytes = std::fs::read(entry.path())?;
         let hash = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes));
         let tag = HeaderValue::from_str(&format!("\"{hash}\""))?;
-        files.insert(name, File { kind, tag, bytes: bytes.into() });
+        let mut small = GzEncoder::new(Vec::new(), Compression::best());
+        small.write_all(&bytes)?;
+        let small = small.finish()?;
+        let small = match small.len() < bytes.len() {
+            true => Some((HeaderValue::from_str(&format!("\"{hash}-gzip\""))?, small.into())),
+            false => None,
+        };
+        files.insert(name, File { kind, tag, bytes: bytes.into(), small });
     }
     // Better now than when somebody opens a link.
     for name in NEEDED {

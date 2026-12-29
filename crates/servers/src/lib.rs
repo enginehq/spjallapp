@@ -1,7 +1,9 @@
 //! The servers Spjalla needs, on this machine and only for this machine: a
-//! Matrix server (Tuwunel), a call server (LiveKit) and the one for call
-//! links. For tests, and for trying things. What they keep is gone when they
-//! stop.
+//! Matrix server (Tuwunel), our call server and the one for call links. For
+//! tests, and for trying things. What they keep is gone when they stop.
+//!
+//! With `SPJALLA_CALLS=livekit` the call server is LiveKit's, to see whether
+//! something is the fault of ours.
 
 use anyhow::{Context, Result, bail};
 use spjalla_guests::{Guests, Limits, Settings};
@@ -9,12 +11,13 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// What an account on [`Servers`] is made with.
 pub const INVITE: &str = "only-for-tests";
-const CALLS: &str = "livekit-server";
+const LIVEKIT: &str = "livekit-server";
 const NAME: &str = "spjalla.test";
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -28,7 +31,7 @@ pub struct Servers {
     pub links: String,
     chat_port: u16,
     chat_process: Option<Child>,
-    calls_process: Option<Child>,
+    call_server: CallServer,
     guests: Option<Guests>,
     guests_settings: Settings,
     folder: TempDir,
@@ -41,11 +44,6 @@ impl Servers {
             eprintln!("skipped: there is no Matrix server; scripts/get-server.sh makes one");
             return Ok(None);
         };
-        let calls = Command::new(CALLS).arg("--version").stdout(Stdio::null()).status();
-        if calls.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
-            eprintln!("skipped: there is no {CALLS}; brew install livekit");
-            return Ok(None);
-        }
         // The servers only take ports by number. Between finding a free one and a
         // server having it, nobody else who starts servers here may look for one.
         let turn = std::fs::File::create(std::env::temp_dir().join("spjalla-servers.lock"))?;
@@ -63,26 +61,18 @@ impl Servers {
 
     fn start_all(program: &Path) -> Result<Self> {
         let folder = tempfile::Builder::new().prefix("spjalla-").tempdir()?;
-        let (chat_port, calls_port, media_port) = (free_tcp()?, free_tcp()?, free_udp()?);
+        let chat_port = free_tcp()?;
+        let livekit = std::env::var_os("SPJALLA_CALLS").is_some_and(|which| which == "livekit");
+        let (call_server, calls_port) = match livekit {
+            true => CallServer::livekit(folder.path(), chat_port)?,
+            false => CallServer::ours(chat_port)?,
+        };
         let calls = format!("ws://127.0.0.1:{calls_port}");
-        let log = |name: &str| std::fs::File::create(folder.path().join(name));
 
         std::fs::write(
             folder.path().join("tuwunel.toml"),
             chat_settings(folder.path(), chat_port, &calls),
         )?;
-        std::fs::write(
-            folder.path().join("livekit.yaml"),
-            calls_settings(calls_port, media_port, chat_port),
-        )?;
-        let calls_process = Command::new(CALLS)
-            .arg("--config")
-            .arg(folder.path().join("livekit.yaml"))
-            .stdout(log("livekit.log")?)
-            .stderr(log("livekit.err")?)
-            .stdin(Stdio::null())
-            .spawn()
-            .context("starting livekit-server (brew install livekit)")?;
         let chat = format!("http://127.0.0.1:{chat_port}");
         let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
         let guests_settings = Settings {
@@ -105,16 +95,12 @@ impl Servers {
             links: String::new(),
             chat_port,
             chat_process: None,
-            calls_process: Some(calls_process),
+            call_server,
             guests: None,
             guests_settings,
             folder,
         };
         servers.start_chat_with(program)?;
-        if let Err(error) = is_up(&mut servers.calls_process, calls_port, "/") {
-            let said = std::fs::read_to_string(servers.folder.path().join("livekit.err"));
-            bail!("livekit-server: {error:#}:\n{}", said.unwrap_or_default());
-        }
         servers.start_links()?;
         Ok(servers)
     }
@@ -132,6 +118,16 @@ impl Servers {
         self.links = format!("http://{}", guests.address);
         self.guests = Some(guests);
         Ok(())
+    }
+
+    /// The call server does not get to anything for a while, as on a machine that has too much to
+    /// do. What is sent to it waits.
+    pub fn pause_calls(&mut self) {
+        self.call_server.pause(true);
+    }
+
+    pub fn resume_calls(&mut self) {
+        self.call_server.pause(false);
     }
 
     /// The Matrix server goes away, as when the network is gone.
@@ -179,7 +175,117 @@ impl Servers {
 impl Drop for Servers {
     fn drop(&mut self) {
         end(&mut self.chat_process);
-        end(&mut self.calls_process);
+    }
+}
+
+enum CallServer {
+    Ours {
+        /// Runs it, on a thread of its own. It ends when `stop` is gone.
+        runtime: tokio::runtime::Handle,
+        stop: Option<tokio::sync::oneshot::Sender<()>>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        paused: Option<mpsc::Sender<()>>,
+    },
+    LiveKit(Option<Child>),
+}
+
+impl CallServer {
+    /// With the port of its web part.
+    fn ours(chat: u16) -> Result<(Self, u16)> {
+        let here = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let settings = spjalla_relay::Settings {
+            listen: here(0),
+            media: vec![here(0)],
+            addresses: vec![spjalla_relay::Reached::Ip(here(0).ip())],
+            media_tcp: None,
+            media_tcp_elsewhere: false,
+            api_key: CALL_KEY.into(),
+            api_secret: CALL_SECRET.into(),
+            tell: Some(format!("http://127.0.0.1:{chat}/_tuwunel/livekit/webhook")),
+            // As in server/host: the chat server and the one for call links make the rooms.
+            auto_create: false,
+            before_first: 300,
+            after_last: 120,
+        };
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (tell, started) = mpsc::channel();
+        // All of it over there, as whoever starts this may be in a runtime already.
+        let thread = std::thread::Builder::new().name("calls".into()).spawn(move || {
+            let start = || -> Result<_> {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+                let relay = runtime.block_on(spjalla_relay::Relay::start(settings))?;
+                Ok((runtime, relay))
+            };
+            match start() {
+                Ok((runtime, relay)) => {
+                    let _ = tell.send(Ok((runtime.handle().clone(), relay.address.port())));
+                    let _ = runtime.block_on(stopped);
+                    drop(relay);
+                    runtime.shutdown_timeout(Duration::from_millis(100));
+                }
+                Err(error) => drop(tell.send(Err(error))),
+            }
+        })?;
+        let (runtime, port) = started.recv()??;
+        let ours = Self::Ours { runtime, stop: Some(stop), thread: Some(thread), paused: None };
+        Ok((ours, port))
+    }
+
+    fn livekit(folder: &Path, chat: u16) -> Result<(Self, u16)> {
+        let (port, media) = (free_tcp()?, free_udp()?);
+        let log = |name: &str| std::fs::File::create(folder.join(name));
+        std::fs::write(folder.join("livekit.yaml"), livekit_settings(port, media, chat))?;
+        let mut process = Some(
+            Command::new(LIVEKIT)
+                .arg("--config")
+                .arg(folder.join("livekit.yaml"))
+                .stdout(log("livekit.log")?)
+                .stderr(log("livekit.err")?)
+                .stdin(Stdio::null())
+                .spawn()
+                .context("starting livekit-server (brew install livekit)")?,
+        );
+        let up = is_up(&mut process, port, "/");
+        // From here on it is ended with it.
+        let livekit = Self::LiveKit(process);
+        up.map_err(|error| {
+            let said = std::fs::read_to_string(folder.join("livekit.err")).unwrap_or_default();
+            anyhow::anyhow!("livekit-server: {error:#}:\n{said}")
+        })?;
+        Ok((livekit, port))
+    }
+
+    fn pause(&mut self, pause: bool) {
+        match self {
+            Self::Ours { runtime, paused, .. } => {
+                *paused = pause.then(|| {
+                    let (go_on, wait) = mpsc::channel();
+                    // Holds up the only thread that it has.
+                    runtime.spawn(async move { wait.recv() });
+                    go_on
+                });
+            }
+            Self::LiveKit(process) => {
+                let signal = if pause { "-STOP" } else { "-CONT" };
+                let process = process.as_ref().map(|process| process.id().to_string());
+                let _ = Command::new("kill").arg(signal).args(process).status();
+            }
+        }
+    }
+}
+
+impl Drop for CallServer {
+    fn drop(&mut self) {
+        match self {
+            Self::Ours { stop, thread, paused, .. } => {
+                paused.take();
+                stop.take();
+                if let Some(thread) = thread.take() {
+                    let _ = thread.join();
+                }
+            }
+            Self::LiveKit(process) => end(process),
+        }
     }
 }
 
@@ -276,7 +382,7 @@ filter = "warn"
     )
 }
 
-fn calls_settings(port: u16, media: u16, chat: u16) -> String {
+fn livekit_settings(port: u16, media: u16, chat: u16) -> String {
     format!(
         r#"port: {port}
 bind_addresses: ["127.0.0.1"]

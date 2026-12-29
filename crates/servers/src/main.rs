@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 
 fn main() -> Result<()> {
     let servers = spjalla_servers::Servers::start()?
-        .context("there is no server yet: scripts/get-server.sh and `brew install livekit`")?;
+        .context("there is no chat server yet: scripts/get-server.sh")?;
     println!("{}", servers.chat);
     println!("invite code: {}", spjalla_servers::INVITE);
     println!("call links: {}", servers.links);

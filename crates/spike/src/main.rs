@@ -1,6 +1,6 @@
 //! Phase 0: a Rune window with an end-to-end encrypted call in it.
 //!
-//! Start `livekit-server --config server/this-machine.yaml`, run this twice, and give the second
+//! Start `spjalla-relay server/this-machine.toml`, run this twice, and give the second
 //! one what "Copy invite" of the first one copied.
 
 mod backend;
@@ -36,7 +36,7 @@ pub struct Args {
     /// Takes a picture with each way of using the camera, into this folder, and quits.
     #[arg(long, value_name = "FOLDER")]
     pub camera_test: Option<std::path::PathBuf>,
-    // Of `server/this-machine.yaml`; everyone has them.
+    // Of `server/this-machine.toml`; everyone has them.
     #[arg(long, default_value = "devkey")]
     pub api_key: String,
     #[arg(long, default_value = "only-for-a-server-on-this-machine")]

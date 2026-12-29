@@ -5,8 +5,8 @@ yourself. Early: it works on a Mac, has been tried in an iPhone simulator and an
 and is not for messages that matter yet.
 
 Chats are [Matrix](https://matrix.org), so the encryption is Matrix's own and not something made up
-here. Calls are MatrixRTC with [LiveKit](https://livekit.io). The windows are drawn with
-[Rune](https://github.com/anomalyco/rune).
+here. Calls are MatrixRTC, with [LiveKit](https://livekit.io)'s client and a server of our own. The
+windows are drawn with [Rune](https://github.com/anomalyco/rune).
 
 - `crates/app`: the app, all of the below put together, with the system's notices. The library
   `spjalla_app` is the same for all systems; `crates/android` is what Android starts it with.
@@ -15,8 +15,13 @@ here. Calls are MatrixRTC with [LiveKit](https://livekit.io). The windows are dr
 - `crates/chat`: accounts, chats, devices and the checking of who is who.
 - `crates/meet`: calls in chats: who is in one, ringing and keys.
 - `crates/call`: one call: capturing, sending, receiving.
+- `crates/relay`: the call server, which passes on the encrypted voice, video and screens of everybody
+  in a call. It speaks the part of LiveKit's language that our app and page use, so both work with
+  LiveKit's server as well.
 - `crates/guests`: the service behind links to calls, which people without an account open in a
   browser. `web`: the page they get.
+- `crates/host`: those two and the way in from the web with its certificate, as one program for a
+  server.
 - `crates/servers`: all servers on one machine, for tests and for trying it.
 - `crates/bench`, `crates/spike`: measures a shared screen over made-up bad networks, and a bare
   window around a call. `compare/iroh-live` measures iroh-live the same way, in its own workspace.
@@ -43,10 +48,13 @@ here. Calls are MatrixRTC with [LiveKit](https://livekit.io). The windows are dr
   what somebody says about being in a call no longer stays unread when their device was not known
   yet. In the second, whoever has two devices can be asked to compare pictures, also when the asking
   comes before the device is known. Nothing that encrypts is touched; `Cargo.toml` says more.
+- `vendor/str0m-rust-crypto`: part of str0m, the WebRTC in our call server. It makes the certificate of
+  a connection itself, instead of with a large library in C.
+- `vendor/str0m`: str0m 0.26.0 itself, with one number changed. It forgot packets that were lost
+  twice, and then a shared screen stood still for three seconds.
 
 ## Try it
 
-    brew install livekit
     scripts/try.sh
 
 That opens the app twice, as Anna and as Bjorn, on servers that only this Mac can reach. macOS asks
@@ -138,17 +146,21 @@ one. It has the names of those devices and what the system calls them, and nothi
 The tests of `crates/chat` and `crates/meet` start servers of their own, and skip with a word about
 it when the servers are not installed. One of them joins a call by link with a real browser without a
 window, when Playwright's Chromium or Chrome is there. That browser cannot reach the microphone, the
-camera or the speakers.
+camera or the speakers. That `crates/host` gets a certificate is only tested with Let's Encrypt's own
+test server: `crates/host/tests/host.rs` says how. With `SPJALLA_CALLS=livekit` LiveKit's call server
+is used instead of ours, to see which of the two a mistake is in.
 
 ## Measure it
 
     cargo build --release
     RUST_LOG=off target/release/spjalla-bench --codec h265 --net bad-up
+    RUST_LOG=off target/release/spjalla-bench --codec h265 --net bad-up --server livekit
 
-`--help` tells the rest. The numbers are only good on a machine that is not busy. Runs at the same
+The second one has LiveKit's server in the middle (`brew install livekit`) instead of ours. `--help`
+tells the rest. The numbers are only good on a machine that is not busy. Runs at the same
 time need `--port`s 200 apart.
 
 ## Licence
 
 AGPL-3.0-only, see `LICENSE`. What is under `vendor/` is LiveKit's and the Matrix.org Foundation's, under
-Apache-2.0, with the changes named above.
+Apache-2.0, and str0m's, under MIT, with the changes named above.

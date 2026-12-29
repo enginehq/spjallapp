@@ -5,7 +5,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 app=$(scripts/app-mac.sh spjalla-spike | tail -1)
-livekit-server --config server/this-machine.yaml &
+cargo build --release -p spjalla-relay
+target/release/spjalla-relay server/this-machine.toml &
 server=$!
 # The first kill lets the call finish, the second does not wait for it.
 trap 'kill $server 2>/dev/null; sleep 1; kill $server 2>/dev/null' EXIT

@@ -1,0 +1,18 @@
+# All settings: Settings in crates/host/src/lib.rs, and Limits in crates/guests/src/lib.rs
+domain = "@DOMAIN@"
+address = "@ADDRESS@"
+listen = ["0.0.0.0:443"]
+chat = "http://chat:8008"
+page = "/page"
+state = "/var/lib/spjalla"
+call_key = "@CALL_KEY@"
+call_secret = "@CALL_SECRET@"
+
+# Calls by link.
+[links]
+# In one call.
+people = 16
+# That one account can have at a time.
+links_each = 20
+# In seconds: 30 days.
+longest = 2592000

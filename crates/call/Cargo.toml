@@ -11,7 +11,6 @@ anyhow.workspace = true
 font8x8 = "0.3"
 futures-util.workspace = true
 livekit.workspace = true
-livekit-api.workspace = true
 log.workspace = true
 tokio.workspace = true
 

@@ -24,58 +24,29 @@ services:
     # A new version may rebuild the database when it first starts. Killing it then breaks the data.
     stop_grace_period: 30m
 
-  # Voice, video and shared screens.
-  calls:
-    <<: *everywhere
-    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
-    command: ["--config", "/etc/livekit.yaml"]
-    volumes:
-      - ./settings/livekit.yaml:/etc/livekit.yaml:ro,Z
-    ports:
-      - "7881:7881/tcp"
-      - "7882:7882/udp"
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
-      interval: 30s
-      timeout: 5s
-      start_period: 20s
-
-  # Links to calls for people without an account, and the page they open. Made here, from a program
-  # and a page that scripts/guests-for-host.sh puts in guests/.
-  guests:
-    <<: *everywhere
-    image: spjalla-guests
-    build: ./guests
-    pull_policy: build
-    volumes:
-      - ./settings/guests.toml:/etc/guests.toml:ro,Z
-      - ./data/guests:/var/lib/guests:Z
-    healthcheck:
-      test: ["CMD", "/spjalla-guests", "--healthy", "/etc/guests.toml"]
-      interval: 30s
-      timeout: 5s
-      start_period: 20s
-
-  # The only way in to the other three from the web. It gets the certificate by itself.
+  # The only way in from the web, with a certificate that it gets by itself. Voice, video and shared
+  # screens, and links to calls for people without an account. Made here, from a program and a page
+  # that scripts/program-for-host.sh puts in program/.
   web:
     <<: *everywhere
-    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    # The program in the image does not start without this right.
-    cap_add: [NET_BIND_SERVICE]
-    environment:
-      DOMAIN: ${DOMAIN:?run ./setup.sh first}
+    image: spjalla-host
+    build: ./program
+    pull_policy: build
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
-      - ./data/web:/data:Z
+      - ./settings/spjalla.toml:/etc/spjalla.toml:ro,Z
+      - ./data/web:/var/lib/spjalla:Z
     ports:
-      - "80:80/tcp"
       - "443:443/tcp"
+      - "443:443/udp"
+    # So that it does not have to be root for port 443.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     networks:
       default:
         # The chat server calls the call server by its public address. This keeps that inside.
-        aliases: ["${DOMAIN}"]
+        aliases: ["${DOMAIN:?run ./setup.sh first}"]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "/spjalla-host", "--healthy", "/etc/spjalla.toml"]
       interval: 30s
       timeout: 5s
-      start_period: 20s
+      start_period: 90s

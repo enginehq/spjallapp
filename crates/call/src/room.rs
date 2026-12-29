@@ -8,7 +8,6 @@ use livekit::e2ee::{
     key_provider::{KeyProvider, KeyProviderOptions},
 };
 use livekit::prelude::*;
-use livekit_api::access_token::{AccessToken, VideoGrants};
 use tokio::sync::mpsc;
 
 use crate::keyed::Keyed;
@@ -18,14 +17,10 @@ use crate::publish::VideoKind;
 #[derive(Clone)]
 pub struct Join {
     pub url: String,
-    pub room: String,
-    pub name: String,
+    /// The permission to be in one room under one name, from a server that knows who may join.
+    pub token: String,
     /// The call's secret. It never goes to the server: it is shared between the people.
     pub key: String,
-    /// The server's API key and secret. Only the spike signs its own tokens; a real app gets
-    /// them from a server that knows who may join.
-    pub api_key: String,
-    pub api_secret: String,
 }
 
 /// Someone else's camera or screen.
@@ -94,13 +89,6 @@ impl Call {
         if join.key.len() < 16 {
             bail!("the call's key must have at least 16 characters");
         }
-        let token = AccessToken::with_api_key(&join.api_key, &join.api_secret)
-            .with_identity(&join.name)
-            .with_name(&join.name)
-            .with_grants(VideoGrants { room_join: true, room: join.room, ..Default::default() })
-            .to_jwt()
-            .context("signing the token")?;
-
         let mut options = RoomOptions::default();
         // Send only what someone watches.
         options.dynacast = true;
@@ -113,7 +101,7 @@ impl Call {
         });
 
         let (room, mut room_events) =
-            Room::connect(&join.url, &token, options).await.context("joining the call")?;
+            Room::connect(&join.url, &join.token, options).await.context("joining the call")?;
         room.e2ee_manager().set_enabled(true);
 
         let (tx, rx) = mpsc::unbounded_channel();

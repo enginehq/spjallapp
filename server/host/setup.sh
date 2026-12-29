@@ -34,9 +34,9 @@ case $(uname -m) in
     aarch64 | arm64) kind=arm64 ;;
     *) stop "there is no program for this kind of processor, $(uname -m). It must be x86_64 or arm64" ;;
 esac
-for name in "spjalla-guests-$kind" page/index.html page/page.js page/worker.js page/style.css; do
-    [ -s "guests/$name" ] ||
-        stop "guests/$name is missing. Run scripts/guests-for-host.sh where the source is, then copy this folder again"
+for name in "spjalla-host-$kind" page/index.html page/page.js page/worker.js page/style.css; do
+    [ -s "program/$name" ] ||
+        stop "program/$name is missing. Run scripts/program-for-host.sh where the source is, then copy this folder again"
 done
 [ ! -e .env ] || [ -r .env ] || stop "cannot read .env. Run it as you did the first time (sudo?)"
 [ -e .env ] || [ -z "$(ls data/chat 2>/dev/null)" ] ||
@@ -106,8 +106,8 @@ done
 chmod 600 .env.new
 mv .env.new .env
 
-mkdir -p settings data/chat data/web data/guests
-for name in tuwunel.toml livekit.yaml guests.toml; do
+mkdir -p settings data/chat data/web
+for name in tuwunel.toml spjalla.toml; do
     # Not as arguments: everybody on the machine can see those.
     sed -f /dev/stdin "templates/$name" >"settings/$name.new" <<EOF
 s|@DOMAIN@|$domain|g
@@ -122,7 +122,7 @@ done
 if [ "$(id -u)" = 0 ]; then
     chown -R "$run_as" settings data
 else
-    for name in data/chat data/web data/guests; do
+    for name in data/chat data/web; do
         [ -w "$name" ] || stop "nobody may write in $name"
     done
 fi

@@ -14,13 +14,13 @@ while file=$folder/spjalla-$(date +%Y-%m-%d-%H%M%S).tar.gz && [ -e "$file" ]; do
 trap 'rm -rf "$file.part" "$file.links"; resume' EXIT
 pause chat
 set -- .env data/chat
-if [ -d data/guests ]; then
+if [ -d data/web ]; then
     # Its service goes on, because it closes the calls of links that run out. The file with the links
     # is always whole, as a new one takes its place in one step; tar would complain about that.
-    mkdir -p "$file.links/data/guests"
-    links=data/guests/links.toml
+    mkdir -p "$file.links/data/web"
+    links=data/web/links.toml
     [ ! -e $links ] || cp -p $links "$file.links/$links"
-    set -- "$@" -C "$file.links" data/guests
+    set -- "$@" -C "$file.links" data/web
 fi
 tar czf "$file.part" "$@"
 mv "$file.part" "$file"

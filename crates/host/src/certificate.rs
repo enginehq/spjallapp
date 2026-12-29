@@ -1,0 +1,293 @@
+//! The certificate, which browsers and the app ask for. It is got by itself, and got again long
+//! before it runs out: with ACME (RFC 8555), as Let's Encrypt has it. To see that the domain is
+//! ours, they connect to it and are shown another certificate that only we can make (RFC 8737).
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::TokioExecutor;
+use instant_acme::{
+    Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, NewAccount,
+    NewOrder, OrderStatus, RetryPolicy,
+};
+use rcgen::{CertificateParams, CustomExtension, KeyPair};
+use rustls::client::verify_server_name;
+use rustls::crypto::aws_lc_rs::sign::any_supported_type;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::server::{ClientHello, ParsedCertificate, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
+use serde::Deserialize;
+use x509_cert::der::Decode;
+
+/// Who comes with this wants to see that other certificate.
+pub const CHALLENGE: &[u8] = b"acme-tls/1";
+
+pub fn is_check(hello: &ClientHello<'_>) -> bool {
+    hello.alpn().is_some_and(|mut all| all.any(|protocol| protocol == CHALLENGE))
+}
+
+/// How long until it is tried again, which gets longer each time. They let somebody fail five times
+/// in an hour.
+const AGAIN: [u64; 5] = [60, 5 * 60, 15 * 60, 30 * 60, 60 * 60];
+
+/// Who gives out certificates.
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Authority {
+    pub directory: String,
+    /// The file with a certificate that vouches for them, when the usual ones do not.
+    pub root: Option<PathBuf>,
+}
+
+impl Default for Authority {
+    fn default() -> Self {
+        Self { directory: instant_acme::LetsEncrypt::Production.url().into(), root: None }
+    }
+}
+
+struct One {
+    key: Arc<CertifiedKey>,
+    from: SystemTime,
+    until: SystemTime,
+}
+
+impl One {
+    fn is_for(&self, domain: &str) -> bool {
+        let name = ServerName::try_from(domain).ok();
+        let first =
+            self.key.end_entity_cert().ok().and_then(|it| ParsedCertificate::try_from(it).ok());
+        name.zip(first).is_some_and(|(name, first)| verify_server_name(&first, &name).is_ok())
+    }
+}
+
+/// What there is of certificates.
+#[derive(Default)]
+struct Have {
+    good: Option<One>,
+    challenge: Option<Arc<CertifiedKey>>,
+}
+
+pub struct Kept {
+    domain: String,
+    folder: PathBuf,
+    have: RwLock<Have>,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Kept")
+    }
+}
+
+impl ResolvesServerCert for Kept {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        // Whoever only goes through all addresses there are does not even hear what is here.
+        hello.server_name().filter(|name| name.eq_ignore_ascii_case(&self.domain))?;
+        let have = self.have.read().unwrap();
+        if is_check(&hello) {
+            return have.challenge.clone();
+        }
+        have.good.as_ref().map(|one| one.key.clone())
+    }
+}
+
+impl Kept {
+    /// With the one from the last time, if there is one.
+    pub fn open(folder: &Path, domain: &str) -> Result<Self> {
+        let kept = Self { domain: domain.into(), folder: folder.into(), have: RwLock::default() };
+        match std::fs::read(kept.file()) {
+            Ok(pem) => match read(&pem) {
+                Ok(one) if one.is_for(domain) => kept.have.write().unwrap().good = Some(one),
+                Ok(_) => log::info!("the certificate is for another domain, getting one for ours"),
+                Err(error) => log::error!("the certificate is damaged, getting another: {error:#}"),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("reading {:?}", kept.file())),
+        }
+        Ok(kept)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.join("certificate.pem")
+    }
+
+    pub fn is_good(&self) -> bool {
+        let have = self.have.read().unwrap();
+        have.good.as_ref().is_some_and(|one| one.until > SystemTime::now())
+    }
+
+    /// How long until it is time for another: when a third of it is left.
+    fn wait(&self) -> Duration {
+        let have = self.have.read().unwrap();
+        have.good.as_ref().map_or(Duration::ZERO, |one| {
+            let lasts = one.until.duration_since(one.from).unwrap_or_default();
+            let when = one.until - lasts / 3;
+            when.duration_since(SystemTime::now()).unwrap_or_default()
+        })
+    }
+}
+
+/// Sees to it that there is always one.
+pub async fn keep(kept: Arc<Kept>, authority: Authority) {
+    let mut failed = 0;
+    loop {
+        let wait = kept.wait();
+        if !wait.is_zero() {
+            // By the clock of the machine, which may be set or have slept.
+            tokio::time::sleep(wait.min(Duration::from_secs(60 * 60))).await;
+            continue;
+        }
+        match get(&kept, &authority).await {
+            Ok(()) => failed = 0,
+            Err(error) => {
+                let again = AGAIN[failed.min(AGAIN.len() - 1)];
+                failed += 1;
+                log::error!("no certificate, trying again in {} min: {error:#}", again / 60);
+                tokio::time::sleep(Duration::from_secs(again)).await;
+            }
+        }
+        kept.have.write().unwrap().challenge = None;
+    }
+}
+
+async fn get(kept: &Kept, authority: &Authority) -> Result<()> {
+    let account = account(kept, authority).await?;
+    let us = [Identifier::Dns(kept.domain.clone())];
+    let mut order = account.new_order(&NewOrder::new(&us)).await.context("asking for one")?;
+    let mut all = order.authorizations();
+    while let Some(one) = all.next().await {
+        let mut one = one?;
+        match one.status {
+            AuthorizationStatus::Valid => continue,
+            AuthorizationStatus::Pending => {}
+            other => bail!("they do not believe that the domain is ours: {other:?}"),
+        }
+        let mut challenge =
+            one.challenge(ChallengeType::TlsAlpn01).context("they want proof of another kind")?;
+        let proof = proof(&kept.domain, challenge.key_authorization().digest().as_ref())?;
+        kept.have.write().unwrap().challenge = Some(proof);
+        challenge.set_ready().await?;
+    }
+    let patience = RetryPolicy::default().timeout(Duration::from_secs(90));
+    match order.poll_ready(&patience).await.context("showing that the domain is ours")? {
+        OrderStatus::Ready => {}
+        _ => {
+            // They say why with the proof, not with the order.
+            let mut why = "they do not say why".to_owned();
+            let mut all = order.authorizations();
+            while let Some(Ok(one)) = all.next().await {
+                let said = one.challenges.iter().find_map(|one| one.error.as_ref()?.detail.clone());
+                why = said.unwrap_or(why);
+            }
+            bail!(
+                "they could not see that {} is this server. Is the DNS record right, and port 443 \
+                 open? They say: {why}",
+                kept.domain
+            );
+        }
+    }
+    let key = KeyPair::generate()?;
+    let mut wanted = CertificateParams::new(vec![kept.domain.clone()])?;
+    wanted.distinguished_name = Default::default();
+    order.finalize_csr(wanted.serialize_request(&key)?.der()).await?;
+    let chain = order.poll_certificate(&patience).await.context("fetching it")?;
+    let pem = format!("{}{chain}", key.serialize_pem());
+    let one = read(pem.as_bytes())?;
+    let kept_it = write(&kept.file(), pem.as_bytes());
+    kept.have.write().unwrap().good = Some(one);
+    // It is good all the same. But with every start another one would be asked for, and they give
+    // only a few in a week.
+    kept_it.context("it is in use, but could not be written")
+}
+
+/// Who we are to them. It is a key that was made the first time.
+async fn account(kept: &Kept, authority: &Authority) -> Result<Account> {
+    let file = kept.folder.join("account.json");
+    let client = || -> Result<_> {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let tls = match &authority.root {
+            None => hyper_rustls::HttpsConnectorBuilder::new()
+                .with_provider_and_webpki_roots(provider)?,
+            Some(root) => {
+                let mut roots = rustls::RootCertStore::empty();
+                roots.add(CertificateDer::from_pem_file(root)?)?;
+                let provider = Arc::new(provider);
+                let config = rustls::ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()?
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+                hyper_rustls::HttpsConnectorBuilder::new().with_tls_config(config)
+            }
+        };
+        let connector = tls.https_only().enable_http1().build();
+        let client = Client::builder(TokioExecutor::new()).build(connector);
+        Ok(Account::builder_with_http(Box::new(client)))
+    };
+    match std::fs::read(&file) {
+        Ok(text) => {
+            // Somebody may have changed who gives out certificates since.
+            let there: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+            if there["directory"] == authority.directory.as_str()
+                && let Ok(ours) = serde_json::from_value::<AccountCredentials>(there)
+            {
+                return client()?.from_credentials(ours).await.context("reaching them");
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("reading {file:?}")),
+    }
+    let us =
+        NewAccount { contact: &[], terms_of_service_agreed: true, only_return_existing: false };
+    let (account, ours) = client()?
+        .create(&us, authority.directory.clone(), None)
+        .await
+        .context("getting to know them")?;
+    write(&file, &serde_json::to_vec(&ours)?)?;
+    Ok(account)
+}
+
+/// The certificate that only somebody can show who knows what they told us.
+fn proof(domain: &str, digest: &[u8]) -> Result<Arc<CertifiedKey>> {
+    let key = KeyPair::generate()?;
+    let mut shown = CertificateParams::new(vec![domain.to_owned()])?;
+    shown.custom_extensions = vec![CustomExtension::new_acme_identifier(digest)];
+    let shown = shown.self_signed(&key)?;
+    let key = PrivateKeyDer::try_from(key.serialize_der()).map_err(anyhow::Error::msg)?;
+    Ok(Arc::new(CertifiedKey::new(vec![shown.der().clone()], any_supported_type(&key)?)))
+}
+
+fn read(pem: &[u8]) -> Result<One> {
+    let key = PrivateKeyDer::from_pem_slice(pem).context("the key")?;
+    let chain = CertificateDer::pem_slice_iter(pem).collect::<Result<Vec<_>, _>>()?;
+    let first = chain.first().context("no certificate is in it")?;
+    let times = x509_cert::Certificate::from_der(first)?.tbs_certificate().validity().to_owned();
+    let key = CertifiedKey::new(chain, any_supported_type(&key)?);
+    key.keys_match()?;
+    Ok(One {
+        key: Arc::new(key),
+        from: UNIX_EPOCH + times.not_before.to_unix_duration(),
+        until: UNIX_EPOCH + times.not_after.to_unix_duration(),
+    })
+}
+
+/// All of it or nothing, and for nobody else to read.
+fn write(file: &Path, bytes: &[u8]) -> Result<()> {
+    let new = file.with_extension("new");
+    let write = || -> std::io::Result<()> {
+        let _ = std::fs::remove_file(&new);
+        let mut options = std::fs::File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut to = options.open(&new)?;
+        to.write_all(bytes)?;
+        to.sync_all()?;
+        std::fs::rename(&new, file)
+    };
+    write().with_context(|| format!("writing {file:?}"))
+}

@@ -1,0 +1,38 @@
+[package]
+name = "spjalla-host"
+description = "Everything that a Spjalla server needs besides the chat server, in one program."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# It is built for a Linux server on any machine, by scripts/program-for-host.sh. The only C in it is
+# aws-lc, which rustls encrypts with.
+[dependencies]
+spjalla-guests.workspace = true
+spjalla-relay.workspace = true
+anyhow.workspace = true
+axum = { version = "0.8", default-features = false }
+env_logger.workspace = true
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "aws-lc-rs", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
+instant-acme = { version = "0.8", default-features = false, features = ["hyper-rustls", "aws-lc-rs"] }
+log.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = "0.6"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem", "std"] }
+
+[dev-dependencies]
+futures-util.workspace = true
+livekit.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "rustls"] }
+tempfile = "3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

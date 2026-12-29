@@ -109,6 +109,9 @@ impl Browser {
         for what in ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"] {
             page.tell(what, json!({})).await;
         }
+        // Several are open at once, and newer browsers take all but the last one for hidden. A page
+        // that nobody sees asks for no videos.
+        page.tell("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await;
         page
     }
 }

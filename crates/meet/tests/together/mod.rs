@@ -313,15 +313,6 @@ pub async fn is_silent(voice: &RtcAudioTrack) {
     assert!(loud < 0.001, "something is still heard, {loud:.4} loud");
 }
 
-/// The call's server of this test answers nobody while it is paused.
-pub fn pause_calls(paused: bool) {
-    let signal = if paused { "-STOP" } else { "-CONT" };
-    let ours = std::process::id().to_string();
-    let done =
-        std::process::Command::new("pkill").args([signal, "-P", &ours, "livekit-server"]).status();
-    assert!(done.unwrap().success(), "there is no server to pause");
-}
-
 /// The microphone that is sent is switched off, whatever is said of it.
 pub fn is_off(call: &spjalla_meet::call::Call) -> bool {
     use livekit::prelude::{LocalTrack, TrackSource};

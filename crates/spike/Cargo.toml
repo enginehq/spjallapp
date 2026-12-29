@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 spjalla-call.workspace = true
+spjalla-relay.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 env_logger.workspace = true

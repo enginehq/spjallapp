@@ -829,7 +829,7 @@ async fn keys_that_change_while_something_is_sent() {
 /// nobody sees anything of it later.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_camera_turned_off_too_soon_is_never_seen() {
-    let Some(servers) = servers() else { return };
+    let Some(mut servers) = servers() else { return };
     let media = Arc::new(Stubborn::default());
     let (anna, bjorn) = tokio::join!(
         Person::with("anna", &servers, |options| options.media = media.clone()),
@@ -851,7 +851,7 @@ async fn a_camera_turned_off_too_soon_is_never_seen() {
     };
     let asks = [CallAsk::Camera as fn(bool) -> CallAsk, CallAsk::Share];
     for ask in asks {
-        pause_calls(true);
+        servers.pause_calls();
         anna.meet.ask(ask(true));
         let on = films(1).await;
         // Long enough for the server to have been asked.
@@ -859,7 +859,7 @@ async fn a_camera_turned_off_too_soon_is_never_seen() {
         let sent = videos(&line);
         anna.meet.ask(ask(false));
         let off = films(0).await;
-        pause_calls(false);
+        servers.resume_calls();
         assert!(on, "it was never turned on");
         assert_eq!(sent, 0, "it was already sent, so this says nothing");
         assert!(off, "it is still on");

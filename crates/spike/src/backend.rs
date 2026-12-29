@@ -256,15 +256,8 @@ async fn run(
     livekit::webrtc::enable_zero_playout_delay()?;
     // Before joining, so that the others are heard: this is the speaker as well.
     let audio = PlatformAudio::new().context("the sound devices")?;
-    let (call, mut events) = Call::join(Join {
-        url: args.url.clone(),
-        room: args.room.clone(),
-        name: args.name.clone(),
-        key,
-        api_key: args.api_key.clone(),
-        api_secret: args.api_secret.clone(),
-    })
-    .await?;
+    let token = spjalla_relay::permission(&args.api_key, &args.api_secret, &args.room, &args.name)?;
+    let (call, mut events) = Call::join(Join { url: args.url.clone(), token, key }).await?;
     shared.change(|s| s.status = Status::In);
 
     let mut me = Me { call, audio, args, shared: shared.clone(), sending: HashMap::new() };

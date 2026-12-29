@@ -5,7 +5,7 @@ database_path = "/var/lib/tuwunel"
 
 [global.http]
 max_request_size = "100 MiB"
-# Caddy adds this. Without it everybody would share one limit for wrong passwords.
+# Our other program adds this. Without it everybody would share one limit for wrong passwords.
 ip_source = "rightmost_x_forwarded_for"
 
 [global.http.listen]
