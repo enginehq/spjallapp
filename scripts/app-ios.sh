@@ -81,6 +81,8 @@ sdk=$(xcrun --sdk "$platform" --show-sdk-version)
 sdk_build=$(xcrun --sdk "$platform" --show-sdk-build-version)
 xcode=$(xcodebuild -version | awk 'NR == 1 { split($2, n, "."); printf "%02d%d%d", n[1], n[2], n[3] }')
 xcode_build=$(xcodebuild -version | awk 'NR == 2 { print $3 }')
+# ITSAppUsesNonExemptEncryption is false as Apple wants no papers for what we have: published
+# encryption only, in an app that is not in the App Store in France. In France it wants a declaration.
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -105,6 +107,7 @@ cat > "$app/Info.plist" <<PLIST
   <key>DTXcodeBuild</key><string>$xcode_build</string>
   <key>DTCompiler</key><string>com.apple.compilers.llvm.clang.1_0</string>
   <key>BuildMachineOSBuild</key><string>$(sw_vers -buildVersion)</string>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>$IPHONEOS_DEPLOYMENT_TARGET</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
