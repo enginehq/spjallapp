@@ -1,0 +1,540 @@
+//! Spjalla: the windows and the chats put together. A library, as Android starts an app that way.
+
+mod calls;
+#[cfg(all(windows, not(debug_assertions)))]
+mod console;
+mod devices;
+#[cfg(target_os = "ios")]
+mod iphone;
+mod links;
+mod notices;
+mod ring;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod secrets;
+mod tell;
+#[cfg(any(windows, target_os = "linux"))]
+mod tray;
+mod videos;
+mod words;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use rune::{AppHandle, WindowOptions};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use spjalla_chat::Keychain as SystemStore;
+use spjalla_chat::{Chat, InFile, Language, Options, Secrets};
+use spjalla_meet::{CallAsk, Meet};
+use spjalla_model::{Ask, ChatId, NewAccount, Stage};
+use spjalla_ui::{Lang, Window, call as ui};
+use tokio::sync::Notify;
+
+use calls::{Calls, Tone};
+use devices::Chosen;
+use links::ByLink;
+use notices::Notices;
+use ring::Ring;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use secrets::OnPhone as SystemStore;
+use tell::Tell;
+use words::Words;
+
+/// What the systems know the app by.
+const ID: &str = "is.spjalla.Spjalla";
+
+#[derive(Parser, Debug)]
+#[command(name = "spjalla")]
+struct Args {
+    /// The server that the sign-in screen suggests.
+    #[arg(long, default_value = option_env!("SPJALLA_SERVER").unwrap_or_default())]
+    server: String,
+    /// Keeps this account apart from the others on this computer.
+    #[arg(long, default_value = "main", value_parser = account)]
+    account: String,
+    /// Where messages are kept, instead of where the system keeps such things.
+    #[arg(long, value_name = "FOLDER")]
+    home: Option<PathBuf>,
+    /// For tests only: keeps the key to the messages in a file beside them, instead of in the
+    /// system's keychain. Whoever can read the file can read the messages.
+    #[arg(long)]
+    key_in_file: bool,
+    /// For trying it on one machine only: signs up with this name and a password that everybody
+    /// knows, on a server of `spjalla-servers`. Also does what --account and --key-in-file do.
+    #[arg(long, value_name = "NAME", value_parser = account, conflicts_with = "account")]
+    try_as: Option<String>,
+    /// "is" or "en", instead of the system's language.
+    #[arg(long, value_parser = language)]
+    language: Option<Lang>,
+    /// For tests only: a window at this place on the screen that takes neither clicks nor keys, to
+    /// look at beside other work.
+    #[arg(long, value_name = "LEFT,TOP", value_parser = place)]
+    aside: Option<(i32, i32)>,
+    /// For tests only: a tone and a page of code that scrolls, instead of the microphone, the
+    /// camera and the screen, and no ringing.
+    #[arg(long)]
+    made_up: bool,
+    /// For tests only: where call links are made, instead of on the account's server.
+    #[arg(long, value_name = "ADDRESS")]
+    links: Option<String>,
+}
+
+/// It becomes the name of a folder.
+fn account(name: &str) -> Result<String, String> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || !name.chars().all(fine) {
+        return Err("letters, digits, - and _ only".into());
+    }
+    Ok(name.into())
+}
+
+fn language(tag: &str) -> Result<Lang, String> {
+    match tag {
+        "is" => Ok(Lang::Is),
+        "en" => Ok(Lang::En),
+        _ => Err("is or en".into()),
+    }
+}
+
+fn place(place: &str) -> Result<(i32, i32), String> {
+    let (left, top) = place.split_once(',').ok_or("give it as LEFT,TOP")?;
+    let number = |s: &str| s.trim().parse().map_err(|e| format!("{s}: {e}"));
+    Ok((number(left)?, number(top)?))
+}
+
+pub fn main() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    console::join();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,libwebrtc=off"),
+    )
+    .init();
+    let ours = std::iter::once("spjalla").chain(rune::extra_args().iter().map(String::as_str));
+    if let Err(error) = run(Args::parse_from(ours)) {
+        eprintln!("{error:#}");
+        #[cfg(all(windows, not(debug_assertions)))]
+        console::sorry(&error);
+        std::process::exit(1);
+    }
+}
+
+fn run(mut args: Args) -> Result<()> {
+    if let Some(name) = &args.try_as {
+        args.account.clone_from(name);
+        args.key_in_file = true;
+    }
+    let home = match args.home {
+        Some(home) => home,
+        None => data().context("this system has no place for an app's data")?.join("Spjalla"),
+    }
+    .join(&args.account);
+    // Starting it again brings the window of the first one back.
+    let id = match args.account.as_str() {
+        "main" => ID.to_string(),
+        other => format!("{ID}.{other}"),
+    };
+    if !rune::single_instance(&id) {
+        return Ok(());
+    }
+    let _alone = alone(&home)?;
+    let choice = home.join("devices");
+
+    let lang = args
+        .language
+        .unwrap_or_else(|| Lang::from_system(&sys_locale::get_locales().collect::<Vec<_>>()));
+    let secrets: Arc<dyn Secrets> = if args.key_in_file {
+        Arc::new(InFile(home.join("session")))
+    } else {
+        Arc::new(SystemStore {
+            name: args.account,
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            home: home.clone(),
+        })
+    };
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    let changed = Arc::new(Notify::new());
+    let chat = Arc::new(Chat::start(
+        runtime.handle(),
+        Options {
+            home,
+            secrets,
+            device: device(),
+            language: match lang {
+                Lang::En => Language::English,
+                Lang::Is => Language::Icelandic,
+            },
+            wake: Box::new({
+                let changed = changed.clone();
+                move || changed.notify_one()
+            }),
+        },
+    ));
+
+    let media: Arc<dyn spjalla_meet::Media> = if args.made_up {
+        Arc::new(spjalla_meet::MadeUp::default())
+    } else {
+        Arc::new(spjalla_meet::Devices::default())
+    };
+    let meet = Arc::new(Meet::start(
+        runtime.handle(),
+        chat.client(),
+        spjalla_meet::Options::new(media.clone(), {
+            let changed = changed.clone();
+            move || changed.notify_one()
+        }),
+    ));
+    let by_link = ByLink::new(
+        chat.clone(),
+        meet.clone(),
+        media.clone(),
+        runtime.handle().clone(),
+        args.links,
+        {
+            let changed = changed.clone();
+            Arc::new(move || changed.notify_one())
+        },
+    );
+
+    let devices = Arc::new(Chosen::new(
+        media,
+        choice,
+        {
+            let changed = changed.clone();
+            move || changed.notify_one()
+        },
+        {
+            let by_link = by_link.clone();
+            move || by_link.ask(ui::CallAsk::Use(ui::DeviceKind::Camera, None))
+        },
+    ));
+
+    // The others see at once that we are gone, and not first when the server misses us.
+    chat.before_sign_out({
+        // It has the chat, which must not have it.
+        let by_link = Arc::downgrade(&by_link);
+        move || {
+            let by_link = by_link.upgrade();
+            Box::pin(async move {
+                if let Some(by_link) = by_link {
+                    by_link.out().await;
+                }
+            })
+        }
+    });
+
+    if let Some(name) = args.try_as {
+        runtime.spawn(sign_up(chat.clone(), args.server.clone(), name));
+    }
+
+    let read = Arc::new(Mutex::new(None));
+    let window = Window::new({
+        let (chat, meet) = (chat.clone(), meet.clone());
+        let by_link = by_link.clone();
+        move |ask| match ask {
+            Ask::Dismiss => {
+                by_link.dismiss();
+                meet.ask(CallAsk::Dismiss);
+                chat.ask(ask);
+            }
+            ask => chat.ask(ask),
+        }
+    })
+    .on_call({
+        let (by_link, devices) = (by_link.clone(), devices.clone());
+        move |ask| match ask {
+            ui::CallAsk::FindDevices => devices.find(),
+            ui::CallAsk::Use(kind, device) => devices.choose(kind, device),
+            ask => by_link.ask(ask),
+        }
+    })
+    .reads_link(links::server)
+    .on_look({
+        let (read, changed) = (read.clone(), changed.clone());
+        move |chat| {
+            *read.lock().unwrap() = chat;
+            changed.notify_one();
+        }
+    })
+    .at_server(&args.server)
+    .speak(lang);
+    // Not in a picture of the screen, nor in the one that the switcher between apps shows.
+    #[cfg(target_os = "android")]
+    let (window, screen) = {
+        let screen = std::rc::Rc::new(std::cell::OnceCell::<rune::WindowHandle>::new());
+        let there = screen.clone();
+        let window = window.on_secret(move |shown| {
+            if let Some(screen) = there.get() {
+                screen.set_exclude_from_capture(shown);
+            }
+        });
+        (window, screen)
+    };
+    // Headphones came or went.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    spjalla_meet::call::phone::when_moved({
+        let devices = devices.clone();
+        move || devices.find()
+    });
+    let focused = Arc::new(AtomicBool::new(false));
+    let app = spjalla_ui::app(window)
+        .app_id(&id)
+        // It goes on without its window, but nobody is to be heard and seen without knowing.
+        .on_close(|window, _| window.ask_call(ui::CallAsk::Leave))
+        .on_window_focus({
+            let (focused, changed) = (focused.clone(), changed.clone());
+            move |event| {
+                focused.store(event.focused(), Ordering::Relaxed);
+                changed.notify_one();
+            }
+        });
+    #[cfg(target_os = "android")]
+    let app = app.on_window(move |window| {
+        let _ = screen.set(window.clone());
+    });
+    // An iPhone's Rune says it only this way, which takes nothing along.
+    #[cfg(target_os = "ios")]
+    let app = {
+        static TELLS: std::sync::OnceLock<(Arc<AtomicBool>, Arc<Notify>)> =
+            std::sync::OnceLock::new();
+        let _ = TELLS.set((focused.clone(), changed.clone()));
+        app.on_focus(|window, on, _| {
+            // At once: the view would hear of it with the next picture, and an app that was left
+            // draws none. What comes meanwhile would count as seen.
+            window.became_active(on);
+            iphone::cover(!on && window.shows_secret());
+            if let Some((focused, changed)) = TELLS.get() {
+                focused.store(on, Ordering::Relaxed);
+                changed.notify_one();
+            }
+        })
+    };
+    let words = Words(lang);
+    // What `build.rs` put into the app.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
+    // Where the desktop does not find it by the app's name.
+    #[cfg(target_os = "linux")]
+    if let Err(error) = rune::set_app_icon(include_bytes!("../icon/icon.png")) {
+        log::warn!("no icon on the window: {error}");
+    }
+    // It goes on without its window, or nobody could call. The Dock brings it back.
+    #[cfg(target_os = "macos")]
+    let app = app.standard_menus().keep_running();
+    #[cfg(any(windows, target_os = "linux"))]
+    let tray = tray::show(app.handle(), words);
+    #[cfg(any(windows, target_os = "linux"))]
+    let app = if tray.is_some() { app.keep_running() } else { app };
+    let app = match args.aside {
+        Some(place) => app.accessory().window_options(
+            WindowOptions::default().position(place).always_on_top(true).click_through(true),
+        ),
+        None => app,
+    };
+
+    let handle = app.handle();
+    let tell = tell::start(&id, {
+        let handle = handle.clone();
+        move |id| {
+            // Through the window, which knows what it shows.
+            handle.update(move |window, tx| window.pick(&id, tx));
+            handle.open();
+        }
+    });
+    let calls = Calls::new(
+        meet.clone(),
+        chat.clone(),
+        by_link.clone(),
+        devices,
+        words,
+        {
+            let handle = handle.clone();
+            Arc::new(move || handle.wake())
+        },
+        {
+            let changed = changed.clone();
+            Arc::new(move || changed.notify_one())
+        },
+    );
+    runtime.spawn(pass_on(PassOn {
+        chat: chat.clone(),
+        calls,
+        handle,
+        changed,
+        focused,
+        read,
+        tell,
+        words,
+        heard: !args.made_up,
+    }));
+    app.run();
+    // A server that does not answer must not keep the app from closing.
+    let bye = move |longest| {
+        let _alone = &_alone;
+        runtime.block_on(async {
+            // Leaving a call needs the account.
+            let bye = async {
+                by_link.out().await;
+                meet.stop().await;
+                chat.close().await;
+            };
+            let _ = tokio::time::timeout(longest, bye).await;
+        });
+    };
+    // Android has only taken the window by now: the app goes on until it says goodbye.
+    #[cfg(target_os = "android")]
+    let _ = BYE.set(Box::new(bye));
+    #[cfg(not(target_os = "android"))]
+    bye(Duration::from_secs(12));
+    Ok(())
+}
+
+/// A window that only says why there is no other.
+#[cfg(target_os = "android")]
+pub fn sorry(error: &anyhow::Error) {
+    use rune::tok::{self, type_};
+    let lang = Lang::from_system(&sys_locale::get_locales().collect::<Vec<_>>());
+    let said = format!("{error:#}");
+    eprintln!("{said}");
+    type Said = (&'static str, String);
+    fn view((sorry, said): &Said, cx: &mut rune::Cx<Said>) -> rune::El {
+        let [top, right, bottom, left] = cx.safe_area();
+        let theme = tok::theme(true);
+        let line = |text: &str| rune::text(text).wrap().w_full();
+        rune::col()
+            .w_full()
+            .h_full()
+            .pt(top + 24.0)
+            .pr(right + 24.0)
+            .pb(bottom + 24.0)
+            .pl(left + 24.0)
+            .gap(12.0)
+            .fill(theme.bg)
+            .child(line(sorry).font(type_::TITLE).color(theme.text))
+            .child(line(said).font(type_::BODY).color(theme.text_secondary))
+    }
+    rune::AppSpec::without_init("Spjalla", (360.0, 420.0), view)
+        .with_state((Words(lang).no_start(), said))
+        .run();
+}
+
+#[cfg(target_os = "android")]
+static BYE: std::sync::OnceLock<Box<dyn Fn(Duration) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Leaves the call and closes the chats, before the process ends. Blocks for a few seconds at the
+/// most: Android gives an app that is closed no longer.
+#[cfg(target_os = "android")]
+pub fn bye() {
+    if let Some(bye) = BYE.get() {
+        bye(Duration::from_secs(4));
+    }
+}
+
+/// Everybody knows this password: only for servers that nobody else can reach.
+async fn sign_up(chat: Arc<Chat>, server: String, name: String) {
+    while chat.view().stage == Stage::Starting {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if matches!(chat.view().stage, Stage::SignedOut { .. }) {
+        chat.ask(Ask::SignUp(NewAccount {
+            server,
+            name,
+            password: "only-for-tests".into(),
+            invite: "only-for-tests".into(),
+        }));
+    }
+}
+
+/// Where the system keeps what apps write.
+fn data() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return rune::android::files_dir();
+    #[cfg(not(target_os = "android"))]
+    dirs::data_dir()
+}
+
+/// Two of us in the same messages would damage them.
+fn alone(home: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(home).with_context(|| home.display().to_string())?;
+    // Before there is anything in it. Without its key, which stays on this phone, nobody could read
+    // it anyway.
+    #[cfg(target_os = "ios")]
+    if let Err(error) = iphone::not_in_backups(home) {
+        log::error!("the messages go into backups: {error:#}");
+    }
+    let file = std::fs::File::create(home.join("in-use"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            bail!("Spjalla is running already. For a second person, start it with --account NAME.")
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// What the others see in a list of devices.
+fn device() -> String {
+    let system = match std::env::consts::OS {
+        "macos" => "Mac",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        "ios" => "iPhone",
+        "android" => "Android",
+        other => other,
+    };
+    format!("Spjalla, {system}")
+}
+
+struct PassOn {
+    chat: Arc<Chat>,
+    calls: Calls,
+    handle: AppHandle<Window>,
+    changed: Arc<Notify>,
+    focused: Arc<AtomicBool>,
+    /// The chat whose lines somebody has before them.
+    read: Arc<Mutex<Option<ChatId>>>,
+    tell: Tell,
+    words: Words,
+    /// Whether calls ring aloud.
+    heard: bool,
+}
+
+/// Shows the window what is new, and the system what is worth a notice.
+async fn pass_on(mut on: PassOn) {
+    let mut notices = Notices::default();
+    let mut tone = Tone::Quiet;
+    let mut ring = Ring::default();
+    loop {
+        on.changed.notified().await;
+        let mut view = on.chat.view();
+        let look = on.calls.look(&mut view);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let focused = on.focused.load(Ordering::Relaxed);
+        let read = on.read.lock().unwrap().clone();
+        let read = read.as_ref();
+        let told = notices.look(&view, &look.invited, focused, read, now, on.words);
+        let calls = look.window;
+        on.handle.update(move |window, tx| {
+            // An iPhone's screen would go dark while somebody looks at the others in a call.
+            if cfg!(target_os = "ios") {
+                tx.set_keep_awake(calls.current.is_some());
+            }
+            window.set_view(view);
+            window.set_calls(calls);
+        });
+        if tone != look.tone {
+            tone = look.tone;
+            if on.heard {
+                ring.play(tone);
+            }
+        }
+        if !told.is_empty() {
+            on.tell.tell(told, &on.handle);
+        }
+    }
+}

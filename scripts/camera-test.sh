@@ -3,7 +3,7 @@
 # this Mac. It takes some 15 seconds; sit as you would in a call.
 set -eu
 cd "$(dirname "$0")/.."
-app=$(scripts/app-mac.sh | tail -1)
+app=$(scripts/app-mac.sh spjalla-spike | tail -1)
 to="$PWD/out/camera-test"
 rm -rf "$to"
 mkdir -p "$to"

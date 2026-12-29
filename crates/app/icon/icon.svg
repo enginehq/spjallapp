@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A speech bubble with a keyhole. The margin is what macOS wants around an icon. -->
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A83A6E"/>
+      <stop offset="1" stop-color="#74224A"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#back)"/>
+  <path fill="#FFF6FA" fill-rule="evenodd" d="M512 262c-150 0-270 102-270 230 0 70 36 132 94 174 6 40-8 78-36 106-7 8-2 20 9 19 64-5 118-28 155-60 16 2 32 3 48 3 150 0 270-102 270-230S662 262 512 262Z
+    M512 392a66 66 0 0 1 36 121l22 86a12 12 0 0 1-12 15h-92a12 12 0 0 1-12-15l22-86a66 66 0 0 1 36-121Z"/>
+</svg>

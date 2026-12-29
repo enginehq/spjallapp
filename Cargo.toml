@@ -14,6 +14,8 @@ spjalla-call = { path = "crates/call" }
 spjalla-chat = { path = "crates/chat" }
 spjalla-servers = { path = "crates/servers" }
 spjalla-model = { path = "crates/model" }
+spjalla-meet = { path = "crates/meet" }
+spjalla-guests = { path = "crates/guests" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
@@ -23,25 +25,54 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 livekit = { version = "0.15.0", features = ["rustls-tls-native-roots"] }
 livekit-api = { version = "0.12.3", default-features = false, features = ["access-token"] }
 # The revision that matrix-rust-rtc uses: both must have the same `Client`.
-matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4354", "experimental-send-custom-to-device"] }
+matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4354", "experimental-send-custom-to-device", "experimental-search"] }
 matrix-sdk-base = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["e2e-encryption"] }
+matrix-sdk-sqlite = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["crypto-store"] }
+matrix-sdk-store-encryption = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }
 matrix-sdk-ui = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["unstable-msc4354"] }
+# Who is in a call, everybody's keys, ringing. Not its LiveKit crates: they bring another LiveKit,
+# and would send video without what `crates/call` does for it.
+matrix-rtc-core = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
+matrix-rtc-call = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
+matrix-rtc-matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
+matrix-rtc-transport = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 # Pre-release: pinned to one rev, moved by hand.
 rune = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
 
 # Third-party code is optimised in debug builds too: video is unusable otherwise.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+# Enough for a backtrace. With all of it every test program is 300 MB.
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.release]
 debug = "line-tables-only"
+lto = "thin"
+codegen-units = 1
 
-# LiveKit 0.15.0 with one fix, in src/rtc_engine/peer_transport.rs (set_remote_description): the
-# bitrate to start at was only put into the offer, but WebRTC reads it from the answer. Without
-# it a shared screen is seconds late at first. Drop this when LiveKit has it.
+# LiveKit 0.15.0 with some fixes, which README.md lists. The oldest is in
+# src/rtc_engine/peer_transport.rs (set_remote_description): the bitrate to start at was only put into
+# the offer, but WebRTC reads it from the answer. Without it a shared screen is seconds late at first.
+# Drop this when LiveKit has them.
 [patch.crates-io]
 livekit = { path = "vendor/livekit" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
 # matrix-rust-sdk's own patches, which do not carry over by themselves.
-async-compat = { git = "https://github.com/element-hq/async-compat", rev = "5a27c8b290f1f1dcfc0c4ec22c464e38528aa591" }
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
+
+# matrix-sdk-base with one fix, in src/sticky and where it is used: what somebody says about being
+# in a call could stay unread for 20 minutes. It was only tried again when its key came, not when
+# the sender's device became known, and a key that came at the wrong moment was missed. Drop this
+# when the SDK has it.
+[patch."https://github.com/matrix-org/matrix-rust-sdk"]
+matrix-sdk-base = { path = "vendor/matrix-sdk-base" }
+# matrix-sdk-crypto with two fixes in src/verification/machine.rs, about who asks whom to compare
+# pictures. Whoever has two devices could not be asked: each of them gets its own question, and the
+# SDK took the second for a mistake and stopped both, as it did when one came right after another
+# had been answered. And a question from a device that was not known yet, as a new one is, was lost.
+# Nothing that encrypts is touched. Drop this when the SDK has it.
+matrix-sdk-crypto = { path = "vendor/matrix-sdk-crypto" }

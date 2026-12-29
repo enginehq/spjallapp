@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bubble alone, for the line at the top of the screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="600" android:viewportHeight="600">
+    <group android:translateX="-212" android:translateY="-226">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M512 262c-150 0-270 102-270 230 0 70 36 132 94 174 6 40-8 78-36 106-7 8-2 20 9 19 64-5 118-28 155-60 16 2 32 3 48 3 150 0 270-102 270-230S662 262 512 262ZM512 392a66 66 0 0 1 36 121l22 86a12 12 0 0 1-12 15h-92a12 12 0 0 1-12-15l22-86a66 66 0 0 1 36-121Z" />
+    </group>
+</vector>

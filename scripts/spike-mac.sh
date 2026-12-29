@@ -1,9 +1,10 @@
 #!/bin/sh
-# A call between two windows on this Mac: a server only this Mac can reach, and one new key.
+# The bare call of `crates/spike` between two windows on this Mac: a server only this Mac can
+# reach, and one new key.
 # With both microphones on they hear each other, so use headphones. Ctrl-C ends it all.
 set -eu
 cd "$(dirname "$0")/.."
-app=$(scripts/app-mac.sh | tail -1)
+app=$(scripts/app-mac.sh spjalla-spike | tail -1)
 livekit-server --config server/this-machine.yaml &
 server=$!
 # The first kill lets the call finish, the second does not wait for it.

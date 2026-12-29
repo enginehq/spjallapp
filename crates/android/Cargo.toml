@@ -1,0 +1,27 @@
+[package]
+name = "spjalla-android"
+description = "Spjalla as Android loads it: a library that its activity starts."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "spjalla_android"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+spjalla = { path = "../app" }
+anyhow.workspace = true
+spjalla-meet.workspace = true
+# The version that the one below wants to be handed.
+jni = "0.22"
+rune.workspace = true
+rune-notify.workspace = true
+# Asks Android whether a server's certificate is to be trusted. Its other half is
+# kotlin/CertificateVerifier.kt, which has to be of the same version.
+rustls-platform-verifier = "=0.7.1"
+
+# Of the version that vendor/webrtc-sys has.
+[build-dependencies]
+webrtc-sys-build = "0.3.22"
