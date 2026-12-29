@@ -90,6 +90,35 @@ impl Wanted {
     }
 }
 
+/// What the system lets an app use only when the user agrees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Microphone,
+    Camera,
+}
+
+/// Whether the user lets us.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum May {
+    Yes,
+    /// They have not been asked yet.
+    Unasked,
+    /// The system does not ask again: they have to go to its settings.
+    No,
+}
+
+/// Whoever was asked what to share chose nothing. That is no trouble worth telling them of.
+#[derive(Clone, Copy, Debug)]
+pub struct NothingChosen;
+
+impl std::fmt::Display for NothingChosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("nothing was chosen")
+    }
+}
+
+impl std::error::Error for NothingChosen {}
+
 /// Wall-clock microseconds, as frames are stamped with when they are captured.
 pub fn now_us() -> u64 {
     std::time::SystemTime::now()

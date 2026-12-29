@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import java.util.concurrent.CompletableFuture
@@ -37,6 +39,18 @@ object Phone {
 
     fun allows(context: Context, permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Whether the user has allowed it. They are not asked. */
+    @JvmStatic
+    fun may(permission: String) = activity?.let { allows(it, permission) } ?: false
+
+    /** Opens the app's own page in the phone's settings. */
+    @JvmStatic
+    fun settings() {
+        val activity = activity ?: return
+        val page = Uri.fromParts("package", activity.packageName, null)
+        activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, page))
+    }
 
     private class Question(val permission: String, val code: Int) {
         val answer = CompletableFuture<Unit>()

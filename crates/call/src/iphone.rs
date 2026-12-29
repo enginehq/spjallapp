@@ -10,27 +10,29 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2_av_foundation::*;
 use objc2_foundation::{NSArray, NSError, NSNotification, NSNotificationCenter, NSString};
 
-use crate::apple::{ANSWER, AnyThreadBox, Camera, CameraCapture, CameraOptions, Preview, Tell};
+use crate::apple::{AnyThreadBox, Camera, CameraCapture, CameraOptions, Preview, Tell};
 use crate::publish::{VideoFeed, VideoKind};
-use crate::{Ended, Wanted};
+use crate::{Ended, May, Use, Wanted};
 
 /// While it is kept, the phone is in a call.
 pub struct InCall {
     /// Why nobody hears us, if they do not. The others can be heard all the same.
     pub missing: Option<anyhow::Error>,
     _moved: Watch,
+    _used: BothWays,
 }
 
 impl InCall {
     /// Asks for the microphone the first time. Blocks until the user has answered.
     pub fn begin() -> Result<Self> {
-        let missing = (!may_hear()?).then(|| {
+        let missing = (!May::ask(Use::Microphone)).then(|| {
             anyhow!("the microphone is not allowed: Settings › Privacy & Security › Microphone")
         });
+        let used = BothWays::begin()?;
         prefer_loud(true)?;
         // Its value is its name.
         let moved = NSString::from_str("AVAudioSessionRouteChangeNotification");
@@ -39,42 +41,91 @@ impl InCall {
                 moved();
             }
         });
-        Ok(Self { missing, _moved: moved })
+        Ok(Self { missing, _moved: moved, _used: used })
     }
+}
+
+/// What the phone has to know of sound that goes both ways, by its names in AVFAudio, whose values
+/// are the names themselves.
+const BOTH_WAYS: (&str, &str) =
+    ("AVAudioSessionCategoryPlayAndRecord", "AVAudioSessionModeVoiceChat");
+/// What an app is that has said nothing: it can only play, and is silent when the phone's switch
+/// says so. A call that rings obeys that.
+const AS_BEFORE: (&str, &str) = ("AVAudioSessionCategorySoloAmbient", "AVAudioSessionModeDefault");
+
+/// How many calls use the sound. When the microphone is tried again, the new one is there before the
+/// old one goes.
+static USED: Mutex<usize> = Mutex::new(0);
+
+/// While it is kept, the app's sound goes both ways.
+struct BothWays;
+
+impl BothWays {
+    fn begin() -> Result<Self> {
+        let mut used = USED.lock().unwrap();
+        sound_is(BOTH_WAYS, SPEAKER | WIRELESS).context("the sound of a call")?;
+        *used += 1;
+        Ok(Self)
+    }
+}
+
+impl Drop for BothWays {
+    fn drop(&mut self) {
+        let mut used = USED.lock().unwrap();
+        *used -= 1;
+        if *used == 0
+            && let Err(error) = sound_is(AS_BEFORE, 0)
+        {
+            log::warn!("the sound after a call: {error:#}");
+        }
+    }
+}
+
+fn sound_is((category, mode): (&str, &str), options: usize) -> Result<()> {
+    let (category, mode) = (NSString::from_str(category), NSString::from_str(mode));
+    let mut error: *mut NSError = ptr::null_mut();
+    // SAFETY: AVFAudio's methods as its header has them; the error is null or a live object.
+    unsafe {
+        let session: Retained<AnyObject> = msg_send![class(c"AVAudioSession")?, sharedInstance];
+        let done: bool = msg_send![
+            &*session,
+            setCategory: &*category,
+            mode: &*mode,
+            options: options,
+            error: &mut error,
+        ];
+        if !done {
+            let why = error.as_ref().map(|error| error.localizedDescription().to_string());
+            bail!(why.unwrap_or_default());
+        }
+    }
+    Ok(())
 }
 
 fn class(name: &std::ffi::CStr) -> Result<&'static AnyClass> {
     AnyClass::get(name).with_context(|| format!("there is no {name:?}"))
 }
 
-fn may_hear() -> Result<bool> {
-    let (tx, rx) = mpsc::channel();
-    let answer = RcBlock::new(move |yes: Bool| {
-        let _ = tx.send(yes.as_bool());
-    });
-    // SAFETY: the method as Apple's header has it. It keeps the block for as long as it needs it.
-    unsafe {
-        let () = msg_send![
-            class(c"AVAudioApplication")?,
-            requestRecordPermissionWithCompletionHandler: &*answer,
-        ];
-    }
-    Ok(rx.recv_timeout(ANSWER).unwrap_or(false))
-}
+/// `AVAudioSessionCategoryOptionDefaultToSpeaker`.
+const SPEAKER: usize = 8;
+/// `AVAudioSessionCategoryOptionAllowBluetoothHFP`: headphones that can be spoken into.
+const WIRELESS: usize = 4;
 
-/// Whether calls are heard from the loudspeaker when nothing is plugged in or connected. WebRTC does
-/// the rest when a call begins and ends: that sound goes both ways, without an echo. But by itself
-/// it would have everybody hold the phone to an ear, also while they look at each other.
+/// Whether calls are heard from the loudspeaker when nothing is plugged in or connected. WebRTC turns
+/// the sound on and off with what it is told here. It has to be told all of it: by itself this build
+/// of it takes whatever the app had when it first looked, and an app that has said nothing yet can
+/// only play. Everybody would hold the phone to an ear as well, also while they look at each other.
 fn prefer_loud(yes: bool) -> Result<Retained<AnyObject>> {
-    /// `AVAudioSessionCategoryOptionDefaultToSpeaker`.
-    const SPEAKER: usize = 8;
     let class = class(c"RTCAudioSessionConfiguration")?;
+    let (category, mode) = BOTH_WAYS;
+    let (category, mode) = (NSString::from_str(category), NSString::from_str(mode));
+    let options = if yes { SPEAKER | WIRELESS } else { WIRELESS };
     // SAFETY: the class is WebRTC's own, and these are its methods as its header has them. The
     // configuration is one object for the whole app, which it reads when a call's sound begins.
     unsafe {
         let ours: Retained<AnyObject> = msg_send![class, webRTCConfiguration];
-        let options: usize = msg_send![&*ours, categoryOptions];
-        let options = if yes { options | SPEAKER } else { options & !SPEAKER };
+        let () = msg_send![&*ours, setCategory: &*category];
+        let () = msg_send![&*ours, setMode: &*mode];
         let () = msg_send![&*ours, setCategoryOptions: options];
         let () = msg_send![class, setWebRTCConfiguration: &*ours];
         Ok(ours)
@@ -126,7 +177,7 @@ pub fn ways() -> Vec<String> {
 /// Has the sound of the call that is on go this way, until something else is connected.
 pub fn go(way: &str) {
     /// `AVAudioSessionPortOverrideSpeaker`, "spkr".
-    const SPEAKER: usize = 0x7370_6b72;
+    const TO_SPEAKER: usize = 0x7370_6b72;
     let loud = way == "loud";
     let gone = || -> Result<()> {
         let ours = prefer_loud(loud)?;
@@ -139,7 +190,7 @@ pub fn go(way: &str) {
             let () = msg_send![&*session, lockForConfiguration];
             let mut done: bool = msg_send![&*session, setConfiguration: &*ours, error: &mut error];
             if done {
-                let port = if loud { SPEAKER } else { 0 };
+                let port = if loud { TO_SPEAKER } else { 0 };
                 done = msg_send![&*session, overrideOutputAudioPort: port, error: &mut error];
             }
             let () = msg_send![&*session, unlockForConfiguration];

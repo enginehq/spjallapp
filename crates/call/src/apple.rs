@@ -21,7 +21,7 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString};
 
 use crate::low_light::{LowLight, Planes};
 use crate::publish::VideoFeed;
-use crate::{Ended, Ending};
+use crate::{Ended, Ending, May, Use};
 
 /// A captured or decoded picture. It is never written to once made.
 #[derive(Clone)]
@@ -343,6 +343,81 @@ const SETTINGS: &str = "Settings";
 
 pub(crate) const ANSWER: Duration = Duration::from_secs(60);
 
+impl Use {
+    fn media(self) -> Option<&'static AVMediaType> {
+        // SAFETY: constants of AVFoundation.
+        unsafe {
+            match self {
+                Self::Microphone => AVMediaTypeAudio,
+                Self::Camera => AVMediaTypeVideo,
+            }
+        }
+    }
+}
+
+impl May {
+    /// Asks nobody anything.
+    pub fn now(what: Use) -> Self {
+        let Some(media) = what.media() else { return Self::No };
+        // SAFETY: asked for a plain value.
+        match unsafe { AVCaptureDevice::authorizationStatusForMediaType(media) } {
+            AVAuthorizationStatus::Authorized => Self::Yes,
+            AVAuthorizationStatus::NotDetermined => Self::Unasked,
+            _ => Self::No,
+        }
+    }
+
+    /// Whether we may. The user is asked the first time. Blocks until they have answered.
+    pub fn ask(what: Use) -> bool {
+        let Some(media) = what.media() else { return false };
+        let (tx, rx) = mpsc::channel();
+        let block = RcBlock::new(move |yes: objc2::runtime::Bool| {
+            let _ = tx.send(yes.as_bool());
+        });
+        // SAFETY: the block takes what the method gives it.
+        unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &block) };
+        rx.recv_timeout(ANSWER).unwrap_or(false)
+    }
+
+    /// Opens the system's settings where the user can change it.
+    #[cfg(target_os = "macos")]
+    pub fn settings(what: Use) -> Result<()> {
+        let place = match what {
+            Use::Microphone => "Privacy_Microphone",
+            Use::Camera => "Privacy_Camera",
+        };
+        let page = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension";
+        let done =
+            std::process::Command::new("/usr/bin/open").arg(format!("{page}?{place}")).status();
+        ensure!(done?.success(), "macOS does not open them");
+        Ok(())
+    }
+
+    /// Opens the app's own page in the phone's settings.
+    #[cfg(target_os = "ios")]
+    pub fn settings(_: Use) -> Result<()> {
+        DispatchQueue::main().exec_async(|| {
+            // SAFETY: on the main thread, with the methods as UIKit's headers have them.
+            unsafe {
+                let Some(app) = objc2::runtime::AnyClass::get(c"UIApplication") else { return };
+                let app: Retained<AnyObject> = msg_send![app, sharedApplication];
+                // `UIApplicationOpenSettingsURLString`.
+                let page =
+                    objc2_foundation::NSURL::URLWithString(&NSString::from_str("app-settings:"));
+                let with = NSDictionary::<NSString, AnyObject>::new();
+                let nothing: Option<&block2::DynBlock<dyn Fn(objc2::runtime::Bool)>> = None;
+                let () = msg_send![
+                    &*app,
+                    openURL: page.as_deref(),
+                    options: &*with,
+                    completionHandler: nothing,
+                ];
+            }
+        });
+        Ok(())
+    }
+}
+
 /// How to use a camera.
 #[derive(Clone, Copy, Debug)]
 pub struct CameraOptions {
@@ -426,13 +501,7 @@ impl Camera {
     pub fn of(id: Option<&str>, options: CameraOptions) -> Result<Self> {
         // SAFETY: a constant of AVFoundation.
         let video = unsafe { AVMediaTypeVideo }.ok_or_else(|| anyhow!("no camera support"))?;
-        let (tx, rx) = mpsc::channel();
-        let block = RcBlock::new(move |yes: objc2::runtime::Bool| {
-            let _ = tx.send(yes.as_bool());
-        });
-        // SAFETY: the block takes what the method gives it.
-        unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &block) };
-        if !rx.recv_timeout(ANSWER).unwrap_or(false) {
+        if !May::ask(Use::Camera) {
             bail!("the camera is not allowed: {SETTINGS} › Privacy & Security › Camera");
         }
         // SAFETY: live objects, asked for plain values.

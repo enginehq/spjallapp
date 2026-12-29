@@ -14,7 +14,7 @@ use jni::{JNIEnv, JavaVM};
 use livekit::webrtc::video_frame::I420Buffer;
 
 use crate::publish::{VideoFeed, VideoKind};
-use crate::{Ended, Ending, Wanted};
+use crate::{Ended, Ending, May, Use, Wanted};
 
 /// The app's Kotlin. Only the thread that starts the app finds the app's own classes.
 struct Phone {
@@ -92,13 +92,55 @@ fn strings(env: &mut JNIEnv, all: JObject) -> jni::errors::Result<Vec<String>> {
     (0..count).map(one).collect()
 }
 
-/// Asks the user the first time. Blocks until they have answered.
-fn may(permission: &str) -> Result<bool> {
-    let phone = Phone::get()?;
-    phone.with(&phone.phone, |env, class| {
-        let name = env.new_string(format!("android.permission.{permission}"))?;
-        env.call_static_method(class, "ask", "(Ljava/lang/String;)Z", &[(&name).into()])?.z()
-    })
+fn name(what: Use) -> &'static str {
+    match what {
+        Use::Microphone => "android.permission.RECORD_AUDIO",
+        Use::Camera => "android.permission.CAMERA",
+    }
+}
+
+impl May {
+    /// Asks nobody anything. Android does not say whether it would ask when we do.
+    pub fn now(what: Use) -> Self {
+        let now = Phone::get().and_then(|phone| {
+            phone.with(&phone.phone, |env, class| {
+                let name = env.new_string(name(what))?;
+                env.call_static_method(class, "may", "(Ljava/lang/String;)Z", &[(&name).into()])?
+                    .z()
+            })
+        });
+        match now {
+            Ok(true) => Self::Yes,
+            Ok(false) => Self::Unasked,
+            Err(error) => {
+                log::warn!("what the phone allows: {error:#}");
+                Self::Unasked
+            }
+        }
+    }
+
+    /// Whether we may. The user is asked the first time. Blocks until they have answered.
+    pub fn ask(what: Use) -> bool {
+        let asked = Phone::get().and_then(|phone| {
+            phone.with(&phone.phone, |env, class| {
+                let name = env.new_string(name(what))?;
+                env.call_static_method(class, "ask", "(Ljava/lang/String;)Z", &[(&name).into()])?
+                    .z()
+            })
+        });
+        asked.unwrap_or_else(|error| {
+            log::warn!("asking for leave: {error:#}");
+            false
+        })
+    }
+
+    /// Opens the app's own page in the phone's settings.
+    pub fn settings(_: Use) -> Result<()> {
+        let phone = Phone::get()?;
+        phone.with(&phone.phone, |env, class| {
+            env.call_static_method(class, "settings", "()V", &[])?.v()
+        })
+    }
 }
 
 /// While it is kept, the phone is in a call: sound goes both ways while it [`is_ours`], and goes on
@@ -115,7 +157,7 @@ static KEPT: Mutex<usize> = Mutex::new(0);
 impl InCall {
     /// Asks for the microphone the first time. Blocks until the user has answered.
     pub fn begin() -> Result<Self> {
-        let missing = (!may("RECORD_AUDIO")?).then(|| {
+        let missing = (!May::ask(Use::Microphone)).then(|| {
             anyhow!("the microphone is not allowed: Settings › Apps › Spjallapp › Permissions")
         });
         let mut kept = KEPT.lock().unwrap();
@@ -286,7 +328,7 @@ pub fn cameras() -> Vec<String> {
 /// first time. Blocks until it runs. When it is not `wanted` any more by then, it stays off.
 pub fn camera(id: Option<&str>, wanted: &Wanted) -> Result<(Arc<VideoFeed>, CameraCapture, Ended)> {
     static NUMBER: AtomicI64 = AtomicI64::new(1);
-    if !may("CAMERA")? {
+    if !May::ask(Use::Camera) {
         bail!("the camera is not allowed: Settings › Apps › Spjallapp › Permissions");
     }
     wanted.check()?;
