@@ -2,7 +2,7 @@
 # not come instead of 100; clients remember that many too. A sharp screen is 600 packets in a second. When
 # one was lost, and lost again when it was sent again, str0m had already forgotten it, and the
 # picture stood still for three seconds. Its own tests and examples are left out.
-# Drop this when str0m has it.
+# Drop this with the next version after 0.26.0: it can be told how many (algesten/str0m, 1178).
 
 [package]
 edition = "2024"

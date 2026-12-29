@@ -94,14 +94,17 @@ impl Forward {
         let number = (packet.number as i64 + now.number) as u64;
         let time = packet.time.wrapping_add(now.time);
         let patch = vp8.and_then(|vp8| {
-            let mut patch = vp8.patch();
-            if let Some(picture) = vp8.picture_id() {
-                patch = patch.picture_id(picture.wrapping_add(now.picture) & 0x7fff);
-            }
-            if let Some(base_layer) = vp8.tl0_pic_idx() {
-                patch = patch.tl0_pic_idx(base_layer.wrapping_add(now.base_layer));
-            }
-            patch.build().ok()
+            // The number of a picture has 15 bits, or 7 when the sender keeps it short.
+            [0x7fff, 0x7f].into_iter().find_map(|most| {
+                let mut patch = vp8.patch();
+                if let Some(picture) = vp8.picture_id() {
+                    patch = patch.picture_id(picture.wrapping_add(now.picture) & most);
+                }
+                if let Some(base_layer) = vp8.tl0_pic_idx() {
+                    patch = patch.tl0_pic_idx(base_layer.wrapping_add(now.base_layer));
+                }
+                patch.build().ok()
+            })
         });
         if self.last.as_ref().is_none_or(|last| last.number < number) {
             let (picture, base_layer) = match vp8 {
@@ -240,6 +243,30 @@ mod tests {
         let out = pass(&mut forward, large(), 903, 8900, 30, &four).unwrap();
         assert_eq!((out.number, out.time), (FIRST + 4, 200 + 900 + 900 + 900));
         assert_eq!(patched(&out, &four), (9, 92));
+    }
+
+    #[test]
+    fn short_numbers_of_pictures_stay_short() {
+        let mut forward = Forward::default();
+        let at = Instant::now();
+        // Without the bit that says that there are 15.
+        let short = |picture: u8| vec![0x90, 0xe0, picture, 5, 0, 0, 1, 2, 3];
+        let pass = |forward: &mut Forward, from, payload: &[u8]| {
+            let packet = Packet { from, number: 1, time: 0, at, vp8: true, payload };
+            forward.pass(&packet, RATE).unwrap().patch
+        };
+        let patch = |payload: &[u8], picture, base_layer| {
+            let vp8 = Vp8Descriptor::parse(payload).unwrap();
+            vp8.patch().picture_id(picture).tl0_pic_idx(base_layer).build().ok()
+        };
+        forward.aim(Some(small()));
+        let one = short(127);
+        assert_eq!(pass(&mut forward, small(), &one), patch(&one, 127, 5));
+        forward.aim(Some(large()));
+        let two = short(3);
+        let out = pass(&mut forward, large(), &two);
+        assert!(out.is_some());
+        assert_eq!(out, patch(&two, 0, 6));
     }
 
     #[test]

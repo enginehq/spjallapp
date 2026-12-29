@@ -118,6 +118,17 @@ struct Layer {
     last: Instant,
     /// When a whole picture was asked for, or came by itself.
     asked: Instant,
+    /// Somebody lost too much, too early to ask again.
+    again: bool,
+}
+
+impl Track {
+    /// The sizes that can be chosen: what nothing comes of cannot, unless nothing comes of any.
+    fn sizes(&self, now: Instant) -> impl Iterator<Item = &Layer> {
+        let comes = move |layer: &Layer| now.saturating_duration_since(layer.last) < GONE_AFTER;
+        let live = self.layers.iter().any(comes);
+        self.layers.iter().filter(move |layer| comes(layer) || !live)
+    }
 }
 
 #[derive(Default)]
@@ -125,7 +136,6 @@ struct Heard {
     packets: u32,
     loud: u32,
     loudest: i8,
-    speaking: bool,
 }
 
 struct Room {
@@ -589,7 +599,15 @@ impl Room {
             // A sender that starts again does it with another number.
             track.layers.retain(|layer| layer.quality != quality);
             // It begins with a whole picture, so nobody has to ask for one.
-            track.layers.push(Layer { ssrc, quality, bytes: 0, rate: 0, last: now, asked: now });
+            track.layers.push(Layer {
+                ssrc,
+                quality,
+                bytes: 0,
+                rate: 0,
+                last: now,
+                asked: now,
+                again: false,
+            });
             track.layers.sort_by_key(|layer| layer.quality);
             let sid = sid.clone();
             peer.streams.retain(|old, theirs| {
@@ -657,23 +675,31 @@ impl Room {
         let Some(sid) = peer.wanted_in(mid) else { return };
         let of = peer.wants.get(sid).and_then(|want| want.forward.current());
         let sid = sid.to_owned();
-        if let Some(of) = of {
-            self.ask_whole_picture(&sid, of);
+        if let Some(of) = of
+            && !self.ask_whole_picture(&sid, of)
+            && let Some(track) = self.tracks.get_mut(&sid)
+        {
+            // They may not say it again. Who waits for another size is seen to anyway.
+            track.layers.iter_mut().filter(|one| one.ssrc == of).for_each(|one| one.again = true);
         }
     }
 
-    fn ask_whole_picture(&mut self, sid: &str, of: Ssrc) {
+    /// Not when it is too early for that.
+    fn ask_whole_picture(&mut self, sid: &str, of: Ssrc) -> bool {
         let now = Instant::now();
-        let Some(track) = self.tracks.get_mut(sid) else { return };
-        let Some(layer) = track.layers.iter_mut().find(|layer| layer.ssrc == of) else { return };
+        let Some(track) = self.tracks.get_mut(sid) else { return true };
+        let Some(layer) = track.layers.iter_mut().find(|layer| layer.ssrc == of) else {
+            return true;
+        };
         if now.saturating_duration_since(layer.asked) < PICTURE_EVERY {
-            return;
+            return false;
         }
-        layer.asked = now;
+        (layer.asked, layer.again) = (now, false);
         if let Some(owner) = self.peers.get_mut(&track.owner) {
             owner.ask_whole_picture(of);
             self.busy.insert(track.owner);
         }
+        true
     }
 
     // What somebody wants to get.
@@ -761,13 +787,8 @@ impl Room {
                 left = left.map(|left| left - if want.audio { 40_000.0 } else { 0.0 });
                 continue;
             }
-            // What nothing comes of cannot be chosen, unless nothing comes of any.
-            let comes = |layer: &Layer| now.saturating_duration_since(layer.last) < GONE_AFTER;
-            let live = track.layers.iter().any(comes);
             let layers: Vec<_> = track
-                .layers
-                .iter()
-                .filter(|layer| comes(layer) || !live)
+                .sizes(now)
                 .map(|layer| (layer.ssrc, layer.quality, layer.rate as f64))
                 .collect();
             let best = wanted_quality(want, &track.info);
@@ -782,27 +803,11 @@ impl Room {
             left = left.map(|left| left - layers[0].2);
         }
         for (_, sid, layers, most, chosen) in &mut videos {
-            let forward = peer.wants.get(sid).map(|want| &want.forward);
-            let current = forward.and_then(|one| one.waits_for().or(one.current()));
-            while *chosen < *most {
-                let more = layers[*chosen + 1].2 - layers[*chosen].2;
-                // Going up needs some room to spare, or it would go up and down all the time.
-                let has =
-                    current.is_some_and(|it| layers[*chosen + 1..].iter().any(|one| one.0 == it));
-                let needs = if has { more } else { more * 1.2 };
-                if let Some(left) = left.filter(|left| *left < needs) {
-                    let Some(want) = peer.wants.get_mut(sid).filter(|_| has) else { break };
-                    let since = *want.short_since.get_or_insert(now);
-                    if left < needs / 3.0 || now.saturating_duration_since(since) > SHORT_FOR {
-                        want.short_since = None;
-                        break;
-                    }
-                } else if has && let Some(want) = peer.wants.get_mut(sid) {
-                    want.short_since = None;
-                }
-                left = left.map(|left| left - more);
-                *chosen += 1;
-            }
+            let Some(want) = peer.wants.get_mut(sid) else { continue };
+            let current = want.forward.waits_for().or(want.forward.current());
+            let current = layers.iter().position(|layer| Some(layer.0) == current);
+            let rates: Vec<_> = layers[..=*most].iter().map(|layer| layer.2).collect();
+            (*chosen, left) = fitting(&rates, current, left, &mut want.short_since, now);
         }
         let mut waits = Vec::new();
         for (_, sid, layers, _, chosen) in videos {
@@ -872,6 +877,13 @@ impl Room {
         for (id, reason) in self.lost(now) {
             self.leaves(id, reason, Some(Action::Reconnect));
         }
+        let again = self.tracks.iter().flat_map(|(sid, track)| {
+            let again = track.layers.iter().filter(|layer| layer.again);
+            again.map(|layer| (sid.clone(), layer.ssrc))
+        });
+        for (sid, of) in again.collect::<Vec<_>>() {
+            self.ask_whole_picture(&sid, of);
+        }
         if self.ticks.is_multiple_of(4) {
             self.speakers();
         }
@@ -900,18 +912,18 @@ impl Room {
     /// they get less than they want.
     fn reach_for(&mut self, id: PeerId) {
         let Some(peer) = self.peers.get_mut(&id) else { return };
+        let now = Instant::now();
         let (mut all, mut less) = (0, false);
         for (sid, want) in peer.wants.iter().filter(|(_, want)| !want.hidden && want.mid.is_some())
         {
             let Some(track) = self.tracks.get(sid) else { continue };
             let best = wanted_quality(want, &track.info);
-            let layers = track.layers.iter().filter(|layer| want.audio || layer.quality <= best);
-            let Some(most) = layers.max_by_key(|layer| layer.rate) else { continue };
+            let sizes = track.sizes(now).filter(|layer| want.audio || layer.quality <= best);
+            let Some(most) = sizes.max_by_key(|layer| layer.quality) else { continue };
             all += most.rate;
             less |= !want.audio && want.forward.current() != Some(most.ssrc);
         }
         let desired = Bitrate::bps(all * 13 / 10 + 300_000);
-        let now = Instant::now();
         peer.less_since = less.then(|| peer.less_since.unwrap_or(now));
         let fill = peer.less_since.is_some_and(|since| {
             (now - since).as_millis() % FILL_EVERY.as_millis() < FILL_FOR.as_millis()
@@ -936,17 +948,21 @@ impl Room {
     }
 
     fn speakers(&mut self) {
-        let mut changed = Vec::new();
+        // Somebody may send several sounds, or have ended the one that they spoke in.
+        let mut loud: HashMap<PeerId, i8> = HashMap::new();
         for track in self.tracks.values_mut().filter(|track| track.info.kind == AUDIO) {
             let heard = std::mem::take(&mut track.heard);
-            let speaking = heard.loud > 0 && heard.loud * 5 >= heard.packets * 2;
-            track.heard.speaking = speaking;
-            if speaking != heard.speaking
-                && let Some(owner) = self.peers.get(&track.owner)
-            {
-                let level =
-                    if speaking { 10_f32.powf(f32::from(heard.loudest) / 20.0) } else { 0.0 };
-                changed.push(SpeakerInfo { sid: owner.sid.clone(), level, active: speaking });
+            if heard.loud > 0 && heard.loud * 5 >= heard.packets * 2 {
+                let loudest = loud.entry(track.owner).or_insert(heard.loudest);
+                *loudest = heard.loudest.max(*loudest);
+            }
+        }
+        let mut changed = Vec::new();
+        for peer in self.peers.values_mut() {
+            let loudest = loud.get(&peer.id);
+            if std::mem::replace(&mut peer.speaking, loudest.is_some()) != loudest.is_some() {
+                let level = loudest.map_or(0.0, |loudest| 10_f32.powf(f32::from(*loudest) / 20.0));
+                changed.push(SpeakerInfo { sid: peer.sid.clone(), level, active: peer.speaking });
             }
         }
         if !changed.is_empty() {
@@ -1064,5 +1080,82 @@ fn mime_type(codec: Codec) -> &'static str {
         Codec::Vp9 => "video/vp9",
         Codec::Av1 => "video/av1",
         _ => "video/vp8",
+    }
+}
+
+/// Which of the sizes somebody gets, by how much comes of each, and what is `left` for others then.
+/// The smallest is already paid for. `None` is when nobody knows yet what their line carries.
+fn fitting(
+    rates: &[f64],
+    current: Option<usize>,
+    left: Option<f64>,
+    short_since: &mut Option<Instant>,
+    now: Instant,
+) -> (usize, Option<f64>) {
+    let most = rates.len() - 1;
+    let Some(mut left) = left else {
+        *short_since = None;
+        return (most, None);
+    };
+    let current = current.map(|current| current.min(most));
+    let mut fits = 0;
+    while fits < most {
+        let more = rates[fits + 1] - rates[fits];
+        // Going up needs some room to spare, or it would go up and down all the time.
+        let has = current.is_some_and(|current| current > fits);
+        if left < if has { more } else { more * 1.2 } {
+            break;
+        }
+        left -= more;
+        fits += 1;
+    }
+    let Some(current) = current.filter(|current| *current > fits) else {
+        *short_since = None;
+        return (fits, Some(left));
+    };
+    let more = rates[current] - rates[fits];
+    let since = *short_since.get_or_insert(now);
+    if left < more / 3.0 || now.saturating_duration_since(since) > SHORT_FOR {
+        *short_since = None;
+        return (fits, Some(left));
+    }
+    (current, Some(left - more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_is_too_small_gets_a_smaller_size_after_a_while() {
+        let rates = [100.0, 300.0, 900.0];
+        let start = Instant::now();
+        let mut since = None;
+        let mut at = |current, left: f64, ms| {
+            let now = start + Duration::from_millis(ms);
+            fitting(&rates, current, Some(left - rates[0]), &mut since, now).0
+        };
+        assert_eq!(at(Some(2), 600.0, 0), 2, "it may be over soon");
+        assert_eq!(at(Some(2), 600.0, 1000), 2);
+        assert_eq!(at(Some(2), 600.0, 1600), 1);
+        assert_eq!(at(Some(1), 600.0, 2000), 1);
+        // It was over in between, and counts from the beginning.
+        assert_eq!(at(Some(2), 600.0, 3000), 2);
+        assert_eq!(at(Some(2), 1000.0, 4000), 2);
+        assert_eq!(at(Some(2), 600.0, 5000), 2);
+        // Far too small.
+        assert_eq!(at(Some(2), 350.0, 5100), 1);
+        assert_eq!(at(Some(2), 110.0, 5200), 0);
+        // Up only with room to spare.
+        assert_eq!(at(Some(1), 950.0, 6000), 1);
+        assert_eq!(at(Some(1), 1100.0, 6500), 2);
+    }
+
+    #[test]
+    fn what_nobody_knows_yet_is_no_reason_for_less() {
+        let mut since = Some(Instant::now());
+        assert_eq!(fitting(&[1.0, 2.0], None, None, &mut since, Instant::now()), (1, None));
+        assert_eq!(since, None);
+        assert_eq!(fitting(&[5.0], Some(2), Some(-3.0), &mut since, Instant::now()).0, 0);
     }
 }

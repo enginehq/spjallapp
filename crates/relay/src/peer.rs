@@ -57,6 +57,8 @@ pub struct Peer {
     sending: Vec<Section>,
     /// How much gets through to them, in bits per second.
     pub estimate: Option<u64>,
+    /// Everybody was told that they speak.
+    pub speaking: bool,
     /// Since when they get less than they want.
     pub less_since: Option<Instant>,
     /// How much later it is here than on their clock when their packets come, in seconds.
@@ -127,6 +129,16 @@ enum Used {
     Leaving,
 }
 
+/// Makes room for something else in a section: with the next answer it gets another stream, with
+/// numbers of its own. str0m could also give the old one another number, but then what the client
+/// says about it, such as what it lost, is looked for under the old number and never found.
+fn forget_sent(rtc: &mut Rtc, mid: Mid) {
+    let mut direct = rtc.direct_api();
+    if let Some(ssrc) = direct.stream_tx_by_mid(mid, None).map(|stream| stream.ssrc()) {
+        direct.remove_stream_tx(ssrc);
+    }
+}
+
 /// What came of polling.
 pub enum Happened {
     Connected,
@@ -189,6 +201,7 @@ impl Peer {
             asked: false,
             sending: Vec::new(),
             estimate: None,
+            speaking: false,
             less_since: None,
             clock: None,
             rtc,
@@ -294,14 +307,7 @@ impl Peer {
             want.mid = Some(slot.mid);
             want.told = false;
             if std::mem::replace(&mut slot.before, true) {
-                // Another stream for something else, with numbers of its own.
-                let mut direct = self.rtc.direct_api();
-                let ssrc = direct.new_ssrc();
-                let again = direct
-                    .stream_tx_by_mid(slot.mid, None)
-                    .is_some_and(|stream| stream.rtx().is_some())
-                    .then(|| direct.new_ssrc());
-                direct.reset_stream_tx(slot.mid, None, ssrc, again);
+                forget_sent(&mut self.rtc, slot.mid);
             }
         }
 
@@ -562,5 +568,41 @@ impl Peer {
         for path in self.paths.drain() {
             self.net.forget_path(path, self.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use str0m::media::{Direction, MediaKind};
+
+    #[test]
+    fn something_else_in_a_section_is_a_stream_that_is_found() {
+        let now = Instant::now();
+        let make = || Rtc::builder().set_rtp_mode(true).build(now);
+        let (mut client, mut server) = (make(), make());
+        let mut round = |server: &mut Rtc, add: bool| {
+            let mut change = client.sdp_api();
+            // Something has to change, or there is no offer.
+            let kind = if add { MediaKind::Video } else { MediaKind::Audio };
+            let mid = change.add_media(kind, Direction::RecvOnly, None, None, None);
+            let (offer, pending) = change.apply().unwrap();
+            let answer = server.sdp_api().accept_offer(offer).unwrap();
+            client.sdp_api().accept_answer(pending, answer).unwrap();
+            mid
+        };
+        let mid = round(&mut server, true);
+        let ssrcs = |server: &mut Rtc| {
+            let mut direct = server.direct_api();
+            let stream = direct.stream_tx_by_mid(mid, None).expect("there is a stream");
+            (stream.ssrc(), stream.rtx().expect("lost packets can be sent again"))
+        };
+        let old = ssrcs(&mut server);
+        forget_sent(&mut server, mid);
+        round(&mut server, false);
+        let new = ssrcs(&mut server);
+        assert!(old.0 != new.0 && old.1 != new.1);
+        assert!(server.direct_api().stream_tx(&old.0).is_none());
+        assert_eq!(server.direct_api().stream_tx(&new.0).map(|one| one.ssrc()), Some(new.0));
     }
 }

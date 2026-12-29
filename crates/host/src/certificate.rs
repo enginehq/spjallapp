@@ -69,6 +69,8 @@ impl One {
 #[derive(Default)]
 struct Have {
     good: Option<One>,
+    /// What could not be written yet.
+    unwritten: Option<String>,
     challenge: Option<Arc<CertifiedKey>>,
 }
 
@@ -121,6 +123,17 @@ impl Kept {
         have.good.as_ref().is_some_and(|one| one.until > SystemTime::now())
     }
 
+    /// Without that, another one would be asked for with every start, and they give only a few in a
+    /// week. It is in use all the same.
+    fn write(&self) -> Result<()> {
+        let mut have = self.have.write().unwrap();
+        if let Some(pem) = &have.unwritten {
+            write(&self.file(), pem.as_bytes())?;
+            have.unwritten = None;
+        }
+        Ok(())
+    }
+
     /// How long until it is time for another: when a third of it is left.
     fn wait(&self) -> Duration {
         let have = self.have.read().unwrap();
@@ -136,10 +149,15 @@ impl Kept {
 pub async fn keep(kept: Arc<Kept>, authority: Authority) {
     let mut failed = 0;
     loop {
+        let mut look = Duration::from_secs(60 * 60);
+        if let Err(error) = kept.write() {
+            log::error!("the new certificate is in use, but cannot be written: {error:#}");
+            look = Duration::from_secs(60);
+        }
         let wait = kept.wait();
         if !wait.is_zero() {
             // By the clock of the machine, which may be set or have slept.
-            tokio::time::sleep(wait.min(Duration::from_secs(60 * 60))).await;
+            tokio::time::sleep(wait.min(look)).await;
             continue;
         }
         match get(&kept, &authority).await {
@@ -198,11 +216,9 @@ async fn get(kept: &Kept, authority: &Authority) -> Result<()> {
     let chain = order.poll_certificate(&patience).await.context("fetching it")?;
     let pem = format!("{}{chain}", key.serialize_pem());
     let one = read(pem.as_bytes())?;
-    let kept_it = write(&kept.file(), pem.as_bytes());
-    kept.have.write().unwrap().good = Some(one);
-    // It is good all the same. But with every start another one would be asked for, and they give
-    // only a few in a week.
-    kept_it.context("it is in use, but could not be written")
+    let mut have = kept.have.write().unwrap();
+    (have.good, have.unwritten) = (Some(one), Some(pem));
+    Ok(())
 }
 
 /// Who we are to them. It is a key that was made the first time.
@@ -290,4 +306,24 @@ fn write(file: &Path, bytes: &[u8]) -> Result<()> {
         std::fs::rename(&new, file)
     };
     write().with_context(|| format!("writing {file:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_could_not_be_written_is_written_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = folder.path().join("state");
+        let kept = Kept::open(&state, "example.org").unwrap();
+        kept.have.write().unwrap().unwritten = Some("it".into());
+        assert!(kept.write().is_err(), "there is no such folder");
+        std::fs::create_dir(&state).unwrap();
+        kept.write().unwrap();
+        assert_eq!(std::fs::read_to_string(kept.file()).unwrap(), "it");
+        std::fs::remove_file(kept.file()).unwrap();
+        kept.write().unwrap();
+        assert!(!kept.file().exists(), "once is enough");
+    }
 }
