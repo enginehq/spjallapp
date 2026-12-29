@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
-use rune::{Color, El, Icon, LiveRegion, NativeSurface, SurfaceFit, col, el, row, spacer};
+use rune::{Color, El, Icon, LiveRegion, NativeSurface, SurfaceFit, Tx, col, el, row, spacer};
 use spjalla_model::{ChatId, Millis, Person};
 
+use crate::full::Full;
 use crate::icons;
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
@@ -139,6 +140,21 @@ pub enum Shows {
     Screen(Option<NativeSurface>),
 }
 
+impl Shows {
+    pub(crate) fn is_video(&self) -> bool {
+        matches!(self, Self::Camera(_) | Self::Screen(_))
+    }
+
+    /// How wide and high the picture is.
+    pub(crate) fn shape(&self) -> Option<(f32, f32)> {
+        let (Self::Camera(Some(surface)) | Self::Screen(Some(surface))) = self else {
+            return None;
+        };
+        let (_, [w, h]) = surface.latest_transfer_and_display_size()?;
+        (w > 0 && h > 0).then_some((w as f32, h as f32))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ringing {
     pub chat: ChatId,
@@ -150,16 +166,16 @@ pub struct Ringing {
 }
 
 /// A call is dark in both themes, so that the pictures are what is bright.
-struct Ink {
-    back: Color,
+pub(crate) struct Ink {
+    pub back: Color,
     tile: Color,
     text: Color,
-    faint: Color,
+    pub faint: Color,
     button: Color,
     leave: Color,
 }
 
-fn ink() -> Ink {
+pub(crate) fn ink() -> Ink {
     let c = Color::srgb;
     Ink {
         back: c(0x111516),
@@ -215,15 +231,36 @@ pub(crate) fn panel(
         let size = (area.1 * 0.45).clamp(48.0, 128.0);
         let face = look.face(s, &call.title, picture, size);
         let face = el().key("tiles").size(area.0, area.1).center().child(face);
-        return body.child(face.mx(pad).mt(pad)).child(controls(s, look, &ink, call, bar));
+        return body.child(face.mx(pad).mt(pad)).child(controls(s, look, &ink, call, (width, bar)));
     }
-    body.child(tiles(s, look, &ink, &call.tiles, area).mx(pad).mt(pad))
-        .child(controls(s, look, &ink, call, bar))
+    body.child(tiles(s, look, &ink, &call.tiles, area).mx(pad).mt(pad)).child(controls(
+        s,
+        look,
+        &ink,
+        call,
+        (width, bar),
+    ))
+}
+
+/// The tile that is larger than the others: the chosen one, or else a screen.
+pub(crate) fn front(s: &Window, tiles: &[Tile], chosen: Option<&Arc<str>>) -> Option<usize> {
+    let is = |f: &dyn Fn(&Tile) -> bool| tiles.iter().position(|t| f(t) && !s.is_out(&t.id));
+    let chosen = chosen.and_then(|id| is(&|t| t.id == *id));
+    chosen.or_else(|| is(&|t| matches!(t.shows, Shows::Screen(_))))
+}
+
+/// Whose it is, and whether it is a screen.
+pub(crate) fn title(look: &Look, t: &Tile) -> String {
+    let name = if t.mine { look.w.you } else { &*t.person.name };
+    match t.shows {
+        Shows::Screen(_) => format!("{name}: {}", look.w.screen),
+        _ => name.into(),
+    }
 }
 
 fn tiles(s: &Window, look: &Look, ink: &Ink, tiles: &[Tile], (w, h): (f32, f32)) -> El {
     let whole = el().key("tiles").size(w, h);
-    let screen = tiles.iter().position(|t| matches!(t.shows, Shows::Screen(_)));
+    let screen = front(s, tiles, s.full.as_ref().and_then(|full| full.front.as_ref()));
     let Some(screen) = screen.filter(|_| tiles.len() > 1) else {
         return whole.children(
             places(tiles.len(), (w, h), look.touch)
@@ -314,12 +351,31 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
         .radius(look.k.radius.lg)
         .clip_soft(0.0)
         .fill(ink.tile);
+    let out = s.is_out(&t.id);
     let place = match &t.shows {
+        _ if out => {
+            let id = t.id.clone();
+            let back = look
+                .button(words.take_in)
+                .on_press(move |s: &mut Window| s.take_in(&id))
+                .build(&look.k)
+                .key(format!("take-in {}", t.id));
+            let said = look.small(words.in_own_window).color(ink.faint).truncate();
+            // With little room only what can be done about it.
+            let said = (h > 120.0).then_some(said);
+            place.center().child(col().items_center().gap(10.0).children(said).child(back))
+        }
         Shows::Camera(Some(surface)) => place.child(
-            el().size(w, h).radius(look.k.radius.lg).native_surface(surface, SurfaceFit::Fill),
+            el().key("picture")
+                .size(w, h)
+                .radius(look.k.radius.lg)
+                .native_surface(surface, SurfaceFit::Fill),
         ),
         Shows::Screen(Some(surface)) => place.child(
-            el().size(w, h).radius(look.k.radius.lg).native_surface(surface, SurfaceFit::Fit),
+            el().key("picture")
+                .size(w, h)
+                .radius(look.k.radius.lg)
+                .native_surface(surface, SurfaceFit::Fit),
         ),
         Shows::Screen(None) => place.center().child(look.icon(&icons::SCREEN, 32.0, ink.faint)),
         Shows::Voice | Shows::Camera(None) | Shows::WaitingForKey | Shows::Untrusted => {
@@ -337,6 +393,7 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
         }
     };
     let mut plate = row()
+        .key("name")
         .pin(Some(8.0), None, None, Some(8.0))
         .max_w(w - 16.0)
         .h(24.0)
@@ -370,6 +427,15 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
             .child(look.icon(&icons::WARNING, 14.0, warning))
             .child(look.small(words.changed).color(warning).truncate().shrink())
     }));
+    let place =
+        place.children((!out && t.shows.is_video()).then(|| tile_buttons(s, look, ink, t, (w, h))));
+    // A finger or a click on the picture itself.
+    let place = if !out && (s.full.is_some() || look.touch) {
+        let id = t.id.clone();
+        place.on_press(move |s: &mut Window| s.press_tile(&id))
+    } else {
+        place
+    };
     if t.speaking {
         // Over the picture, so that a bright one does not hide it.
         return place.child(
@@ -382,7 +448,43 @@ fn tile(s: &Window, look: &Look, ink: &Ink, t: &Tile, [x, y, w, h]: [f32; 4]) ->
     place
 }
 
-fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> El {
+/// What can be done with one video, in its corner.
+fn tile_buttons(s: &Window, look: &Look, ink: &Ink, t: &Tile, (w, h): (f32, f32)) -> El {
+    let button = |key: &str, icon: &'static Icon, label: &str| {
+        el().key(format!("{key} {}", t.id))
+            .role("button")
+            .label(label)
+            .help(label)
+            .focusable(true)
+            .press_on_return()
+            .size(30.0, 30.0)
+            .center()
+            .radius(8.0)
+            .fill(Color::BLACK.alpha(0.58))
+            .hover(Color::WHITE.alpha(0.16))
+            .child(look.icon(icon, 18.0, ink.text))
+    };
+    let (id, title) = (t.id.clone(), title(look, t));
+    // On a phone the picture itself is the button.
+    let room = !look.touch && w >= 150.0 && h >= 90.0;
+    let own = room.then(|| {
+        button("own-window", &icons::OWN_WINDOW, look.w.own_window)
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.take_out(&id, title.clone(), tx))
+    });
+    let id = t.id.clone();
+    // Nor is there room for two on a small one.
+    let full = (room && w >= 220.0 && s.full.is_none()).then(|| {
+        button("full", &icons::FULL, look.w.full).on_press(move |s: &mut Window| s.press_tile(&id))
+    });
+    row()
+        .key("tile-buttons")
+        .pin(None, Some(8.0), Some(8.0), None)
+        .gap(6.0)
+        .children(own)
+        .children(full)
+}
+
+fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, (width, height): (f32, f32)) -> El {
     let w = look.w;
     let round =
         |key: &'static str, icon: &'static Icon, label: &str, lit: bool, ask: Option<CallAsk>| {
@@ -413,8 +515,26 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
         (&icons::CAMERA_OFF, w.camera_on)
     };
     let share_label = if call.sharing { w.share_stop } else { w.share };
-    let (size, size_label) =
-        if s.call_big { (&icons::SMALLER, w.smaller) } else { (&icons::BIGGER, w.bigger) };
+    // Behind a call by link there is no chat to show, and a phone has no room for a step between.
+    let size = (!look.touch && s.full.is_none() && call.link.is_none()).then(|| {
+        let (icon, label) =
+            if s.call_big { (&icons::SMALLER, w.smaller) } else { (&icons::BIGGER, w.bigger) };
+        round("call-size", icon, label, false, None)
+            .fill(Color::TRANSPARENT)
+            .on_press(|s: &mut Window| s.enlarge_call(!s.call_big))
+    });
+    let full = {
+        let (icon, label) = match s.full {
+            Some(_) => (&icons::FULL_END, w.full_end),
+            None => (&icons::FULL, w.full),
+        };
+        round("call-full-screen", icon, label, false, None)
+            .fill(Color::TRANSPARENT)
+            .on_press(|s: &mut Window| s.set_full(s.full.is_none().then(Full::default)))
+    };
+    // The tiles have it as well.
+    let full = (size.is_none() || width >= 480.0).then_some(full);
+    let both = size.is_some() && full.is_some();
     row()
         .key("call-controls")
         .role("toolbar")
@@ -439,6 +559,7 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
                 .fill(Color::TRANSPARENT)
                 .on_press(|s: &mut Window| s.show(Sheet::CallDevices))
         })
+        .children(both.then(|| el().w(44.0)))
         .child(spacer())
         .child(round("microphone", mic, mic_label, call.muted, Some(CallAsk::Mute(!call.muted))))
         .child(round("camera", camera, camera_label, false, Some(CallAsk::Camera(!call.camera))))
@@ -462,13 +583,8 @@ fn controls(s: &Window, look: &Look, ink: &Ink, call: &Current, height: f32) -> 
                 .hover(ink.leave.alpha(0.85)),
         )
         .child(spacer())
-        // Behind a call by link there is no chat to show.
-        .child(match call.link {
-            Some(_) => el().w(44.0),
-            None => round("call-size", size, size_label, false, None)
-                .fill(Color::TRANSPARENT)
-                .on_press(|s: &mut Window| s.enlarge_call(!s.call_big)),
-        })
+        .children(size)
+        .children(full)
 }
 
 /// Somebody is calling. It does not take the keyboard: whoever is writing would answer with the

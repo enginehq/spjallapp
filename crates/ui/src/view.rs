@@ -8,7 +8,7 @@ use spjalla_model::{Ask, Line, Stage};
 
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
-use crate::{call, chat, details, emoji, icons, line, list, sheets, sign_in};
+use crate::{call, chat, details, emoji, full, icons, line, list, sheets, sign_in};
 
 /// Space that the system needs at the edges: rounded corners, a camera, the keyboard.
 #[derive(Clone, Copy, Default)]
@@ -60,8 +60,13 @@ fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
     s.roomy.set(width >= ROOMY);
     s.touch.set(look.touch);
     let mut over = Vec::new();
+    let full = s.full.as_ref().and_then(|full| Some((full, s.call_here()?)));
     let mut panes = row().key("panes").w_full().grow(1.0).min_h(0.0);
-    if !narrow || s.picked.is_none() {
+    if let Some((full, call)) = full {
+        let bar = chrome.height.max(0.0);
+        panes = panes.child(full::view(s, look, call, full, edges, bar, (width, height)));
+    }
+    if full.is_none() && (!narrow || s.picked.is_none()) {
         let own = Edges {
             right: if narrow { right } else { 0.0 },
             trailing: if narrow { edges.trailing } else { 0.0 },
@@ -70,7 +75,7 @@ fn whole(s: &Window, cx: &mut Cx<Window>, look: &Rc<Look>) -> El {
         let wide = if narrow { width } else { LIST + left };
         panes = panes.child(list::view(s, look, me, own, wide));
     }
-    if !narrow || s.picked.is_some() {
+    if full.is_none() && (!narrow || s.picked.is_some()) {
         let beside = s.details && s.open().is_some() && width >= ROOMY;
         let taken =
             if narrow { 0.0 } else { LIST + left } + if beside { DETAILS + right } else { 0.0 };

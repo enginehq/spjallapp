@@ -7,11 +7,14 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rune::{ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker};
+use rune::{
+    ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker, WindowHandle,
+};
 use rune_kit::{ImageZoom, KitTheme, SelectState};
 use spjalla_model::*;
 
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
+use crate::full::{Around, Full, Out};
 use crate::pictures::Pictures;
 use crate::style;
 use crate::welcome::{AllowAsk, May, Need};
@@ -43,6 +46,14 @@ pub struct Window {
     pub(crate) calls: Calls,
     /// The call fills the pane, and the chat under it is hidden.
     pub(crate) call_big: bool,
+    /// It hides the chat, asked for or not. Set while drawing.
+    pub(crate) call_over: Cell<bool>,
+    /// The call fills the window.
+    pub(crate) full: Option<Full>,
+    /// The videos that have windows of their own.
+    pub(crate) out: Vec<Out>,
+    pub(crate) on_windows: Box<dyn Fn(Vec<WindowHandle>)>,
+    pub(crate) around: Around,
     pub(crate) pictures: Pictures,
 
     /// The chat the person chose. `view.open` follows a moment later.
@@ -248,6 +259,11 @@ impl Window {
             lang: None,
             calls: Calls::default(),
             call_big: false,
+            call_over: Cell::new(false),
+            full: None,
+            out: Vec::new(),
+            on_windows: Box::new(|_| ()),
+            around: Around::default(),
             pictures: Pictures::default(),
             picked: None,
             waiting: false,
@@ -422,6 +438,7 @@ impl Window {
             }
             self.show_link_call();
         }
+        self.keep_videos();
         self.greet_now();
         self.look_at_lines();
     }
@@ -656,6 +673,7 @@ impl Window {
         self.stop_typing();
         self.details = false;
         self.call_big = false;
+        self.full = None;
         if self.picked.as_ref() != Some(id) {
             self.leave_chat_sheet();
             self.picked = Some(id.clone());
@@ -787,6 +805,7 @@ impl Window {
         self.waiting = false;
         self.details = false;
         self.call_big = false;
+        self.full = None;
         self.ask(Ask::Close);
     }
 
@@ -814,10 +833,11 @@ impl Window {
 
     /// The chat whose lines are on the screen: no call, no sheet and no details over them, and
     /// nobody works in another window.
-    fn looks_at(&self) -> Option<&ChatId> {
+    pub(crate) fn looks_at(&self) -> Option<&ChatId> {
         let open = self.open()?;
         let mut calls = self.calls.current.iter();
-        let hidden = (self.call_big && calls.any(|call| call.chat == open.id))
+        let hidden = ((self.call_over.get() || self.full.is_some())
+            && calls.any(|call| call.chat == open.id))
             || (self.details && !self.roomy.get())
             || self.sheet.is_some()
             || self.view.safety.checking.is_some()
@@ -826,7 +846,7 @@ impl Window {
         (self.active && !hidden).then_some(&open.id)
     }
 
-    fn look_at_lines(&mut self) {
+    pub(crate) fn look_at_lines(&mut self) {
         let now = self.looks_at().cloned();
         if self.looking_at != now {
             self.looking_at.clone_from(&now);
@@ -1341,6 +1361,9 @@ impl Window {
         } else if key.is_command('n') {
             self.show(Sheet::NewChat { group: false });
             true
+        } else if key.key == Key::Escape && self.full.is_some() {
+            self.set_full(None);
+            true
         } else if key.key == Key::Escape && self.details {
             self.show_details(false);
             true
@@ -1352,6 +1375,7 @@ impl Window {
     /// For `AppSpec::poll`: what waits for time to pass.
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        self.tell_around(tx);
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();

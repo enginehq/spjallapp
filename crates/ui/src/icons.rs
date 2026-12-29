@@ -49,5 +49,8 @@ icons! {
     LEAVE "leave" r#"<path d="M8.5 4H6A1.5 1.5 0 0 0 4.5 5.5V14.5A1.5 1.5 0 0 0 6 16H8.5M8.5 10H16M13 7L16 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     PICTURE "picture" r#"<rect x="3.5" y="4.5" width="13" height="11" rx="1.8" stroke="currentColor" stroke-width="1.5"/><circle cx="7.4" cy="8.2" r="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M4 14L8.3 10.8L10.6 12.6L13.2 9.8L16.2 12.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     BIGGER "bigger" r#"<path d="M11.5 4.5H15.5V8.5M8.5 15.5H4.5V11.5M15 5L11.4 8.6M5 15L8.6 11.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    OWN_WINDOW "own-window" r#"<path d="M9 4.5H5.5A1.5 1.5 0 0 0 4 6V14.5A1.5 1.5 0 0 0 5.5 16H14A1.5 1.5 0 0 0 15.5 14.5V11M12 4.2H15.8V8M15.4 4.6L9.8 10.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    FULL "full" r#"<path d="M4.2 8V4.2H8M12 4.2H15.8V8M15.8 12V15.8H12M8 15.8H4.2V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    FULL_END "full-end" r#"<path d="M8 4.2V8H4.2M15.8 8H12V4.2M12 15.8V12H15.8M4.2 12H8V15.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     SMALLER "smaller" r#"<path d="M15.5 8.5H11.5V4.5M4.5 11.5H8.5V15.5M11.8 8.2L15.5 4.5M8.2 11.8L4.5 15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
 }

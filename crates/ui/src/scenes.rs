@@ -6,6 +6,7 @@ use rune::NativeSurface;
 use spjalla_model::*;
 
 use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, Shows, Tile};
+use crate::full::{Full, Out};
 use crate::welcome::{May, Need};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window};
 
@@ -202,6 +203,22 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_calls(call(true));
         s.call_big = true;
     }),
+    ("call-full", |s| {
+        s.set_view(view());
+        s.set_calls(call(true));
+        s.set_full(Some(Full::default()));
+    }),
+    ("call-bare", |s| {
+        s.set_view(view());
+        s.set_calls(call(true));
+        s.set_full(Some(Full { front: None, bare: true }));
+    }),
+    ("call-own-window", |s| {
+        s.set_view(view());
+        s.set_calls(call(true));
+        s.call_big = true;
+        s.out.push(Out { tile: "screen".into(), window: rune::WindowHandle::new("video screen") });
+    }),
     ("unsent", |s| {
         let mut view = view();
         let what = |chat: &str, text: Option<&str>, files: &[&str]| Unsent {
@@ -324,7 +341,7 @@ pub fn ringing() -> Calls {
     }
 }
 
-fn call(screen: bool) -> Calls {
+pub(crate) fn call(screen: bool) -> Calls {
     let surface = |shade| {
         let surface = NativeSurface::new();
         let mut bytes = rune::native_surface::synthetic(640, 360, shade);

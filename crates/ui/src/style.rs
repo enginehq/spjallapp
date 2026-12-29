@@ -88,7 +88,8 @@ fn kit(env: &KitEnv) -> Kit {
         extra_large: square(48.0),
     });
     k.metrics.field = Some(FieldMetrics {
-        height: if touch { 46.0 } else { 38.0 },
+        // The letters grow in it, and the room around them need not as much.
+        height: if touch { 26.0 + 20.0 / env.text_scale.max(1.0) } else { 38.0 },
         padding_x: 12.0,
         ..FieldMetrics::kit(&k)
     });

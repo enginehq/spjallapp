@@ -54,19 +54,19 @@ pub fn view(
     let here = s.calls.current.as_ref().filter(|call| call.chat == open.id);
     if let Some(call) = here {
         let room = height - look.top - edges.top;
-        let room = if s.call_big {
-            room - edges.bottom
-        } else {
-            (room * if room > 600.0 { 0.5 } else { 0.4 }).clamp(170.0, 460.0)
-        };
+        let part = (room * if room > 600.0 { 0.5 } else { 0.4 }).clamp(170.0, 460.0);
+        // On a phone that lies on its side nothing would be left for the chat.
+        let big = s.call_big || look.touch && room - part < 220.0;
+        s.call_over.set(big);
+        let room = if big { room - edges.bottom } else { part };
         pane = pane.child(call::panel(
             s,
             look,
             call,
             (width, room),
-            if s.call_big { edges.bottom } else { 0.0 },
+            if big { edges.bottom } else { 0.0 },
         ));
-        if s.call_big {
+        if big {
             return pane;
         }
     } else {

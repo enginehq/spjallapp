@@ -87,6 +87,13 @@ impl App {
         self.wait(0.4);
     }
 
+    /// As a finger does. A press as from a mouse makes a desktop of a phone.
+    fn tap(&mut self, key: &str) {
+        self.press(key);
+        self.rt.set_touch_controls(true);
+        self.wait(0.4);
+    }
+
     fn key(&mut self, key: Key) {
         self.rt.key(KeyEvent::from(key));
         self.wait(0.05);
@@ -1319,10 +1326,7 @@ fn a_phone_has_its_own_ways_to_choose_in_a_call() {
     });
     app.calls_are(calls.clone());
     for button in ["loud", "loud", "camera-turn"] {
-        app.press(button);
-        // A press as from a mouse makes a desktop of it.
-        app.rt.set_touch_controls(true);
-        app.wait(0.4);
+        app.tap(button);
     }
     let used = |asked: Vec<CallAsk>| -> Vec<_> {
         let id = |ask| match ask {
@@ -1421,4 +1425,85 @@ fn it_waits_until_a_call_is_over() {
     assert!(app.rt.find("go-on").is_none());
     app.calls_are(Calls::default());
     assert!(app.rt.find("go-on").is_some());
+}
+
+#[test]
+fn a_call_on_a_phone_takes_the_whole_screen_and_then_only_the_picture() {
+    let mut app = phone((874.0, 402.0), [0.0, 62.0, 20.0, 62.0]);
+    app.calls_are(scenes::call(true));
+    assert!(app.rt.find("list").is_some());
+    app.tap("call-full-screen");
+    for gone in ["list", "chat-top"] {
+        assert!(app.rt.find(gone).is_none(), "{gone}");
+    }
+    // Clear of the camera and the corners, with everything there is.
+    let [x, _, w, _] = rect(&app, "call-panel");
+    assert!(x >= 62.0 && x + w <= 874.0 - 62.0);
+    assert!(app.rt.find("microphone").is_some() && app.rt.state.looks_at().is_none());
+    app.tap("tile screen");
+    assert_eq!(rect(&app, "call-bare"), [0.0, 0.0, 874.0, 402.0]);
+    assert!(app.rt.find("microphone").is_none());
+    app.tap("call-bare");
+    assert!(app.rt.find("microphone").is_some());
+    // Somebody else, large.
+    let id = app.rt.state.calls.current.as_ref().unwrap().tiles[0].id.clone();
+    let key = format!("tile {id}");
+    let small = rect(&app, &key)[2];
+    app.tap(&key);
+    assert!(rect(&app, &key)[2] > small * 2.0 && app.rt.find("microphone").is_some());
+    app.tap("call-full-screen");
+    // There is no room for the chat beside it.
+    assert!(app.rt.find("list").is_some() && app.rt.find("write").is_none());
+    assert!(app.rt.state.looks_at().is_none());
+    // Pressed outside of it, a picture becomes large.
+    app.tap("tile screen");
+    assert!(app.rt.find("list").is_none() && app.rt.find("microphone").is_some());
+    app.calls_are(Calls::default());
+    assert!(app.rt.find("list").is_some() && app.rt.state.full.is_none());
+}
+
+#[test]
+fn escape_leaves_the_full_screen() {
+    let mut app = App::wide();
+    app.calls_are(scenes::call(true));
+    app.press("full screen");
+    assert!(app.rt.find("list").is_none());
+    app.rt.update(|s, tx| assert!(s.key(&KeyEvent::from(Key::Escape), tx)));
+    app.wait(0.3);
+    assert!(app.rt.find("list").is_some());
+}
+
+#[test]
+fn a_video_goes_into_a_window_of_its_own_and_comes_back() {
+    let mut app = App::wide();
+    let windows = Rc::new(RefCell::new(0));
+    let there = windows.clone();
+    app.rt.update(|s, _| s.on_windows = Box::new(move |all| *there.borrow_mut() = all.len()));
+    app.calls_are(scenes::call(true));
+    app.press("call-size");
+    let large = rect(&app, "tile screen")[2];
+    app.press("own-window screen");
+    assert!(app.rt.state.is_out("screen") && *windows.borrow() == 1);
+    // The others get the room.
+    assert!(rect(&app, "tile screen")[2] < large);
+    assert!(app.rt.find("own-window screen").is_none());
+    app.press("take-in screen");
+    assert!(!app.rt.state.is_out("screen") && *windows.borrow() == 0);
+    app.press("own-window screen");
+    // No longer shared.
+    app.calls_are(scenes::call(false));
+    assert!(app.rt.state.out.is_empty() && *windows.borrow() == 0);
+}
+
+#[test]
+fn a_window_of_its_own_shows_the_video() {
+    let mut window = Window::new(|_| ()).speak(Lang::En);
+    window.set_view(scenes::view());
+    window.set_calls(scenes::call(true));
+    let view = crate::full::video_window;
+    let mut rt = Runtime::new(window, view, (320.0, 200.0), Env::new(false, 1.0));
+    rt.set_window_key(Some("video screen"));
+    rt.update(|_, _| ());
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.surfaces().len(), 1);
 }

@@ -234,6 +234,8 @@ fn run(mut args: Args) -> Result<()> {
     }
 
     let read = Arc::new(Mutex::new(None));
+    // Videos may have windows of their own.
+    let others = Arc::new(Mutex::new(Vec::<rune::WindowHandle>::new()));
     // It is there before what answers it, which needs the window.
     let allowed = Arc::new(OnceLock::<Allowed>::new());
     let window = Window::new({
@@ -263,6 +265,10 @@ fn run(mut args: Args) -> Result<()> {
                 allowed.asked(ask);
             }
         }
+    })
+    .on_windows({
+        let others = others.clone();
+        move |windows| *others.lock().unwrap() = windows
     })
     .reads_link(links::server)
     .on_look({
@@ -371,7 +377,12 @@ fn run(mut args: Args) -> Result<()> {
         words,
         {
             let handle = handle.clone();
-            Arc::new(move || handle.wake())
+            Arc::new(move || {
+                handle.wake();
+                // Phones have only the one.
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                others.lock().unwrap().iter().for_each(rune::WindowHandle::wake_app);
+            })
         },
         {
             let changed = changed.clone();

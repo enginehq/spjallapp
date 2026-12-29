@@ -15,6 +15,7 @@ mod chat;
 mod composer;
 mod details;
 mod emoji;
+mod full;
 mod icons;
 mod line;
 mod list;

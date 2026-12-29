@@ -296,6 +296,12 @@ words! {
     alone: "Nobody else is here yet", "Enginn annar er kominn";
     bigger: "Fill the window", "Stækka símtalið";
     smaller: "Show the chat", "Sýna samtalið";
+    full: "Full screen", "Fylla skjáinn";
+    full_end: "Leave full screen", "Hætta að fylla skjáinn";
+    show_controls: "Show the controls", "Sýna hnappana";
+    own_window: "Open in its own window", "Opna í eigin glugga";
+    in_own_window: "In its own window", "Í eigin glugga";
+    take_in: "Bring back", "Sækja aftur";
     to_call: "Back to the call", "Aftur í símtalið";
 
     // What calls use
