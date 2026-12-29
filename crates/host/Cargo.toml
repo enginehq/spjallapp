@@ -1,6 +1,6 @@
 [package]
 name = "spjalla-host"
-description = "Everything that a Spjalla server needs besides the chat server, in one program."
+description = "Everything that a Spjallapp server needs besides the chat server, in one program."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

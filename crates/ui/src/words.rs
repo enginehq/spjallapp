@@ -235,7 +235,7 @@ words! {
     last_used: "Last used", "Síðast notað";
     device_remove: "Remove", "Fjarlægja";
     device_remove_ask: "Remove this device?", "Fjarlægja þetta tæki?";
-    device_remove_help: "It is signed out, and Spjalla’s messages and keys on it are erased the next time it is online. Do this if you have lost it, or do not know it.", "Tækið verður skráð út og skilaboðum og lyklum Spjalla í því eytt næst þegar það tengist netinu. Gerðu þetta ef þú hefur týnt því eða kannast ekki við það.";
+    device_remove_help: "It is signed out, and Spjallapp’s messages and keys on it are erased the next time it is online. Do this if you have lost it, or do not know it.", "Tækið verður skráð út og skilaboðum og lyklum Spjallapps í því eytt næst þegar það tengist netinu. Gerðu þetta ef þú hefur týnt því eða kannast ekki við það.";
     start_over: "I have neither", "Ég á hvorugt";
     start_over_ask: "Start over?", "Byrja upp á nýtt?";
     start_over_help: "Only if you have lost every other device and your recovery key. Your older messages stay locked for good, and the people you chat with are warned that you may be somebody else.", "Aðeins ef þú hefur týnt öllum öðrum tækjum og endurheimtarlyklinum. Eldri skilaboð verða læst fyrir fullt og allt og fólkið sem þú spjallar við fær viðvörun um að þú gætir verið einhver annar.";
@@ -246,7 +246,7 @@ words! {
     password_needed: "Your password", "Lykilorðið þitt";
     sign_out: "Sign out", "Skrá mig út";
     sign_out_ask: "Sign out of this device?", "Skrá þig út úr þessu tæki?";
-    sign_out_safe: "Spjalla’s messages and keys are removed from this device. You need your recovery key to read these messages again.", "Skilaboðum og lyklum Spjalla í þessu tæki verður eytt. Þú þarft endurheimtarlykilinn til að lesa skilaboðin aftur.";
+    sign_out_safe: "Spjallapp’s messages and keys are removed from this device. You need your recovery key to read these messages again.", "Skilaboðum og lyklum Spjallapps í þessu tæki verður eytt. Þú þarft endurheimtarlykilinn til að lesa skilaboðin aftur.";
     sign_out_lost: "You have no recovery key, so your messages will be lost for good. Make one first.", "Þú átt engan endurheimtarlykil og skilaboðin glatast því endanlega. Búðu til lykil fyrst.";
     sign_out_locked: "This device has not used your recovery key. Without that key your older messages cannot be read again.", "Þetta tæki hefur ekki notað endurheimtarlykilinn. Án hans verður ekki hægt að lesa eldri skilaboð aftur.";
     sign_out_unsure: "It is not known whether your messages are kept anywhere else. They may be lost for good.", "Ekki er vitað hvort skilaboðin þín séu geymd annars staðar. Þau gætu glatast endanlega.";
@@ -308,7 +308,7 @@ words! {
 
     // Calls by link
     call_link: "Call with a link", "Símtal með hlekk";
-    call_link_help: "Anyone who has the link can join, in Spjalla or in a browser, without an account.", "Allir sem hafa hlekkinn geta verið með, í Spjalla eða í vafra, án aðgangs.";
+    call_link_help: "Anyone who has the link can join, in Spjallapp or in a browser, without an account.", "Allir sem hafa hlekkinn geta verið með, í Spjallappi eða í vafra, án aðgangs.";
     make_link: "Make a link", "Búa til hlekk";
     making_link: "Making a link…", "Bý til hlekk…";
     copy_link: "Copy link", "Afrita hlekk";

@@ -8,7 +8,7 @@ to="$PWD/out/camera-test"
 rm -rf "$to"
 mkdir -p "$to"
 echo "Look at the screen..."
-# Through `open`, so that macOS counts it as Spjalla, which may use the camera.
+# Through `open`, so that macOS counts it as Spjallapp, which may use the camera.
 open -n -W "$app" --stdout "$to/figures.txt" --stderr "$to/errors.txt" --args --camera-test "$to"
 cat "$to/figures.txt" "$to/errors.txt"
 for picture in "$to"/*.bmp; do

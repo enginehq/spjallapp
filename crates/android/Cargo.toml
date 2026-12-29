@@ -1,6 +1,6 @@
 [package]
 name = "spjalla-android"
-description = "Spjalla as Android loads it: a library that its activity starts."
+description = "Spjallapp as Android loads it: a library that its activity starts."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -228,7 +228,7 @@ fn proof(wants: &UiaaInfo, new: &NewAccount) -> Result<AuthData> {
         dummy.session = session;
         Ok(AuthData::Dummy(dummy))
     } else {
-        bail!("this server wants something for a new account that Spjalla does not know")
+        bail!("this server wants something for a new account that Spjallapp does not know")
     }
 }
 
@@ -980,7 +980,7 @@ async fn watch_session(house: Arc<House>) {
     let mut changes = house.client.subscribe_to_session_changes();
     loop {
         match changes.recv().await {
-            // It only wants the password again, and that is no reason to remove anything. Spjalla's
+            // It only wants the password again, and that is no reason to remove anything. Spjallapp's
             // own server never does this.
             Ok(SessionChange::UnknownToken(why)) if why.soft_logout => {
                 house.desk.trouble(house.desk.words.sign_in_again());

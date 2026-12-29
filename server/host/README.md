@@ -1,4 +1,4 @@
-# Your own Spjalla server
+# Your own Spjallapp server
 
 One Linux server for a family or a small team: chats, files and calls. It runs two programs in
 Docker: Tuwunel (accounts and chats), and `spjalla-host` (the way in from the web with its
@@ -35,7 +35,7 @@ Then copy this folder to the server. In it:
     sudo docker compose up -d --force-recreate
     sudo docker compose ps
 
-After a minute or two both should be `healthy`. In Spjalla, make an account with your domain as the
+After a minute or two both should be `healthy`. In Spjallapp, make an account with your domain as the
 server and the invite code that `setup.sh` printed.
 
 `setup.sh` keeps your values in `.env` and writes `settings/` from `templates/`. You can run it again
@@ -63,7 +63,7 @@ lasts a day, and its maker can end it before that: then everybody is out. It ope
 - Whoever has the link can join, listen and look, also somebody it was passed on to. Everybody in the
   call can see who is there, but the names are only what people wrote themselves. Send a link over
   something private, and make a new one for the next call.
-- The part after `#` is the key. Browsers do not send it to the server, and Spjalla does not either.
+- The part after `#` is the key. Browsers do not send it to the server, and Spjallapp does not either.
   It stays in the history of the browser it was opened in.
 - **People in a browser have to trust the server; people in the app do not.** The page comes from the
   server each time. Whoever controls the server can send a page that gives away the key, and then hear
@@ -170,7 +170,7 @@ It can see, and so can you, and whoever gets into the server or its backups:
   and their internet addresses
 
 It can also hold back, delete or lose things. It cannot read along by adding a device to somebody's
-account: Spjalla gives keys only to devices that their owner has approved. People should still compare
+account: Spjallapp gives keys only to devices that their owner has approved. People should still compare
 their safety codes, because that is what shows whether the server gave them the right person.
 
 It talks to no other chat servers. Its logs have warnings and errors, not messages. The text of a

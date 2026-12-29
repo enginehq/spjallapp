@@ -1,4 +1,4 @@
-package `is`.spjalla.app
+package app.spjall
 
 import android.Manifest
 import android.app.Activity
@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 
 /** What the Rust side asks of the phone, in crates/call/src/android.rs. From threads of its own. */
 object Phone {
-    const val TAG = "Spjalla"
+    const val TAG = "Spjallapp"
     private const val FIRST = 0x5370
     private const val LAST = 0x5FFF
 

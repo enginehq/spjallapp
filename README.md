@@ -1,4 +1,4 @@
-# Spjalla
+# Spjallapp
 
 Private chat, group chat and calls in one app, all end-to-end encrypted, with a server you run
 yourself. Early: it works on a Mac, has been tried in an iPhone simulator and an Android emulator,
@@ -67,8 +67,8 @@ is gone when both are closed.
 
 ## Windows and Linux
 
-    scripts/app-windows.sh    # on this Mac: out/spjalla.exe
-    scripts/app-linux.sh      # on a Linux machine: out/spjalla-linux-x86_64.tar.gz
+    scripts/app-windows.sh    # on this Mac: out/spjallapp.exe
+    scripts/app-linux.sh      # on a Linux machine: out/spjallapp-linux-x86_64.tar.gz
 
 Each script says at its top what it needs. The Linux app has only been started on Debian 13 with X11,
 up to where one signs in. A machine without a desktop on it needs these for that:
@@ -77,9 +77,10 @@ Neither app has been in a real call yet.
 
 ## iPhone and Android
 
-    scripts/app-ios.sh        # on a Mac: out/ios-sim/Spjalla.app, for the simulator
-    scripts/app-ios.sh device # out/ios/Spjalla.app, for a phone; needs Apple's certificate and profile
-    scripts/app-android.sh    # out/spjalla.apk
+    scripts/app-ios.sh        # on a Mac: out/ios-sim/Spjallapp.app, for the simulator
+    scripts/app-ios.sh device # out/ios/Spjallapp.app, for a phone; needs Apple's certificate and profile
+    scripts/testflight.sh     # the same for the App Store, and sends it to TestFlight
+    scripts/app-android.sh    # out/spjallapp.apk
 
 Each script says at its top what it needs and how to install what it makes. Chats, notices and calls
 with made-up pictures have been tried in both. What only a real phone can show has not been: the
@@ -122,7 +123,7 @@ The page is made with Node 24 or newer, and has one dependency, `livekit-client`
 
 ## Host it
 
-`server/host/` has everything to run Spjalla's servers on one small Linux machine with a domain. See
+`server/host/` has everything to run Spjallapp's servers on one small Linux machine with a domain. See
 `server/host/README.md`.
 
 ## What is kept where

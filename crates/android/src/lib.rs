@@ -1,4 +1,4 @@
-//! Spjalla as Android loads it. `scripts/app-android.sh` puts it into an app.
+//! Spjallapp as Android loads it. `scripts/app-android.sh` puts it into an app.
 #![cfg(target_os = "android")]
 
 use anyhow::{Context, Result};
@@ -64,7 +64,7 @@ fn icon() -> Result<()> {
 ///
 /// Only for Java to call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_is_spjalla_app_MainActivity_bye(
+pub unsafe extern "system" fn Java_app_spjall_MainActivity_bye(
     _: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) {

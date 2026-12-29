@@ -1,4 +1,4 @@
-//! The window. Plain on purpose: what Spjalla looks like is not decided here.
+//! The window. Plain on purpose: what Spjallapp looks like is not decided here.
 
 use rune::tok::type_;
 use rune::{

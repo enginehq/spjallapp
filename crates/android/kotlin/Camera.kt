@@ -1,4 +1,4 @@
-package `is`.spjalla.app
+package app.spjall
 
 import android.Manifest
 import android.annotation.SuppressLint

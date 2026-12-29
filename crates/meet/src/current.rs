@@ -594,7 +594,7 @@ impl Live {
             }
             if server_of(&member.transports, &member.sender).as_ref() != Some(&self.server) {
                 log::warn!(
-                    "{} sends to another server, which Spjalla does not go to",
+                    "{} sends to another server, which Spjallapp does not go to",
                     member.sender
                 );
             }

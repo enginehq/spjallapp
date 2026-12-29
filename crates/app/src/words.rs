@@ -19,7 +19,7 @@ impl Words {
 
     #[cfg(any(windows, target_os = "linux"))]
     pub fn open(self) -> &'static str {
-        self.pick("Open Spjalla", "Opna Spjalla")
+        self.pick("Open Spjallapp", "Opna Spjallapp")
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -30,8 +30,8 @@ impl Words {
     #[cfg(target_os = "android")]
     pub fn no_start(self) -> &'static str {
         self.pick(
-            "Spjalla could not start. Close it and open it again.",
-            "Spjalla fór ekki í gang. Lokaðu því og opnaðu það aftur.",
+            "Spjallapp could not start. Close it and open it again.",
+            "Spjallapp fór ekki í gang. Lokaðu því og opnaðu það aftur.",
         )
     }
 

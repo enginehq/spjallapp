@@ -106,7 +106,7 @@ fn is_over(what: &Unsent) -> bool {
 
 /// The name that a message has in line. It is among what is encrypted, so that the message can be told
 /// from every other one that says the same.
-pub const NAME: &str = "is.spjalla.name";
+pub const NAME: &str = "app.spjall.name";
 
 /// Whether this is a message that I sent under that name. A file has it as its number.
 fn is(request: &QueuedRequest, name: &str) -> bool {

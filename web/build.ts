@@ -21,7 +21,7 @@ for (const name of ["index.html", "style.css", "icon.svg"]) await cp(`src/${name
 // Whose work is in it, and on what terms. LiveKit comes with everything it needs already inside,
 // so these are all packages that are not only there for building.
 const { packages } = JSON.parse(await readFile("package-lock.json", "utf8"));
-let licences = "The page of Spjalla's call links, AGPL-3.0-only, with these in it:\n";
+let licences = "The page of Spjallapp's call links, AGPL-3.0-only, with these in it:\n";
 for (const [folder, { version, license, dev }] of Object.entries<Record<string, string>>(packages)) {
   if (!folder || dev) continue;
   const file = (await readdir(folder)).find((file) => /^licen[cs]e/i.test(file));

@@ -1,4 +1,4 @@
-package `is`.spjalla.app
+package app.spjall
 
 import android.app.Activity
 import android.content.BroadcastReceiver

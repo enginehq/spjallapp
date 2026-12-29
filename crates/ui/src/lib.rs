@@ -1,4 +1,4 @@
-//! The chat windows of Spjalla. [`Window`] holds what a window remembers by itself, [`view`]
+//! The chat windows of Spjallapp. [`Window`] holds what a window remembers by itself, [`view`]
 //! draws it, a [`spjalla_model::View`] goes in and [`spjalla_model::Ask`]s come out:
 //!
 //! ```no_run
@@ -48,7 +48,7 @@ pub fn spec() -> AppSpec<Window> {
         setup: Some(Window::start),
         poll: Some(Window::poll),
         on_key: Some(Window::key),
-        ..AppSpec::without_init("Spjalla", (1080.0, 760.0), view)
+        ..AppSpec::without_init("Spjallapp", (1080.0, 760.0), view)
     }
 }
 

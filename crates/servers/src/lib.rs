@@ -1,4 +1,4 @@
-//! The servers Spjalla needs, on this machine and only for this machine: a
+//! The servers Spjallapp needs, on this machine and only for this machine: a
 //! Matrix server (Tuwunel), our call server and the one for call links. For
 //! tests, and for trying things. What they keep is gone when they stop.
 //!

@@ -6891,7 +6891,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6919,7 +6919,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-android"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "jni 0.22.5",
@@ -6933,7 +6933,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-bench"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6949,7 +6949,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-call"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -6976,7 +6976,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-chat"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7005,7 +7005,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-guests"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7024,7 +7024,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-host"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7054,7 +7054,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-meet"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7090,11 +7090,11 @@ dependencies = [
 
 [[package]]
 name = "spjalla-model"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "spjalla-relay"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7120,7 +7120,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-servers"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "spjalla-guests",
@@ -7131,7 +7131,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-spike"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -7147,7 +7147,7 @@ dependencies = [
 
 [[package]]
 name = "spjalla-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rune",
  "rune-kit",

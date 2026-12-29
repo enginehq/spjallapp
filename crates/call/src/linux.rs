@@ -58,7 +58,7 @@ fn no_screen() -> &'static str {
         "no screen is shared: pick one when the desktop asks. If it does not ask, install \
          xdg-desktop-portal with the part for your desktop, and PipeWire"
     } else {
-        "the screen cannot be shared: Spjalla has to run in a graphical session, X11 or Wayland"
+        "the screen cannot be shared: Spjallapp has to run in a graphical session, X11 or Wayland"
     }
 }
 

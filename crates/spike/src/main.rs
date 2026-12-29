@@ -71,7 +71,7 @@ fn main() {
         poll: Some(|state, _, _| state.refresh()),
         scenes: &[("call", view::State::pretend)],
         ..AppSpec::without_init(
-            "Spjalla",
+            "Spjallapp",
             if aside.is_some() { (480.0, 390.0) } else { (1080.0, 720.0) },
             view::view,
         )

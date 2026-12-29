@@ -13,9 +13,9 @@ const QUIT: &str = "quit";
 pub fn show(handle: AppHandle<Window>, words: Words) -> Option<Tray> {
     let tray =
         TrayIcon::from_png_resized(include_bytes!("../icon/icon.png"), 32).and_then(|icon| {
-            let spec = TraySpec::new(crate::ID, "Spjalla", icon)
+            let spec = TraySpec::new(crate::ID, "Spjallapp", icon)
                 .icon_name(crate::ID)
-                .tooltip("Spjalla")
+                .tooltip("Spjallapp")
                 .menu(vec![
                     TrayItem::action(OPEN, words.open()),
                     TrayItem::Separator,

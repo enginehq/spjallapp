@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="is.spjalla.app"
+    package="app.spjall"
     android:versionCode="1"
     android:versionName="0.0.0">
 
@@ -23,9 +23,9 @@
 
     <!-- No copies in somebody's cloud: the messages are secret, and the key to them stays behind. -->
     <application
-        android:label="Spjalla"
+        android:label="Spjallapp"
         android:icon="@mipmap/icon"
-        android:theme="@style/Spjalla"
+        android:theme="@style/Spjallapp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/nothing"
         android:extractNativeLibs="false"
@@ -50,12 +50,12 @@
             android:foregroundServiceType="microphone|mediaPlayback" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
-            android:authorities="is.spjalla.app.rune.clipboard"
+            android:authorities="app.spjall.rune.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneShareProvider"
-            android:authorities="is.spjalla.app.rune.share"
+            android:authorities="app.spjall.rune.share"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

@@ -41,7 +41,7 @@ pub unsafe fn begin(vm: *mut c_void, context: *mut c_void) -> Result<()> {
     }
     let mut env = vm.attach_current_thread_permanently()?;
     let mut class = |name: &str| {
-        let found = env.find_class(format!("is/spjalla/app/{name}"));
+        let found = env.find_class(format!("app/spjall/{name}"));
         let kept = found.and_then(|class| env.new_global_ref(class));
         kept.map_err(|error| {
             // The next question to Java would end the app.
@@ -116,7 +116,7 @@ impl InCall {
     /// Asks for the microphone the first time. Blocks until the user has answered.
     pub fn begin() -> Result<Self> {
         let missing = (!may("RECORD_AUDIO")?).then(|| {
-            anyhow!("the microphone is not allowed: Settings › Apps › Spjalla › Permissions")
+            anyhow!("the microphone is not allowed: Settings › Apps › Spjallapp › Permissions")
         });
         let mut kept = KEPT.lock().unwrap();
         if let Err(error) = Self::set(true) {
@@ -196,7 +196,7 @@ pub fn when_moved(call: impl Fn() + Send + Sync + 'static) {
 ///
 /// Only for Java to call: `Sound.moved` in Kotlin.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_is_spjalla_app_Sound_moved(_: JNIEnv, _: JClass) {
+pub unsafe extern "system" fn Java_app_spjall_Sound_moved(_: JNIEnv, _: JClass) {
     if let Some(moved) = MOVED.get() {
         moved();
     }
@@ -228,7 +228,7 @@ pub fn when_turned(call: impl Fn() + Send + Sync + 'static) {
 ///
 /// Only for Java to call: `Sound.turned` in Kotlin.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_is_spjalla_app_Sound_turned(_: JNIEnv, _: JClass) {
+pub unsafe extern "system" fn Java_app_spjall_Sound_turned(_: JNIEnv, _: JClass) {
     let turned = TURNED.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
     if let Some(turned) = turned {
         std::thread::spawn(move || turned());
@@ -287,7 +287,7 @@ pub fn cameras() -> Vec<String> {
 pub fn camera(id: Option<&str>, wanted: &Wanted) -> Result<(Arc<VideoFeed>, CameraCapture, Ended)> {
     static NUMBER: AtomicI64 = AtomicI64::new(1);
     if !may("CAMERA")? {
-        bail!("the camera is not allowed: Settings › Apps › Spjalla › Permissions");
+        bail!("the camera is not allowed: Settings › Apps › Spjallapp › Permissions");
     }
     wanted.check()?;
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
@@ -317,7 +317,7 @@ pub fn camera(id: Option<&str>, wanted: &Wanted) -> Result<(Arc<VideoFeed>, Came
 ///
 /// Only for Java to call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_is_spjalla_app_Camera_ended(
+pub unsafe extern "system" fn Java_app_spjall_Camera_ended(
     mut env: JNIEnv,
     _: JClass,
     number: jlong,
@@ -365,7 +365,7 @@ unsafe extern "C" {
 /// Only for Java to call. The buffers must hold what they do in an `Image` of `YUV_420_888`, and
 /// stay as they are until this returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_is_spjalla_app_Camera_picture(
+pub unsafe extern "system" fn Java_app_spjall_Camera_picture(
     env: JNIEnv,
     _: JClass,
     number: jlong,

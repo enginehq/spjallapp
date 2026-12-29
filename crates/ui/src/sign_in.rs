@@ -153,7 +153,7 @@ pub fn mark(look: &Look) -> El {
         .gap(10.0)
         .role("heading")
         .level(1)
-        .label("Spjalla")
+        .label("Spjallapp")
         .child(
             row()
                 .gap(3.0)
@@ -164,7 +164,7 @@ pub fn mark(look: &Look) -> El {
                 ),
         )
         .child(
-            rune::text("Spjalla")
+            rune::text("Spjallapp")
                 .font(rune::TextStyle { tracking: -0.4, ..rune::TextStyle::new(size, 680.0) })
                 .color(look.k.c.text_base),
         )

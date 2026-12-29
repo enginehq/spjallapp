@@ -8,7 +8,7 @@ import { Lobby, Room, say } from "./view.ts";
 import { words as w } from "./words.ts";
 
 document.documentElement.lang = w.lang;
-document.title = `${w.title} · Spjalla`;
+document.title = `${w.title} · Spjallapp`;
 
 const REFUSALS: Record<Refusal, [string, string]> = {
   over: [w.end_over, w.end_over_help],

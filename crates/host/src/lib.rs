@@ -1,4 +1,4 @@
-//! Everything that a Spjalla server needs besides the chat server, in one program and behind one
+//! Everything that a Spjallapp server needs besides the chat server, in one program and behind one
 //! port: the way in from the web with its certificate, the call server, and calls by link.
 //!
 //! What comes to port 443 goes here:

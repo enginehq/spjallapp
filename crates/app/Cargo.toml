@@ -1,6 +1,6 @@
 [package]
 name = "spjalla"
-description = "Spjalla: private chats and calls in one app."
+description = "Spjallapp: private chats and calls in one app."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

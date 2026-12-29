@@ -1,4 +1,4 @@
-# Everything Spjalla needs on one server. Run ./setup.sh first. See README.md.
+# Everything Spjallapp needs on one server. Run ./setup.sh first. See README.md.
 name: spjalla
 
 x-everywhere: &everywhere

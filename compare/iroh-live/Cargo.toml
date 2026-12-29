@@ -1,4 +1,4 @@
-# On its own, not in the workspace: it brings some hundreds of crates that Spjalla does not use.
+# On its own, not in the workspace: it brings some hundreds of crates that Spjallapp does not use.
 [workspace]
 
 [package]

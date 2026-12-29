@@ -17,7 +17,7 @@ pub struct Tell(pub Arc<str>);
 /// Before any window opens. `open` is called, from any thread, when somebody presses a notice.
 pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Tell {
     let tell = Tell(format!("{account} ").into());
-    if let Err(error) = rune_notify::register(&Identity::new(crate::ID, "Spjalla")) {
+    if let Err(error) = rune_notify::register(&Identity::new(crate::ID, "Spjallapp")) {
         log::warn!("no notices: {error}");
     }
     let mine = tell.0.clone();

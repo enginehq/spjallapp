@@ -1,4 +1,4 @@
-# A call server for trying Spjalla on one machine: spjalla-relay server/this-machine.toml
+# A call server for trying Spjallapp on one machine: spjalla-relay server/this-machine.toml
 # Only this machine can reach it, which is why its key may be a known one.
 listen = "127.0.0.1:7880"
 media = ["127.0.0.1:7882"]

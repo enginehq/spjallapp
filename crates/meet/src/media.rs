@@ -149,8 +149,8 @@ pub(crate) mod phones {
                     return Ok(());
                 }
                 return Err(Broken::Speaker(anyhow!(
-                    "no sound now: a phone call or another app has it, or Spjalla was left while the \
-                     call began. It comes by itself, or when you open Spjalla"
+                    "no sound now: a phone call or another app has it, or Spjallapp was left while the \
+                     call began. It comes by itself, or when you open Spjallapp"
                 )));
             }
             if self.audio.is_none() {

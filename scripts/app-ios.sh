@@ -1,16 +1,16 @@
 #!/bin/sh
-# Builds Spjalla for the iPhone and says where it put it.
-# `app-ios.sh` makes out/ios-sim/Spjalla.app for the simulator:
-#   xcrun simctl install DEVICE out/ios-sim/Spjalla.app
-# `app-ios.sh device` makes out/ios/Spjalla.app for a real phone, which takes only signed apps:
+# Builds Spjallapp for the iPhone and says where it put it.
+# `app-ios.sh` makes out/ios-sim/Spjallapp.app for the simulator:
+#   xcrun simctl install DEVICE out/ios-sim/Spjallapp.app
+# `app-ios.sh device` makes out/ios/Spjallapp.app for a real phone, which takes only signed apps:
 #   SPJALLA_SIGN     the certificate, as `security find-identity -v -p codesigning` names it
 #   SPJALLA_PROFILE  the .mobileprovision from Apple's developer site
-#   xcrun devicectl device install app --device DEVICE out/ios/Spjalla.app
+#   xcrun devicectl device install app --device DEVICE out/ios/Spjallapp.app
 # SPJALLA_ID is for a profile that is of another app id than ours.
 # PROFILE=debug builds quicker, for trying things.
 set -eu
 cd "$(dirname "$0")/.."
-id=${SPJALLA_ID:-is.spjalla.Spjalla}
+id=${SPJALLA_ID:-app.spjall}
 profile=${PROFILE:-release}
 case ${1:-sim} in
   sim) target=aarch64-apple-ios-sim out=out/ios-sim platform=iphonesimulator system=iPhoneSimulator ;;
@@ -46,55 +46,65 @@ EOF
 fi
 cargo rustc --config "$quiet" -j "${JOBS:-5}" -p spjalla --bin spjalla --target "$target" "$@"
 
-app=$out/Spjalla.app
+app=$out/Spjallapp.app
 rm -rf "$app"
 mkdir -p "$app/en.lproj" "$app/is.lproj"
-cp "$CARGO_TARGET_DIR/$target/$profile/spjalla" "$app/Spjalla"
+cp "$CARGO_TARGET_DIR/$target/$profile/spjalla" "$app/Spjallapp"
 # What a phone needs to say where it crashed stays in target.
-told=$(strip -S -x "$app/Spjalla" 2>&1) || { echo "$told" >&2; exit 1; }
-if [ "$profile" = release ] && grep -qaF "$HOME/" "$app/Spjalla"; then
+told=$(strip -S -x "$app/Spjallapp" 2>&1) || { echo "$told" >&2; exit 1; }
+if [ "$profile" = release ] && grep -qaF "$HOME/" "$app/Spjallapp"; then
   echo "places on this computer are in the app" >&2
   exit 1
 fi
 
 # An iPhone's icon fills its square, without room around it or anything to see through: phone.png is
-# icon.svg from 100 to 924, with the corners filled. Only the App Store needs more than these.
-for size in 120 180 152 167; do
-  case $size in
-    120) name='AppIcon60x60@2x' ;;
-    180) name='AppIcon60x60@3x' ;;
-    152) name='AppIcon76x76@2x~ipad' ;;
-    167) name='AppIcon83.5x83.5@2x~ipad' ;;
-  esac
-  sips -z $size $size crates/app/icon/phone.png --out "$app/$name.png" >/dev/null
-done
+# icon.svg from 100 to 924, with the corners filled. Apple's tool makes every size of it, and the
+# list of them, which is where the App Store looks.
+icons=$CARGO_TARGET_DIR/icons
+rm -rf "$icons"
+mkdir -p "$icons/All.xcassets/AppIcon.appiconset"
+cp crates/app/icon/phone.png "$icons/All.xcassets/AppIcon.appiconset/"
+cat > "$icons/All.xcassets/AppIcon.appiconset/Contents.json" <<'JSON'
+{ "images": [{ "filename": "phone.png", "idiom": "universal", "platform": "ios", "size": "1024x1024" }],
+  "info": { "author": "xcode", "version": 1 } }
+JSON
+xcrun actool "$icons/All.xcassets" --compile "$app" --platform "$platform" --app-icon AppIcon \
+  --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" --target-device iphone \
+  --target-device ipad --output-partial-info-plist "$icons/icons.plist" > "$icons/told.txt" ||
+  { cat "$icons/told.txt" >&2; exit 1; }
 
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Apple takes every number once.
+build=${BUILD:-$(date -u +%Y%m%d.%H%M)}
+# With what it was made: the App Store wants to know.
 sdk=$(xcrun --sdk "$platform" --show-sdk-version)
+sdk_build=$(xcrun --sdk "$platform" --show-sdk-build-version)
+xcode=$(xcodebuild -version | awk 'NR == 1 { split($2, n, "."); printf "%02d%d%d", n[1], n[2], n[3] }')
+xcode_build=$(xcodebuild -version | awk 'NR == 2 { print $3 }')
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>$id</string>
-  <key>CFBundleName</key><string>Spjalla</string>
-  <key>CFBundleDisplayName</key><string>Spjalla</string>
-  <key>CFBundleExecutable</key><string>Spjalla</string>
+  <key>CFBundleName</key><string>Spjallapp</string>
+  <key>CFBundleDisplayName</key><string>Spjallapp</string>
+  <key>CFBundleExecutable</key><string>Spjallapp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>0.0.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build</string>
   <key>CFBundleSupportedPlatforms</key><array><string>$system</string></array>
   <key>DTPlatformName</key><string>$platform</string>
   <key>DTSDKName</key><string>$platform$sdk</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>is</string></array>
-  <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
-    <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
-  </dict></dict>
-  <key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict>
-    <key>CFBundleIconFiles</key><array>
-      <string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string>
-    </array>
-  </dict></dict>
+  <key>DTPlatformVersion</key><string>$sdk</string>
+  <key>DTPlatformBuild</key><string>$sdk_build</string>
+  <key>DTSDKBuild</key><string>$sdk_build</string>
+  <key>DTXcode</key><string>$xcode</string>
+  <key>DTXcodeBuild</key><string>$xcode_build</string>
+  <key>DTCompiler</key><string>com.apple.compilers.llvm.clang.1_0</string>
+  <key>BuildMachineOSBuild</key><string>$(sw_vers -buildVersion)</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>$IPHONEOS_DEPLOYMENT_TARGET</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
@@ -158,6 +168,7 @@ cat > "$app/PrivacyInfo.xcprivacy" <<'PLIST'
   </array>
 </dict></plist>
 PLIST
+/usr/libexec/PlistBuddy -c "Merge $icons/icons.plist" "$app/Info.plist" >/dev/null
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy" "$app"/*.lproj/* >/dev/null
 
 if [ "$platform" = iphoneos ]; then
@@ -187,6 +198,10 @@ if [ "$platform" = iphoneos ]; then
   <key>get-task-allow</key><$look/>
 </dict></plist>
 EOF
+  # For TestFlight, which only a profile for the App Store allows.
+  if [ "$(of Entitlements.beta-reports-active 2>/dev/null)" = true ]; then
+    plutil -insert beta-reports-active -bool true "$rights"
+  fi
   plutil -lint "$rights" >/dev/null
   set -- --sign "$SPJALLA_SIGN" --entitlements "$rights"
 else

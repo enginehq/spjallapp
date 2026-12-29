@@ -14,5 +14,5 @@ pub fn join() {
 pub fn sorry(error: &anyhow::Error) {
     let text = HSTRING::from(format!("{error:#}"));
     // SAFETY: both texts live until it returns, which is when it has been read.
-    unsafe { MessageBoxW(None, &text, w!("Spjalla"), MB_OK | MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &text, w!("Spjallapp"), MB_OK | MB_ICONERROR) };
 }

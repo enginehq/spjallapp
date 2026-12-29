@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds out/spjalla.exe for Windows on x86_64, from a Mac or Linux. It needs `cargo install
+# Builds out/spjallapp.exe for Windows on x86_64, from a Mac or Linux. It needs `cargo install
 # cargo-xwin` and clang; cargo-xwin fetches Microsoft's libraries by itself the first time, about
 # 1.5 GB, whose licence you accept by that. On Windows `cargo build --release -p spjalla` does it.
 set -eu
@@ -25,5 +25,5 @@ quiet="target.'cfg(all())'.rustflags=['--remap-path-prefix=$HOME=~']"
 export CL_FLAGS="/clang:-ffile-prefix-map=$HOME=~"
 cargo xwin build --config "$quiet" --release --target "$target" -p spjalla
 mkdir -p out
-cp "$folder/$target/release/spjalla.exe" out/
-echo "$PWD/out/spjalla.exe"
+cp "$folder/$target/release/spjalla.exe" out/spjallapp.exe
+echo "$PWD/out/spjallapp.exe"

@@ -1,4 +1,4 @@
-//! Spjalla: the windows and the chats put together. A library, as Android starts an app that way.
+//! Spjallapp: the windows and the chats put together. A library, as Android starts an app that way.
 
 mod calls;
 #[cfg(all(windows, not(debug_assertions)))]
@@ -44,10 +44,10 @@ use tell::Tell;
 use words::Words;
 
 /// What the systems know the app by.
-const ID: &str = "is.spjalla.Spjalla";
+const ID: &str = "app.spjall";
 
 #[derive(Parser, Debug)]
-#[command(name = "spjalla")]
+#[command(name = "spjallapp")]
 struct Args {
     /// The server that the sign-in screen suggests.
     #[arg(long, default_value = option_env!("SPJALLA_SERVER").unwrap_or_default())]
@@ -112,7 +112,7 @@ pub fn main() {
         env_logger::Env::default().default_filter_or("warn,libwebrtc=off"),
     )
     .init();
-    let ours = std::iter::once("spjalla").chain(rune::extra_args().iter().map(String::as_str));
+    let ours = std::iter::once("spjallapp").chain(rune::extra_args().iter().map(String::as_str));
     if let Err(error) = run(Args::parse_from(ours)) {
         eprintln!("{error:#}");
         #[cfg(all(windows, not(debug_assertions)))]
@@ -128,7 +128,7 @@ fn run(mut args: Args) -> Result<()> {
     }
     let home = match args.home {
         Some(home) => home,
-        None => data().context("this system has no place for an app's data")?.join("Spjalla"),
+        None => data().context("this system has no place for an app's data")?.join("Spjallapp"),
     }
     .join(&args.account);
     // Starting it again brings the window of the first one back.
@@ -416,7 +416,7 @@ pub fn sorry(error: &anyhow::Error) {
             .child(line(sorry).font(type_::TITLE).color(theme.text))
             .child(line(said).font(type_::BODY).color(theme.text_secondary))
     }
-    rune::AppSpec::without_init("Spjalla", (360.0, 420.0), view)
+    rune::AppSpec::without_init("Spjallapp", (360.0, 420.0), view)
         .with_state((Words(lang).no_start(), said))
         .run();
 }
@@ -469,7 +469,9 @@ fn alone(home: &Path) -> Result<std::fs::File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => {
-            bail!("Spjalla is running already. For a second person, start it with --account NAME.")
+            bail!(
+                "Spjallapp is running already. For a second person, start it with --account NAME."
+            )
         }
         Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -485,7 +487,7 @@ fn device() -> String {
         "android" => "Android",
         other => other,
     };
-    format!("Spjalla, {system}")
+    format!("Spjallapp, {system}")
 }
 
 struct PassOn {

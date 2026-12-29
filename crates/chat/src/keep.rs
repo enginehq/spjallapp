@@ -24,7 +24,7 @@ pub struct Keychain {
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Keychain {
     fn entry(&self) -> Result<keyring::Entry> {
-        Ok(keyring::Entry::new("Spjalla", &self.name)?)
+        Ok(keyring::Entry::new("Spjallapp", &self.name)?)
     }
 }
 

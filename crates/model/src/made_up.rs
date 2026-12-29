@@ -192,14 +192,14 @@ pub fn view() -> View {
             devices: Arc::new(vec![
                 MyDevice {
                     id: "A".into(),
-                    name: "Spjalla, Mac".into(),
+                    name: "Spjallapp, Mac".into(),
                     this: true,
                     confirmed: true,
                     seen: None,
                 },
                 MyDevice {
                     id: "B".into(),
-                    name: "Spjalla, iPhone".into(),
+                    name: "Spjallapp, iPhone".into(),
                     this: false,
                     confirmed: false,
                     seen: Some(chats[1].last.as_ref().unwrap().at),

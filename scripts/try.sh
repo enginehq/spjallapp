@@ -1,5 +1,5 @@
 #!/bin/sh
-# Spjalla twice on this Mac, as Anna and as Bjorn, with servers that only this Mac can reach.
+# Spjallapp twice on this Mac, as Anna and as Bjorn, with servers that only this Mac can reach.
 # Everything they write is gone afterwards. Close both windows' apps or press Ctrl-C to end it.
 set -eu
 cd "$(dirname "$0")/.."

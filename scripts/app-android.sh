@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds Spjalla for Android and says where it put it: out/spjalla.apk, for phones with a 64-bit
+# Builds Spjallapp for Android and says where it put it: out/spjallapp.apk, for phones with a 64-bit
 # ARM processor, which almost all have, and for emulators on a Mac with one.
-#   adb install -r out/spjalla.apk
+#   adb install -r out/spjallapp.apk
 # Wants Android's SDK with its NDK, a JDK and `kotlinc` (brew install kotlin). No Gradle.
 # Without a key of your own it is signed with one made here, which is good for trying it only:
 #   SPJALLA_KEYSTORE       the file, as keytool makes it
@@ -85,9 +85,9 @@ export SPJALLA_KEYSTORE_PASS="${SPJALLA_KEYSTORE_PASS:-android}"
 if [ -z "$key" ]; then
   key=$CARGO_TARGET_DIR/for-trying.keystore
   [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -alias spjalla \
-    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Spjalla for trying" >/dev/null 2>&1
+    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Spjallapp for trying" >/dev/null 2>&1
 fi
 "$tools/apksigner" sign --ks "$key" --ks-pass env:SPJALLA_KEYSTORE_PASS \
-  --out out/spjalla.apk "$work/aligned.apk"
-rm -f out/spjalla.apk.idsig
-echo out/spjalla.apk
+  --out out/spjallapp.apk "$work/aligned.apk"
+rm -f out/spjallapp.apk.idsig
+echo out/spjallapp.apk
