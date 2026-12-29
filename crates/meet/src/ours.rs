@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use futures_util::FutureExt;
 use livekit::prelude::{LocalTrack, TrackSource};
-use spjalla_call::{Call, Profile, Sent, Track, VideoKind, Wanted};
+use spjalla_call::{Call, NothingChosen, Profile, Sent, Track, VideoKind, Wanted};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -462,6 +462,7 @@ impl Ours {
                             });
                         }
                     }
+                    Err(error) if error.is::<NothingChosen>() => self.turn(kind, false),
                     Err(error) => self.failed(kind, &error),
                 }
             }
