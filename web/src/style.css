@@ -1,0 +1,150 @@
+/* The app's colours and sizes: crates/ui/src/style.rs. */
+:root {
+  color-scheme: light dark;
+  --back: #fafbfa;
+  --text: #1a2123;
+  --muted: #556064;
+  --field: #ffffff;
+  --line: #c9d0ce;
+  --accent: #8f2f5c;
+  --on-accent: #ffffff;
+  --wrong: #a92a14;
+  --round: #e6eae9;
+  --round-over: #d8dedc;
+  --tile: #e6eae9;
+  --face-back: 0.86 0.055;
+  --face-text: 0.36 0.075;
+  font: 400 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --back: #1a1f21;
+    --text: #e9edec;
+    --muted: #a3aeb0;
+    --field: #23292c;
+    --line: #3a4347;
+    --accent: #f0a3c5;
+    --on-accent: #2b0f1d;
+    --wrong: #ff9c8a;
+    --round: #333b3f;
+    --round-over: #424c51;
+    --tile: #23292c;
+    --face-back: 0.4 0.055;
+    --face-text: 0.9 0.045;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--back); color: var(--text); }
+main { min-height: 100dvh; }
+h1, p { margin: 0; }
+h1 { font-size: 1.6rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+h1:focus { outline: none; }
+noscript { display: block; padding: 24px; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; touch-action: manipulation; }
+button:disabled { cursor: default; opacity: 0.6; }
+:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.small { font-size: 0.875rem; color: var(--muted); }
+.lock { display: flex; gap: 6px; }
+.lock svg { width: 18px; height: 18px; margin-top: 1px; }
+.trouble { color: var(--wrong); }
+.trouble:empty { display: none; }
+
+.main {
+  min-height: 48px; padding: 0 24px; border-radius: 12px;
+  background: var(--accent); color: var(--on-accent); font-weight: 600;
+}
+.main:not(:disabled):hover { filter: brightness(1.08); }
+
+.buttons { display: flex; justify-content: center; gap: 10px; }
+.round {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
+  background: var(--round); color: var(--text);
+}
+.round:hover { background: var(--round-over); }
+.round.lit { background: var(--text); color: var(--back); }
+.round.leave { background: #c23a24; color: #fff; }
+.round.leave:hover { background: #a92f1c; }
+
+/* A picture of somebody, or their initials. */
+.tile { position: relative; overflow: hidden; border-radius: 12px; background: var(--tile); }
+.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.middle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 8px; text-align: center; container-type: size; }
+/* The lock says it too, and the tile's name for a screen reader does in words. */
+@container (max-width: 200px) { .middle .lock span { display: none; } }
+.face {
+  --size: var(--face, 96px);
+  display: grid; place-items: center; width: var(--size); height: var(--size); border-radius: 50%; flex: none;
+  font-size: calc(var(--size) * 0.38); font-weight: 600; line-height: 1;
+  background: oklch(var(--face-back) var(--hue));
+  color: oklch(var(--face-text) var(--hue));
+}
+
+/* Before the call */
+.lobby { display: grid; grid-template-columns: minmax(0, 34rem) minmax(0, 22rem); gap: 48px; align-items: center; justify-content: center; padding: 32px; }
+.lobby .tile { aspect-ratio: 16 / 10; }
+.lobby video { transform: scaleX(-1); }
+.preview .buttons { margin-top: 16px; }
+.side { display: grid; gap: 16px; }
+form { display: grid; gap: 8px; }
+form h1 { margin-bottom: 12px; }
+form .main { margin-top: 12px; }
+label { font-weight: 600; }
+input {
+  width: 100%; height: 48px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--field);
+}
+input:focus-visible { outline-offset: -1px; }
+.wrong { color: var(--wrong); }
+
+/* Why there is no call */
+.words { display: grid; place-items: center; padding: 32px; }
+.words .side { max-width: 26rem; }
+.words p { color: var(--muted); }
+.words .main { justify-self: start; }
+
+/* The call is dark, whatever the rest is: pictures are easier to look at. */
+.call {
+  color-scheme: dark;
+  --back: #111516; --text: #f1f4f3; --muted: #a9b4b6; --accent: #f0a3c5; --on-accent: #2b0f1d; --wrong: #ff9c8a; --round: #333b3f; --round-over: #424c51; --tile: #23292c;
+  --face-back: 0.4 0.055; --face-text: 0.9 0.045;
+  display: flex; flex-direction: column; height: 100dvh; background: var(--back); color: var(--text);
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.call .tiles { position: relative; flex: 1; min-height: 0; }
+.call .tile { position: absolute; }
+.call .tile.mine video { transform: scaleX(-1); }
+.call .tile.screen video { object-fit: contain; }
+.call .tile.locked video { opacity: 0; }
+.call .tile.speaking::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; }
+.plate {
+  position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 7px; background: rgb(0 0 0 / 0.58); font-size: 0.8125rem;
+}
+.plate span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plate svg { width: 16px; height: 16px; }
+.call .buttons { padding-top: 12px; }
+.call > .main { align-self: center; margin-top: 12px; }
+.note { padding-bottom: 10px; text-align: center; color: var(--muted); font-size: 0.875rem; }
+.note:empty { display: none; }
+.call .trouble { padding-top: 10px; text-align: center; font-size: 0.875rem; }
+
+@media (max-width: 760px) {
+  .lobby { grid-template-columns: minmax(0, 30rem); gap: 24px; align-content: start; padding: 20px; }
+  .words { place-items: start stretch; padding: 32px 20px; }
+}
+@media (max-height: 420px) {
+  .round { width: 44px; height: 44px; }
+}
+@media (prefers-contrast: more) {
+  :root { --muted: var(--text); --line: var(--text); }
+}
+@media (forced-colors: active) {
+  .round, .main { border: 1px solid ButtonText; }
+  .tile.speaking { outline: 3px solid Highlight; }
+}

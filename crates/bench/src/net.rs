@@ -86,7 +86,9 @@ impl Net {
                 if let Entry::Vacant(flow) = flows.entry(from) {
                     let now = usize::from(relay.receiver_joining.load(Relaxed));
                     let who = match ice_user(&buf[..n]) {
-                        Some(user) => *relay.whose.lock().unwrap().entry(user.to_vec()).or_insert(now),
+                        Some(user) => {
+                            *relay.whose.lock().unwrap().entry(user.to_vec()).or_insert(now)
+                        }
                         None => now,
                     };
                     match relay.clone().flow(who, from, front.clone(), server).await {

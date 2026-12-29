@@ -11,6 +11,7 @@ use livekit::prelude::*;
 use livekit_api::access_token::{AccessToken, VideoGrants};
 use tokio::sync::mpsc;
 
+use crate::keyed::Keyed;
 use crate::publish::VideoKind;
 
 /// Who joins what, and with which key.
@@ -35,7 +36,26 @@ pub struct RemoteVideo {
     pub track: RemoteVideoTrack,
 }
 
+/// The same track of the same publication. After it was given up and taken again the publication
+/// has another track, and the old one gives no more pictures.
+impl PartialEq for RemoteVideo {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.who, self.kind, self.id()) == (&other.who, other.kind, other.id())
+    }
+}
+
+impl std::fmt::Debug for RemoteVideo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} of {} ({})", self.kind, self.who, self.id())
+    }
+}
+
 impl RemoteVideo {
+    /// Another one whenever the pictures come from another track.
+    pub fn id(&self) -> String {
+        format!("{}/{}", self.track.sid(), self.track.number())
+    }
+
     /// How much of the video has come, whether or not it could be decrypted.
     pub async fn bytes(&self) -> u64 {
         let stats = self.track.get_stats().await.unwrap_or_default();
@@ -51,14 +71,22 @@ pub enum CallEvent {
     Joined(String),
     Left(String),
     Video(RemoteVideo),
-    VideoEnded { who: String, kind: VideoKind },
+    VideoEnded {
+        who: String,
+        kind: VideoKind,
+    },
     /// Whether what `who` sends could be decrypted.
-    Encryption { who: String, ok: bool },
+    Encryption {
+        who: String,
+        ok: bool,
+    },
     Ended(String),
 }
 
 pub struct Call {
-    room: Arc<Room>,
+    pub(crate) room: Arc<Room>,
+    /// Only with a key per person: see [`Call::sit`].
+    pub(crate) keyed: Option<Arc<Keyed>>,
 }
 
 impl Call {
@@ -101,7 +129,7 @@ impl Call {
                 }
             }
         });
-        Ok((Self { room: Arc::new(room) }, rx))
+        Ok((Self { room: Arc::new(room), keyed: None }, rx))
     }
 
     pub fn room(&self) -> &Room {
@@ -123,13 +151,15 @@ fn translate(event: RoomEvent) -> Option<CallEvent> {
     Some(match event {
         RoomEvent::ParticipantConnected(p) => CallEvent::Joined(p.identity().to_string()),
         RoomEvent::ParticipantDisconnected(p) => CallEvent::Left(p.identity().to_string()),
-        RoomEvent::TrackSubscribed { track: RemoteTrack::Video(track), publication, participant } => {
-            CallEvent::Video(RemoteVideo {
-                who: participant.identity().to_string(),
-                kind: VideoKind::of(publication.source()),
-                track,
-            })
-        }
+        RoomEvent::TrackSubscribed {
+            track: RemoteTrack::Video(track),
+            publication,
+            participant,
+        } => CallEvent::Video(RemoteVideo {
+            who: participant.identity().to_string(),
+            kind: VideoKind::of(publication.source()),
+            track,
+        }),
         RoomEvent::TrackUnsubscribed { track: RemoteTrack::Video(_), publication, participant } => {
             CallEvent::VideoEnded {
                 who: participant.identity().to_string(),
@@ -140,7 +170,9 @@ fn translate(event: RoomEvent) -> Option<CallEvent> {
             use livekit::webrtc::native::frame_cryptor::EncryptionState as S;
             log::debug!("encryption of {}: {state:?}", participant.identity());
             match state {
-                S::Ok => CallEvent::Encryption { who: participant.identity().to_string(), ok: true },
+                S::Ok => {
+                    CallEvent::Encryption { who: participant.identity().to_string(), ok: true }
+                }
                 S::DecryptionFailed | S::MissingKey | S::InternalError | S::EncryptionFailed => {
                     CallEvent::Encryption { who: participant.identity().to_string(), ok: false }
                 }

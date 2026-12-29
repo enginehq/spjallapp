@@ -1,0 +1,23 @@
+[
+  {
+    "link": "https://chat.example.com/call/AAAAAAAAAAAAAAAAAAAAAA#AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "id": "AAAAAAAAAAAAAAAAAAAAAA",
+    "who": "_____________________w",
+    "key": "dc3328e70a10894b27cbb36209979ee2b9a4f4a8aef943bf8560e00e61518da0",
+    "frames": "b94d9b76f9fbd60a5c6b34a4fd48f379"
+  },
+  {
+    "link": "https://chat.example.com/call/ZGVmZ2hpamtsbW5vcHFycw#__________________________________________8",
+    "id": "ZGVmZ2hpamtsbW5vcHFycw",
+    "who": "AAECAwQFBgcICQoLDA0ODw",
+    "key": "47e48ab40b40857205e0927f7ecbe475da4d09f8c2588ab1b642ebd83ca949b1",
+    "frames": "668a18a2ce61c13c458c3722b7c430bb"
+  },
+  {
+    "link": "https://chat.example.com/call/PiPoFgA5WUoziU9lZOGxNA#ypeBEsobvcr6wjGzmiPcTaeG7_gUfE5yuYB3ha_uSLs",
+    "id": "PiPoFgA5WUoziU9lZOGxNA",
+    "who": "Ln0sA6lQeuJl7PW1NWiFpQ",
+    "key": "155f632987adcf9396a85fbdabb47bb83c42b43a9e3dc5afee9e48138b206ddc",
+    "frames": "33a57486dd165683ad6fc675cc2e1e9a"
+  }
+]

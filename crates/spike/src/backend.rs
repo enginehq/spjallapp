@@ -6,13 +6,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use livekit::prelude::{LocalTrackPublication, PlatformAudio};
 use livekit::options::VideoCodec;
+use livekit::prelude::{LocalTrackPublication, PlatformAudio};
 use livekit::webrtc::prelude::*;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Transfer, macos::PixelBuffer};
 use rune::{NativeSurface, Waker};
-use spjalla_call::mac::{Camera, CameraCapture, CameraOptions, Display, Picture, PicturePool, Preview, ScreenCapture};
+use spjalla_call::mac::{
+    Camera, CameraCapture, CameraOptions, Display, Picture, PicturePool, Preview, ScreenCapture,
+};
 use spjalla_call::test_screen::Screen;
 use spjalla_call::{Call, CallEvent, Join, Profile, RemoteVideo, VideoFeed, VideoKind};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -391,7 +393,7 @@ impl Me {
                 )?;
                 let size = display.fit(LONGEST);
                 let feed = Arc::new(VideoFeed::new(size.0, size.1, VideoKind::Screen));
-                let capture = display.capture(size, 60, feed.clone(), Some(preview))?;
+                let (capture, _) = display.capture(size, 60, feed.clone(), Some(preview))?;
                 Ok((feed, Capture::Screen(capture)))
             })
             .await??
@@ -427,9 +429,9 @@ impl Me {
                 self.shared.change(|s| s.tiles.push(tile.clone()));
                 tokio::spawn(watch(video, tile, self.shared.clone()));
             }
-            CallEvent::VideoEnded { who, kind } => self
-                .shared
-                .change(|s| s.tiles.retain(|t| t.mine || t.who != who || t.kind != kind)),
+            CallEvent::VideoEnded { who, kind } => {
+                self.shared.change(|s| s.tiles.retain(|t| t.mine || t.who != who || t.kind != kind))
+            }
             CallEvent::Encryption { who, ok } => self.shared.lock(&who, !ok),
             CallEvent::Ended(_) => {}
         }
@@ -444,7 +446,10 @@ impl Me {
             let figures = tile.figures.lock().unwrap();
             let (fps, late, worst) = figures.read();
             let whose = if tile.mine { "mine" } else { "theirs" };
-            println!("{whose} {:?} {:?}: drawn {fps} a second, late p50 {late:.0} max {worst:.0} ms", tile.kind, figures.size);
+            println!(
+                "{whose} {:?} {:?}: drawn {fps} a second, late p50 {late:.0} max {worst:.0} ms",
+                tile.kind, figures.size
+            );
         }
     }
 }
@@ -488,7 +493,12 @@ async fn watch(video: RemoteVideo, tile: Tile, shared: Shared) {
         let (y, u, v) = nv12.data();
         let (sy, su, sv) = nv12.strides();
         let rows = |plane: &[u8], stride: u32, width: u32, rows: u32| -> Vec<u8> {
-            plane.chunks(stride as usize).take(rows as usize).flat_map(|r| &r[..width as usize]).copied().collect()
+            plane
+                .chunks(stride as usize)
+                .take(rows as usize)
+                .flat_map(|r| &r[..width as usize])
+                .copied()
+                .collect()
         };
         let (cb, cr) = (rows(u, su, w / 2, h / 2), rows(v, sv, w / 2, h / 2));
         let chroma = cb.into_iter().zip(cr).flat_map(|(b, r)| [b, r]).collect();

@@ -1,7 +1,9 @@
 //! The window. Plain on purpose: what Spjalla looks like is not decided here.
 
 use rune::tok::type_;
-use rune::{ChromeInsets, Color, Cx, El, NativeSurface, SurfaceFit, Tx, Waker, col, el, row, spacer, text};
+use rune::{
+    ChromeInsets, Color, Cx, El, NativeSurface, SurfaceFit, Tx, Waker, col, el, row, spacer, text,
+};
 use spjalla_call::VideoKind;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -183,8 +185,7 @@ fn grid(tiles: &[&Tile], (w, h): (f32, f32), ink: &Ink) -> Vec<El> {
         let (tw, th) = ((w - GAP * (c - 1.0)) / c, (h - GAP * (r - 1.0)) / r);
         (tw.min(th * 16.0 / 9.0), th.min(tw * 9.0 / 16.0))
     };
-    let columns =
-        (1..=tiles.len()).max_by(|a, b| size(*a).0.total_cmp(&size(*b).0)).unwrap_or(1);
+    let columns = (1..=tiles.len()).max_by(|a, b| size(*a).0.total_cmp(&size(*b).0)).unwrap_or(1);
     tiles
         .chunks(columns)
         .map(|line| row().gap(GAP).children(line.iter().map(|t| tile(t, size(columns), ink))))
@@ -244,12 +245,22 @@ fn buttons(said: &Said, ink: &Ink) -> El {
                 .on_press(move |s: &mut State| s.wish(Wish::Microphone(!mic))),
         )
         .child(
-            button("camera", if camera { "Stop camera" } else { "Start camera" }, fill(camera), ink)
-                .on_press(move |s: &mut State| s.wish(Wish::Camera(!camera))),
+            button(
+                "camera",
+                if camera { "Stop camera" } else { "Start camera" },
+                fill(camera),
+                ink,
+            )
+            .on_press(move |s: &mut State| s.wish(Wish::Camera(!camera))),
         )
         .child(
-            button("screen", if screen { "Stop sharing" } else { "Share screen" }, fill(screen), ink)
-                .on_press(move |s: &mut State| s.wish(Wish::Screen(!screen))),
+            button(
+                "screen",
+                if screen { "Stop sharing" } else { "Share screen" },
+                fill(screen),
+                ink,
+            )
+            .on_press(move |s: &mut State| s.wish(Wish::Screen(!screen))),
         )
         .child(
             button("leave", "Leave", ink.leave, ink).on_press(|s: &mut State| s.wish(Wish::Leave)),

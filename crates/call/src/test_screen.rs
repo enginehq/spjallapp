@@ -17,9 +17,30 @@ const INK: [[u8; 3]; 5] =
 const PAPER: [u8; 3] = [30, 130, 127];
 
 const WORDS: [&str; 24] = [
-    "let", "fn", "struct", "match", "async", "await", "room", "frame", "0x1F", "=>", "{", "}",
-    "self.lines", "Duration::from_millis(40)", "// text must stay sharp", "\"hello\"", "impl",
-    "return", "&mut", "Vec<u8>", "Some(x)", "None", "1080", ";",
+    "let",
+    "fn",
+    "struct",
+    "match",
+    "async",
+    "await",
+    "room",
+    "frame",
+    "0x1F",
+    "=>",
+    "{",
+    "}",
+    "self.lines",
+    "Duration::from_millis(40)",
+    "// text must stay sharp",
+    "\"hello\"",
+    "impl",
+    "return",
+    "&mut",
+    "Vec<u8>",
+    "Some(x)",
+    "None",
+    "1080",
+    ";",
 ];
 
 pub struct Screen {
@@ -112,7 +133,11 @@ impl Screen {
         // Every third row is enough, and quick.
         for y in (0..self.height).step_by(3) {
             let (a, b) = (&want[y * self.width..][..self.width], &luma[y * stride..][..self.width]);
-            sum += a.iter().zip(b).map(|(a, b)| u64::from(as_theirs[*a as usize].abs_diff(*b)).pow(2)).sum::<u64>();
+            sum += a
+                .iter()
+                .zip(b)
+                .map(|(a, b)| u64::from(as_theirs[*a as usize].abs_diff(*b)).pow(2))
+                .sum::<u64>();
         }
         let mean = sum as f64 / (self.height.div_ceil(3) * self.width) as f64;
         if mean == 0.0 { 99.0 } else { 10.0 * (255.0 * 255.0 / mean).log10() }

@@ -1,0 +1,26 @@
+[package]
+name = "spjalla-guests"
+description = "Call links: a small web service that lets people without an account into a call."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Nothing here needs a C compiler, so that it can be built for a Linux server on any machine:
+# scripts/guests-for-host.sh. That is also why it signs its tokens itself.
+[dependencies]
+anyhow.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+getrandom = "0.3"
+hmac = "0.13"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "signal"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["query"] }
+tempfile = "3"

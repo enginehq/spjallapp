@@ -50,9 +50,12 @@ fn place(s: &str) -> Result<(i32, i32), String> {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,libwebrtc=off"))
-        .init();
-    let ours = std::iter::once("spjalla-spike").chain(rune::extra_args().iter().map(String::as_str));
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,libwebrtc=off"),
+    )
+    .init();
+    let ours =
+        std::iter::once("spjalla-spike").chain(rune::extra_args().iter().map(String::as_str));
     let args = Args::parse_from(ours);
     if let Some(folder) = &args.camera_test {
         if let Err(e) = camera_test::run(folder) {

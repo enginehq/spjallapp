@@ -132,7 +132,8 @@ mod tests {
 
         let pool = PicturePool::new(w, h).unwrap();
         // Grey above, red below.
-        let luma: Vec<u8> = (0..h).flat_map(|y| vec![if y < h / 2 { 126 } else { 63 }; w]).collect();
+        let luma: Vec<u8> =
+            (0..h).flat_map(|y| vec![if y < h / 2 { 126 } else { 63 }; w]).collect();
         let chroma: Vec<u8> = (0..h / 2)
             .flat_map(|y| if y < h / 4 { [128, 128] } else { [102, 240] }.repeat(w / 2))
             .collect();

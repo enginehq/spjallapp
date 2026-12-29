@@ -31,6 +31,9 @@ enum Codec {
     Stock,
     H264,
     H265,
+    /// Both in software, as on Windows.
+    Av1,
+    Vp9,
 }
 
 #[derive(Clone, Copy, ValueEnum, Debug, PartialEq)]
@@ -54,7 +57,8 @@ impl Network {
             Self::BadUp => (bad, Line::GOOD),
             Self::BadDown => (Line::GOOD, bad),
             Self::Squeeze => {
-                let rate = [20_000_000, (narrow * 1e6) as u64, 15_000_000][(at * 3.0).min(2.0) as usize];
+                let rate =
+                    [20_000_000, (narrow * 1e6) as u64, 15_000_000][(at * 3.0).min(2.0) as usize];
                 (Line { delay: Duration::from_millis(10), loss: 0.0, rate }, Line::GOOD)
             }
         }
@@ -117,6 +121,8 @@ async fn main() -> Result<()> {
         Codec::Stock => Profile::Stock,
         Codec::H264 => Profile::Tuned(VideoCodec::H264),
         Codec::H265 => Profile::Tuned(VideoCodec::H265),
+        Codec::Av1 => Profile::Tuned(VideoCodec::AV1),
+        Codec::Vp9 => Profile::Tuned(VideoCodec::VP9),
     };
     if profile != Profile::Stock && !args.buffered {
         livekit::webrtc::enable_zero_playout_delay().context("playback without a buffer")?;
@@ -124,7 +130,8 @@ async fn main() -> Result<()> {
 
     let udp = args.port + 2;
     let server = server::Server::start(args.port, udp, args.repair).await?;
-    let net = Net::start(([127, 0, 0, 1], udp).into(), server.media, server::relay_ports(udp)).await?;
+    let net =
+        Net::start(([127, 0, 0, 1], udp).into(), server.media, server::relay_ports(udp)).await?;
 
     let join = |name: &str, key: &str| Join {
         url: server.url.clone(),
@@ -176,14 +183,17 @@ async fn main() -> Result<()> {
         async move {
             while let Some(frame) = frames.next().await {
                 let (at, now) = (Instant::now(), now_us());
-                let Some((id, made)) =
-                    frame.frame_metadata.as_ref().and_then(|m| Some((m.frame_id?, m.user_timestamp?)))
+                let Some((id, made)) = frame
+                    .frame_metadata
+                    .as_ref()
+                    .and_then(|m| Some((m.frame_id?, m.user_timestamp?)))
                 else {
                     continue;
                 };
                 // Comparing every picture would take the time that is being measured.
                 let sharp = (id % 15 == 0).then(|| sharpness(&screen, id, &frame.buffer)).flatten();
-                if id > 600 && id % 240 == 200
+                if id > 600
+                    && id % 240 == 200
                     && let Some(path) = save.take()
                 {
                     side_by_side(&screen, id, &frame.buffer, &path);
@@ -224,7 +234,11 @@ async fn main() -> Result<()> {
     let start = Instant::now();
     let whole = Duration::from_secs(args.secs);
     while start.elapsed() < whole {
-        let (a, b) = args.net.lines(start.elapsed().as_secs_f64() / whole.as_secs_f64(), args.loss, args.narrow);
+        let (a, b) = args.net.lines(
+            start.elapsed().as_secs_f64() / whole.as_secs_f64(),
+            args.loss,
+            args.narrow,
+        );
         net.set(a, b);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -239,21 +253,35 @@ async fn main() -> Result<()> {
         stages.await?;
         trace(&seen.lock().unwrap(), start);
     }
-    let seen: Vec<Seen> =
-        seen.lock().unwrap().iter().filter(|s| s.at >= start).copied().collect();
+    let seen: Vec<Seen> = seen.lock().unwrap().iter().filter(|s| s.at >= start).copied().collect();
     let through = down as f64 / (inbound.bytes - inbound_before.bytes).max(1) as f64;
     if through < 0.95 {
-        bail!("only {:.0}% of the video went through the relay: these numbers mean nothing", through * 100.0);
+        bail!(
+            "only {:.0}% of the video went through the relay: these numbers mean nothing",
+            through * 100.0
+        );
     }
     let up = (up().0 - up_before.0, up().1 - up_before.1, up().2 - up_before.2);
     let lost = up.2 as f64 / up.1.max(1) as f64 * 100.0;
     let meant = args.net.lines(0.0, args.loss, args.narrow).0.loss * 100.0;
     if up.0 < down / 2 || (lost - meant).abs() > 1.0 {
-        bail!("the sender's line took {} bytes and lost {lost:.1}%, not {meant}%: these numbers mean nothing", up.0);
+        bail!(
+            "the sender's line took {} bytes and lost {lost:.1}%, not {meant}%: these numbers mean nothing",
+            up.0
+        );
     }
     report(&args, &seen, sent_before..sent_after, start, took);
-    println!("  sender's line lost {lost:.1}%; {:.1} Mbit/s, this process {cpu:.0}% CPU (both ends)", down as f64 * 8.0 / took / 1e6);
-    println!("  encoder {encoder}, decoder {} ({}x{}), {} asked for a new picture", inbound.decoder, inbound.size.0, inbound.size.1, inbound.plis - inbound_before.plis);
+    println!(
+        "  sender's line lost {lost:.1}%; {:.1} Mbit/s, this process {cpu:.0}% CPU (both ends)",
+        down as f64 * 8.0 / took / 1e6
+    );
+    println!(
+        "  encoder {encoder}, decoder {} ({}x{}), {} asked for a new picture",
+        inbound.decoder,
+        inbound.size.0,
+        inbound.size.1,
+        inbound.plis - inbound_before.plis
+    );
 
     running.store(false, Relaxed);
     let _ = painter.join();
@@ -263,7 +291,9 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn remote_video(events: &mut UnboundedReceiver<CallEvent>) -> Result<spjalla_call::RemoteVideo> {
+async fn remote_video(
+    events: &mut UnboundedReceiver<CallEvent>,
+) -> Result<spjalla_call::RemoteVideo> {
     let wait = async {
         while let Some(event) = events.recv().await {
             if let CallEvent::Video(video) = event {
@@ -317,8 +347,11 @@ async fn stages(sent: livekit::publication::LocalTrackPublication) {
                 let RtcStats::OutboundRtp(r) = stat else { continue };
                 println!(
                     "  sender {:.1} s: encoded {}, sent {}, encoding took {:.0} ms and waiting to be sent {:.0} ms in all, {} kB",
-                    start.elapsed().as_secs_f64(), r.outbound.frames_encoded, r.outbound.frames_sent,
-                    r.outbound.total_encode_time * 1e3, r.outbound.total_packet_send_delay * 1e3,
+                    start.elapsed().as_secs_f64(),
+                    r.outbound.frames_encoded,
+                    r.outbound.frames_sent,
+                    r.outbound.total_encode_time * 1e3,
+                    r.outbound.total_packet_send_delay * 1e3,
                     r.sent.bytes_sent / 1000,
                 );
             }
@@ -335,7 +368,10 @@ fn trace(seen: &[Seen], start: Instant) {
         late.sort_by(f64::total_cmp);
         println!(
             "  {:>3} s: {:>3} pictures, late p50 {:>5.0} max {:>5.0} ms",
-            (second[0].at - first).as_secs(), late.len(), at(&late, 0.5), at(&late, 1.0)
+            (second[0].at - first).as_secs(),
+            late.len(),
+            at(&late, 0.5),
+            at(&late, 1.0)
         );
     }
 }
@@ -362,7 +398,12 @@ fn report(args: &Args, seen: &[Seen], sent: std::ops::Range<u32>, start: Instant
     };
     println!(
         "{:?} {:?} {}% {}x{}@{}{}",
-        args.codec, args.net, args.loss, args.width, args.height, args.fps,
+        args.codec,
+        args.net,
+        args.loss,
+        args.width,
+        args.height,
+        args.fps,
         [(args.buffered, " buffered"), (args.repair, " repair")]
             .iter()
             .filter_map(|(on, name)| on.then_some(*name))
@@ -372,7 +413,9 @@ fn report(args: &Args, seen: &[Seen], sent: std::ops::Range<u32>, start: Instant
         "  {:.1} fps of {:.1} made; late p50 {:.0} p95 {:.0} p99 {:.0} ms; longest gap {:.0} ms, frozen {:.1} s",
         seen.len() as f64 / took,
         f64::from(sent.end - sent.start) / took,
-        at(&late, 0.5), at(&late, 0.95), at(&late, 0.99),
+        at(&late, 0.5),
+        at(&late, 0.95),
+        at(&late, 0.99),
         gaps.last().copied().unwrap_or(f64::NAN),
         frozen.abs() / 1000.0,
     );

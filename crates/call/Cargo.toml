@@ -15,14 +15,54 @@ livekit-api.workspace = true
 log.workspace = true
 tokio.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-media"] }
 objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
 objc2-core-media = "0.3.2"
 objc2-core-video = "0.3.2"
 objc2-foundation = "0.3.2"
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+# A phone keeps the certificates it trusts where LiveKit does not find them, so the app brings
+# Mozilla's. Matrix asks the phone itself.
+livekit = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The version that LiveKit wants to be handed.
+jni = "0.21"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+] }
+
+# What `implement` writes names it.
+windows-core = "0.62.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Asks for the screen over D-Bus, which on Wayland needs a loop that somebody runs.
+livekit = { workspace = true, features = ["glib-main-loop"] }
+# V4L2 without C headers or a compiler.
+linuxvideo = "0.3.5"
+# To wait for a picture no longer than wanted, and for the colours, which the other does not tell.
+libc = "0.2"

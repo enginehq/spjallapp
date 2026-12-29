@@ -108,8 +108,12 @@ impl Curve {
             let lights = &from.luma[2 * y * from.luma_stride..][..from.width];
             let row = &from.chroma[y * from.chroma_stride..][..from.width];
             let to = &mut chroma[y * chroma_stride..][..from.width];
-            for ((to, from), light) in
-                to.as_chunks_mut::<2>().0.iter_mut().zip(row.as_chunks::<2>().0).zip(lights.as_chunks::<2>().0)
+            for ((to, from), light) in to
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(row.as_chunks::<2>().0)
+                .zip(lights.as_chunks::<2>().0)
             {
                 let more = self.color[usize::from(light[0])];
                 for (to, from) in to.iter_mut().zip(from) {
