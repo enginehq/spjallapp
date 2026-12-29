@@ -11,6 +11,9 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 spjalla-call = { path = "crates/call" }
+spjalla-chat = { path = "crates/chat" }
+spjalla-servers = { path = "crates/servers" }
+spjalla-model = { path = "crates/model" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
@@ -19,6 +22,10 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process"] }
 livekit = { version = "0.15.0", features = ["rustls-tls-native-roots"] }
 livekit-api = { version = "0.12.3", default-features = false, features = ["access-token"] }
+# The revision that matrix-rust-rtc uses: both must have the same `Client`.
+matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4354", "experimental-send-custom-to-device"] }
+matrix-sdk-base = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["e2e-encryption"] }
+matrix-sdk-ui = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["unstable-msc4354"] }
 # Pre-release: pinned to one rev, moved by hand.
 rune = { git = "https://github.com/anomalyco/rune", rev = "73f34dd1c5fe1c3f857b0da9a46404bf39a1366c" }
 
@@ -35,3 +42,6 @@ debug = "line-tables-only"
 [patch.crates-io]
 livekit = { path = "vendor/livekit" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
+# matrix-rust-sdk's own patches, which do not carry over by themselves.
+async-compat = { git = "https://github.com/element-hq/async-compat", rev = "5a27c8b290f1f1dcfc0c4ec22c464e38528aa591" }
+const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }

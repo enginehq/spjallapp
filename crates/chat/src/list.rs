@@ -1,0 +1,175 @@
+//! The list of chats.
+
+use crate::account::House;
+use crate::lines;
+use futures_util::{StreamExt, future::join_all, pin_mut};
+use matrix_sdk::notification_settings::RoomNotificationMode;
+use matrix_sdk::ruma::OwnedRoomId;
+use matrix_sdk::{Room, RoomState};
+use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
+use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
+use matrix_sdk_ui::timeline::{LatestEventValue, RoomExt};
+use spjalla_model::{Chat, Kind, Last, Person, Standing};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+pub async fn watch(house: Arc<House>) {
+    let service = house.sync.room_list_service();
+    let all = match service.all_rooms().await {
+        Ok(all) => all,
+        Err(error) => return house.desk.trouble(error.to_string()),
+    };
+    let (changes, controller) = all.entries_with_dynamic_adapters(1000);
+    controller.set_filter(Box::new(filters::new_filter_all(vec![
+        Box::new(filters::new_filter_non_left()),
+        Box::new(filters::new_filter_not(Box::new(
+            filters::new_filter_space(),
+        ))),
+    ])));
+    pin_mut!(changes);
+
+    let mut rooms = Vector::<RoomListItem>::new();
+    let mut made = HashMap::<OwnedRoomId, Chat>::new();
+    let settings = house.client.notification_settings().await;
+    let mut quiet = settings.subscribe_to_changes();
+    loop {
+        let mut stale = HashSet::new();
+        let changes = tokio::select! {
+            changes = changes.next() => match changes {
+                Some(changes) => changes,
+                None => return,
+            },
+            // One is muted or not any more: it does not say which.
+            Ok(()) = quiet.recv() => {
+                stale.extend(rooms.iter().map(|room| room.room_id().to_owned()));
+                vec![]
+            }
+        };
+        for change in changes {
+            match &change {
+                VectorDiff::Append { values } | VectorDiff::Reset { values } => {
+                    stale.extend(values.iter().map(|room| room.room_id().to_owned()));
+                }
+                VectorDiff::Set { value, .. }
+                | VectorDiff::Insert { value, .. }
+                | VectorDiff::PushFront { value }
+                | VectorDiff::PushBack { value } => {
+                    stale.insert(value.room_id().to_owned());
+                }
+                _ => {}
+            }
+            change.apply(&mut rooms);
+        }
+        let new = join_all(
+            rooms
+                .iter()
+                .filter(|room| stale.contains(room.room_id()))
+                .map(|room| chat(&house, room)),
+        )
+        .await;
+        made.extend(new);
+        let chats = rooms
+            .iter()
+            .filter_map(|room| made.get(room.room_id()).cloned())
+            .collect();
+        house.desk.change(|view| view.chats = Arc::new(chats));
+    }
+}
+
+async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
+    let person = |id: &matrix_sdk::ruma::UserId, name: Option<String>, picture| Person {
+        id: id.as_str().into(),
+        name: name.map_or_else(|| id.localpart().into(), Into::into),
+        picture: Option::map(picture, |uri| house.files.plain(uri)),
+    };
+    let standing = if room.state() == RoomState::Invited {
+        let by = room.invite_details().await.ok().and_then(|invite| {
+            let by = invite.inviter?;
+            Some(person(
+                by.user_id(),
+                by.display_name().map(Into::into),
+                by.avatar_url().map(ToOwned::to_owned),
+            ))
+        });
+        Standing::Invited { by }
+    } else {
+        Standing::In
+    };
+    let words = house.desk.words;
+    let last = match room.latest_event().await {
+        LatestEventValue::Remote {
+            timestamp,
+            sender,
+            is_own,
+            profile,
+            content,
+        } => lines::summary(words, &content).map(|text| Last {
+            at: timestamp.get().into(),
+            from: Some(lines::name(&sender, &profile)),
+            mine: is_own,
+            text,
+        }),
+        LatestEventValue::Local {
+            timestamp,
+            sender,
+            profile,
+            content,
+            ..
+        } => lines::summary(words, &content).map(|text| Last {
+            at: timestamp.get().into(),
+            from: Some(lines::name(&sender, &profile)),
+            mine: true,
+            text,
+        }),
+        LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
+    };
+    let chat = Chat {
+        id: room.room_id().as_str().into(),
+        name: name(room).await,
+        picture: picture(house, room).await,
+        kind: kind(room).await,
+        standing,
+        unread: room.num_unread_messages().try_into().unwrap_or(u32::MAX),
+        named: room.num_unread_mentions() > 0,
+        muted: room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute),
+        last,
+        call: room.has_active_room_call(),
+    };
+    (room.room_id().to_owned(), chat)
+}
+
+pub async fn name(room: &Room) -> Arc<str> {
+    // What is worked out from the people in it is behind at first.
+    if let Some(name) = room.name().filter(|name| !name.is_empty()) {
+        return name.into();
+    }
+    match room.cached_display_name() {
+        Some(name) => name.to_string().into(),
+        None => match room.display_name().await {
+            Ok(name) => name.to_string().into(),
+            Err(_) => room.room_id().as_str().into(),
+        },
+    }
+}
+
+pub async fn kind(room: &Room) -> Kind {
+    // One who left does not make the chat a group, and neither does being
+    // alone in it before the other has answered.
+    if room.is_direct().await.unwrap_or(false) && room.active_members_count() <= 2 {
+        Kind::Private
+    } else {
+        Kind::Group
+    }
+}
+
+pub async fn picture(house: &House, room: &Room) -> Option<spjalla_model::MediaId> {
+    let uri = match room.avatar_url() {
+        Some(uri) => Some(uri),
+        // A private chat looks like the other person.
+        None if kind(room).await == Kind::Private => {
+            room.heroes().await.into_iter().next()?.avatar_url
+        }
+        None => None,
+    };
+    uri.map(|uri| house.files.plain(uri))
+}
