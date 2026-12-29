@@ -95,6 +95,7 @@ keep() { grep -q "^$1=." .env.new || echo "$1=$2" >>.env.new; }
 keep DOMAIN "$domain"
 keep ADDRESS "$address"
 keep RUN_AS "$run_as"
+keep PORT 443
 # No letters that look alike: people read it to each other.
 keep INVITE_CODE "$(random a-km-np-z2-9 20)"
 keep CALL_KEY "API$(random A-Za-z0-9 12)"
@@ -103,6 +104,10 @@ for name in INVITE_CODE CALL_KEY CALL_SECRET; do
     sed -n "s/^$name=//p" .env.new | tail -n 1 | LC_ALL=C grep -Eqx '[A-Za-z0-9_-]{8,64}' ||
         stop "$name in .env may only have letters, digits, - and _, and 8 to 64 of them"
 done
+port=$(sed -n 's/^PORT=//p' .env.new | tail -n 1)
+echo "$port" | LC_ALL=C grep -Eqx '[1-9][0-9]{0,4}' && [ "$port" -le 65535 ] || stop "PORT in .env is no port"
+# Let's Encrypt looks at port 443 and no other.
+if [ "$port" = 443 ]; then web=$domain elsewhere=false; else web=$domain:$port elsewhere=true; fi
 chmod 600 .env.new
 mv .env.new .env
 
@@ -113,6 +118,9 @@ for name in tuwunel.toml spjalla.toml; do
 s|@DOMAIN@|$domain|g
 s|@DOMAIN_PATTERN@|$(echo "$domain" | sed 's/\./[.]/g')|g
 s|@ADDRESS@|$address|g
+s|@PORT@|$port|g
+s|@WEB@|$web|g
+s|@ELSEWHERE@|$elsewhere|g
 s|@INVITE_CODE@|$(value INVITE_CODE)|g
 s|@CALL_KEY@|$(value CALL_KEY)|g
 s|@CALL_SECRET@|$(value CALL_SECRET)|g
@@ -127,7 +135,9 @@ else
     done
 fi
 
-echo "Ready: $domain at $address"
+echo "Ready: $web at $address"
+[ $elsewhere = false ] || [ -s data/web/certificate.pem ] ||
+    echo "It needs data/web/certificate.pem, see \"Another port\" in README.md"
 [ -z "$found" ] || [ "$found" = "$address" ] ||
     echo "But the domain points to $found. If that is right: ./setup.sh $domain $found"
 echo "Invite code: $(value INVITE_CODE)"

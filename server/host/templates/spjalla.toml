@@ -1,12 +1,17 @@
 # All settings: Settings in crates/host/src/lib.rs, and Limits in crates/guests/src/lib.rs
 domain = "@DOMAIN@"
 address = "@ADDRESS@"
-listen = ["0.0.0.0:443"]
+listen = ["0.0.0.0:@PORT@"]
+port = @PORT@
 chat = "http://chat:8008"
 page = "/page"
 state = "/var/lib/spjalla"
 call_key = "@CALL_KEY@"
 call_secret = "@CALL_SECRET@"
+
+[certificates]
+# Somebody else puts data/web/certificate.pem there, see "Another port" in README.md.
+elsewhere = @ELSEWHERE@
 
 # Calls by link.
 [links]

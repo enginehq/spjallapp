@@ -57,7 +57,10 @@ async fn settings(folder: &Path) -> Settings {
         call_secret: "a secret that is long enough for this".into(),
         links: Default::default(),
         // Nobody is there: a test that gets here by mistake does not ask the real one.
-        certificates: Authority { directory: "https://127.0.0.1:9/dir".into(), root: None },
+        certificates: Authority {
+            directory: "https://127.0.0.1:9/dir".into(),
+            ..Authority::default()
+        },
     }
 }
 
@@ -99,6 +102,24 @@ fn client(at: SocketAddr) -> reqwest::ClientBuilder {
 
 fn at(path: &str) -> String {
     format!("https://{DOMAIN}{path}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_else_brings_the_certificate() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut settings = settings(folder.path()).await;
+    settings.certificates.elsewhere = true;
+    let _host = Host::start(settings.clone()).await.unwrap();
+    assert!(healthy(&settings).is_err(), "there is none yet");
+    certificate(&settings.state, "another.example.com");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(healthy(&settings).is_err(), "that is for somebody else");
+    certificate(&settings.state, DOMAIN);
+    let start = Instant::now();
+    while healthy(&settings).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(9), "nobody saw the new one");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -280,6 +301,7 @@ async fn it_gets_its_certificate_by_itself() {
     settings.certificates = Authority {
         directory: format!("https://localhost:{directory}/dir"),
         root: Some(root_file),
+        ..Authority::default()
     };
     // The one from before the server had this name is of no use.
     certificate(&settings.state, "old.example.org");

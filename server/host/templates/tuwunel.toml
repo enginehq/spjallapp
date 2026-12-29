@@ -13,7 +13,7 @@ address = ["0.0.0.0"]
 port = 8008
 
 [global.well_known]
-client = "https://@DOMAIN@"
+client = "https://@WEB@"
 
 [global.registration]
 enable = true
@@ -42,7 +42,7 @@ max_delay_s = 86400
 max_scheduled = 100
 
 [global.livekit]
-url = "wss://@DOMAIN@/calls"
+url = "wss://@WEB@/calls"
 api_key = "@CALL_KEY@"
 api_secret = "@CALL_SECRET@"
 

@@ -208,6 +208,23 @@ With many people in calls, let Linux keep more of what arrives while the program
 `echo net.core.rmem_max=8388608 | sudo tee /etc/sysctl.d/60-spjalla.conf`, then `sudo sysctl --system`
 and `sudo docker compose restart web`.
 
+## Another port
+
+When something else on the machine has port 443, set `PORT=8450` or another one in `.env` and run
+`setup.sh` again. Do it before anybody makes an account: their app remembers the port. People then write
+`chat.example.com:8450` as the server. Their names do not have the port in them.
+
+Let's Encrypt only gives certificates to port 443, so you have to bring your own. Put the key and the
+whole chain in one file, `data/web/certificate.pem`, which `RUN_AS` in `.env` can read. It is seen
+within a few seconds, also when you put a new one there. On a machine that
+only people in your Tailscale network should reach, that is
+
+    umask 077
+    tailscale cert --min-validity 720h --cert-file - --key-file - machine.example.ts.net > new.pem
+    mv new.pem data/web/certificate.pem
+
+Do it again when the log asks for it, which is when a third of its time is left: every two months.
+
 ## Why there is no TURN server
 
 TURN is for networks that let nothing through but port 443. Here calls can use that port themselves.

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use instant_acme::{
@@ -42,11 +42,19 @@ pub struct Authority {
     pub directory: String,
     /// The file with a certificate that vouches for them, when the usual ones do not.
     pub root: Option<PathBuf>,
+    /// Nobody is asked: somebody else puts `certificate.pem` in our folder, with the key and the
+    /// whole chain in it, and puts another one there in time. They have to when port 443 of the
+    /// domain is not ours, as that is where Let's Encrypt looks.
+    pub elsewhere: bool,
 }
 
 impl Default for Authority {
     fn default() -> Self {
-        Self { directory: instant_acme::LetsEncrypt::Production.url().into(), root: None }
+        Self {
+            directory: instant_acme::LetsEncrypt::Production.url().into(),
+            root: None,
+            elsewhere: false,
+        }
     }
 }
 
@@ -103,15 +111,22 @@ impl Kept {
     pub fn open(folder: &Path, domain: &str) -> Result<Self> {
         let kept = Self { domain: domain.into(), folder: folder.into(), have: RwLock::default() };
         match std::fs::read(kept.file()) {
-            Ok(pem) => match read(&pem) {
-                Ok(one) if one.is_for(domain) => kept.have.write().unwrap().good = Some(one),
-                Ok(_) => log::info!("the certificate is for another domain, getting one for ours"),
-                Err(error) => log::error!("the certificate is damaged, getting another: {error:#}"),
-            },
+            Ok(pem) => {
+                if let Err(error) = kept.take(&pem) {
+                    log::error!("the certificate that is there is not used: {error:#}");
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).with_context(|| format!("reading {:?}", kept.file())),
         }
         Ok(kept)
+    }
+
+    fn take(&self, pem: &[u8]) -> Result<()> {
+        let one = read(pem)?;
+        ensure!(one.is_for(&self.domain), "it is for another domain");
+        self.have.write().unwrap().good = Some(one);
+        Ok(())
     }
 
     fn file(&self) -> PathBuf {
@@ -149,9 +164,15 @@ impl Kept {
 /// They give only a few in a week.
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often it is seen whether somebody put another one there.
+const LOOK: Duration = Duration::from_secs(5);
 
 /// Sees to it that there is always one.
 pub async fn keep(kept: Arc<Kept>, authority: Authority) {
+    if authority.elsewhere {
+        return look_for_another(&kept).await;
+    }
     let mut failed = 0;
     let mut got: Option<Instant> = None;
     loop {
@@ -180,6 +201,29 @@ pub async fn keep(kept: Arc<Kept>, authority: Authority) {
             }
         }
         kept.have.write().unwrap().challenge = None;
+    }
+}
+
+/// When somebody else puts it there.
+async fn look_for_another(kept: &Kept) {
+    let changed = || std::fs::metadata(kept.file()).and_then(|file| file.modified()).ok();
+    // Also the one from the start, which may have come while that was read.
+    let mut last = None;
+    let mut said: Option<Instant> = None;
+    loop {
+        let now = changed();
+        if now.is_some() && now != last {
+            let pem = std::fs::read(kept.file()).map_err(Into::into);
+            if let Err(error) = pem.and_then(|pem| kept.take(&pem)) {
+                log::error!("the certificate that was put there is not used: {error:#}");
+            }
+        }
+        last = now;
+        if kept.wait().is_zero() && said.is_none_or(|said| said.elapsed() >= DAY) {
+            log::error!("somebody has to put a new certificate at {:?}", kept.file());
+            said = Some(Instant::now());
+        }
+        tokio::time::sleep(LOOK).await;
     }
 }
 

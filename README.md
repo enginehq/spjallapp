@@ -50,8 +50,9 @@ windows are drawn with [Rune](https://github.com/anomalyco/rune).
   comes before the device is known. Nothing that encrypts is touched; `Cargo.toml` says more.
 - `vendor/str0m-rust-crypto`: part of str0m, the WebRTC in our call server. It makes the certificate of
   a connection itself, instead of with a large library in C.
-- `vendor/str0m`: str0m 0.26.0 itself, with one number changed. It forgot packets that were lost
-  twice, and then a shared screen stood still for three seconds.
+- `vendor/str0m`: str0m 0.26.0 itself with two changes. It forgot packets that were lost twice, and
+  then a shared screen stood still for three seconds. And its passwords for finding a way could be
+  calculated.
 
 ## Try it
 

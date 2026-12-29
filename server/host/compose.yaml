@@ -41,8 +41,8 @@ services:
       - ./settings/spjalla.toml:/etc/spjalla.toml:ro,Z
       - ./data/web:/var/lib/spjalla:Z
     ports:
-      - "443:443/tcp"
-      - "443:443/udp"
+      - "${PORT:-443}:${PORT:-443}/tcp"
+      - "${PORT:-443}:${PORT:-443}/udp"
     # So that it does not have to be root for port 443.
     sysctls:
       net.ipv4.ip_unprivileged_port_start: 0
