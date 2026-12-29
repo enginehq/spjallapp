@@ -84,6 +84,19 @@ pub struct Call {
     pub(crate) keyed: Option<Arc<Keyed>>,
 }
 
+/// Every call begins with this.
+pub(crate) async fn connect(
+    url: &str,
+    token: &str,
+    options: RoomOptions,
+) -> Result<(Room, mpsc::UnboundedReceiver<RoomEvent>)> {
+    // Matrix brings one library that encrypts and LiveKit another, and with two of them rustls
+    // panics at the first `wss://` until somebody says which. This one is Matrix's. An error means
+    // that it was said already.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    Room::connect(url, token, options).await.context("joining the call")
+}
+
 impl Call {
     pub async fn join(join: Join) -> Result<(Self, mpsc::UnboundedReceiver<CallEvent>)> {
         if join.key.len() < 16 {
@@ -100,8 +113,7 @@ impl Call {
             ),
         });
 
-        let (room, mut room_events) =
-            Room::connect(&join.url, &join.token, options).await.context("joining the call")?;
+        let (room, mut room_events) = connect(&join.url, &join.token, options).await?;
         room.e2ee_manager().set_enabled(true);
 
         let (tx, rx) = mpsc::unbounded_channel();

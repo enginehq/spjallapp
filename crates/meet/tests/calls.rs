@@ -61,6 +61,43 @@ async fn ring_answer_talk_and_hang_up() {
     }
 }
 
+/// Not in `spjalla-call`: only together with Matrix are there two libraries that encrypt. All other
+/// tests are without encryption on the way to the server, so this would not show in them.
+#[tokio::test]
+async fn an_encrypted_way_to_the_server_does_not_panic() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("wss://{}", listener.local_addr().unwrap());
+    let hangs_up = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let seat = Seat { url, token: "none".into(), keys: spjalla_meet::call::Keys::new() };
+    assert!(Call::sit(seat).await.is_err());
+    hangs_up.abort();
+}
+
+/// Whether calls work on a server that is up, with real addresses, certificates and firewalls:
+///   REAL_SERVER=chat.example.org REAL_INVITE=... cargo test -p spjalla-meet --test calls -- \
+///     --ignored --nocapture on_a_real_server
+/// It makes two accounts there, `try-…-a` and `try-…-b`, which stay until you remove them.
+#[ignore = "needs a server, and leaves accounts on it"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_a_real_server() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    let told = |name| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let (server, invite) = (told("REAL_SERVER"), told("REAL_INVITE"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let name = |who| &*format!("try-{}-{who}", now.as_secs()).leak();
+    let person = |who| Person::at(name(who), &server, &invite, |_| {});
+    let (anna, bjorn) = tokio::join!(person("a"), person("b"));
+    let chat = private(&anna, &bjorn).await;
+    anna.meet.ask(CallAsk::Start { chat: chat.clone(), video: true });
+    bjorn.is_rung().await;
+    bjorn.answers(&chat);
+    tokio::join!(anna.is_on(), bjorn.is_on());
+    tokio::join!(anna.hears(&bjorn), bjorn.hears(&anna));
+    tokio::join!(anna.watches(&bjorn, VideoKind::Camera), bjorn.watches(&anna, VideoKind::Camera));
+    anna.meet.ask(CallAsk::Leave);
+    assert_eq!(bjorn.ended().await, Why::OtherLeft);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn declined_and_given_up() {
     let Some(servers) = servers() else { return };

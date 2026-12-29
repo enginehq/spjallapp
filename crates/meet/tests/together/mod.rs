@@ -389,12 +389,22 @@ impl Person {
         servers: &Servers,
         change: impl FnOnce(&mut Options),
     ) -> Self {
+        Self::at(name, &servers.chat, INVITE, change).await
+    }
+
+    /// On any server.
+    pub async fn at(
+        name: &'static str,
+        server: &str,
+        invite: &str,
+        change: impl FnOnce(&mut Options),
+    ) -> Self {
         let person = Self::nobody(name, change);
         person.chat.ask(Ask::SignUp(NewAccount {
-            server: servers.chat.clone(),
+            server: server.into(),
             name: name.into(),
             password: PASSWORD.into(),
-            invite: INVITE.into(),
+            invite: invite.into(),
         }));
         person.online().await;
         person

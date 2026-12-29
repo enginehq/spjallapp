@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use livekit::e2ee::{
     E2eeOptions, EncryptionType,
     key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions},
@@ -194,8 +194,7 @@ impl Call {
             encryption_type: EncryptionType::Gcm,
             key_provider: seat.keys.provider.clone(),
         });
-        let (room, events) =
-            Room::connect(&seat.url, &seat.token, options).await.context("joining the call")?;
+        let (room, events) = crate::room::connect(&seat.url, &seat.token, options).await?;
         // What ends with these bytes, which the server chooses, is taken as it is and not
         // decrypted. It is for the server's own silence; ours is made here.
         seat.keys.provider.set_sif_trailer(Vec::new());
