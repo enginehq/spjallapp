@@ -17,13 +17,11 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
     // when it has more.
     let side = if look.touch { 44.0 } else { 34.0 };
 
-    let placeholder = if files { w.caption } else { w.write };
     let field = TextArea::new(&draft.text)
         .plain()
         .auto_grow(1, 8)
         .width(None)
-        .label(w.write)
-        .placeholder(placeholder)
+        .label(if files { w.caption } else { w.write })
         .scroll_bar(true)
         .on_edit(|s: &mut Window| &mut s.draft_mut().text)
         .on_change(|s: &mut Window, tx: &mut Tx| s.typed(tx))
