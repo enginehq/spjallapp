@@ -1,0 +1,21 @@
+# All settings: Settings and Limits in crates/guests/src/lib.rs
+listen = "0.0.0.0:8080"
+page = "/page"
+state = "/var/lib/guests/links.toml"
+calls = "wss://@DOMAIN@/calls"
+calls_inside = "http://calls:7880"
+chat_inside = "http://chat:8008"
+# Whose accounts may make links.
+server_name = "@DOMAIN@"
+api_key = "@CALL_KEY@"
+api_secret = "@CALL_SECRET@"
+# Only Caddy can reach it, and says who asks.
+behind_proxy = true
+
+[limits]
+# In one call by link.
+people = 16
+# That one account can have at a time.
+links_each = 20
+# In seconds: 30 days.
+longest = 2592000

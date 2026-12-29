@@ -13,3 +13,6 @@ rtc:
   enable_loopback_candidate: true
   # Without a line here LiveKit sends every client to Google's STUN servers. Nobody answers there.
   stun_servers: ["127.0.0.1:9"]
+  # Otherwise it calls every network of this machine 127.0.0.1 and keeps one of them by chance.
+  ips:
+    includes: ["127.0.0.1/32"]

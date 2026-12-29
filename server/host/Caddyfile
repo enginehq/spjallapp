@@ -1,0 +1,41 @@
+{
+	admin off
+	persist_config off
+	# No HTTP/3: it would need one more open port.
+	servers {
+		protocols h1 h2
+	}
+	# The address of a call by link is half of what it takes to join it, and after a ? there may be a
+	# permission for a call. Neither goes into the log.
+	log default {
+		format filter {
+			request>uri regexp "(^/call/|[?]).*" "$1..."
+		}
+	}
+}
+
+{$DOMAIN} {
+	handle_path /calls/* {
+		reverse_proxy calls:7880
+	}
+	handle /call/* {
+		encode zstd gzip
+		# Nobody in between can put another page in its place, not even when somebody types the
+		# address without https.
+		header Strict-Transport-Security "max-age=31536000"
+		reverse_proxy guests:8080
+	}
+	@chat path /_matrix/* /.well-known/matrix/*
+	handle @chat {
+		reverse_proxy chat:8008
+	}
+	handle {
+		respond 404
+	}
+}
+
+# For the health check. Nobody outside the container can reach it.
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	respond 200
+}

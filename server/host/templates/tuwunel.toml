@@ -1,0 +1,55 @@
+# All settings: https://github.com/matrix-construct/tuwunel/blob/v2.1.1/tuwunel-example.toml
+[global]
+server_name = "@DOMAIN@"
+database_path = "/var/lib/tuwunel"
+
+[global.http]
+max_request_size = "100 MiB"
+# Caddy adds this. Without it everybody would share one limit for wrong passwords.
+ip_source = "rightmost_x_forwarded_for"
+
+[global.http.listen]
+address = ["0.0.0.0"]
+port = 8008
+
+[global.well_known]
+client = "https://@DOMAIN@"
+
+[global.registration]
+enable = true
+token = "@INVITE_CODE@"
+displayname_suffix = ""
+# Otherwise whoever is first with the invite code runs the server. README.md says how to become admin.
+grant_admin_to_first_user = false
+
+[global.encryption]
+enabled_by_default_for_room_type = "all"
+
+[global.federation]
+enable = false
+
+[global.directory.users]
+show_all_local = true
+
+[global.rooms.redaction]
+# Otherwise it keeps deleted messages for 60 days.
+save_unredacted_events = false
+
+# Delayed events (MSC4140) take somebody out of a call when their app is gone. This is the default,
+# written down because calls need it. Sticky events (MSC4354) have no setting: they are always on.
+[global.rooms.delayed_events]
+max_delay_s = 86400
+max_scheduled = 100
+
+[global.livekit]
+url = "wss://@DOMAIN@/calls"
+api_key = "@CALL_KEY@"
+api_secret = "@CALL_SECRET@"
+
+[global.network.dns]
+# The container's address can change. It would remember the old one for three hours.
+passthru_domains = ['^@DOMAIN_PATTERN@\.?$']
+
+[global.logging]
+filter = "warn"
+colors = false
