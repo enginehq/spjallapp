@@ -410,7 +410,8 @@ pub fn mine() -> View {
         let message = Arc::make_mut(message);
         (message.mine, message.from, message.sent) = (true, me.clone(), Sent::Yes);
         i += 1;
-        message.read = Arc::new(if i % 2 == 0 { vec![bjorn.clone()] } else { vec![] });
+        message.read = Arc::new(if i % 3 == 0 { vec![bjorn.clone()] } else { vec![] });
+        message.received = Arc::new(if i % 3 == 1 { vec![] } else { vec![bjorn.clone()] });
     }
     open.lines = Arc::new(lines);
     view

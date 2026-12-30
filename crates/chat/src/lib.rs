@@ -13,6 +13,7 @@ mod open;
 mod peek;
 mod people;
 mod reading;
+mod received;
 mod safety;
 mod search;
 mod send;

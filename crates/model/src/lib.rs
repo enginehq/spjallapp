@@ -277,6 +277,8 @@ pub struct Message {
     pub seen: Vec<Reader>,
     /// Everybody else who has read it, however much further they have come. Only for mine.
     pub read: Arc<Vec<Person>>,
+    /// Everybody else on one of whose devices it has arrived, and those who have read it. Only for mine.
+    pub received: Arc<Vec<Person>>,
     /// Why this may not be from who it says, in words for the person.
     pub doubt: Option<Arc<str>>,
     pub can_edit: bool,

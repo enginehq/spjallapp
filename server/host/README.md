@@ -182,7 +182,7 @@ It can see, and so can you, and whoever gets into the server or its backups:
 - who has an account, their name and picture, their devices, when they are online and from which
   internet address
 - who is in which chat, the chat's name and picture, and who invited whom
-- who sends when, how much, and to which chat; who has read how far
+- who sends when, how much, and to which chat; who has received and read how far
 - reactions (the thumbs up itself), and which message they belong to
 - who is in which call with whom, when, how long, how much they send, and who is speaking
 - who made a link to a call and until when it lasts, and the names that people who opened it wrote,

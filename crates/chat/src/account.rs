@@ -6,7 +6,7 @@ use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
 use crate::words;
-use crate::{Desk, files::Files, list, peek, people, reading, safety, search, woken};
+use crate::{Desk, files::Files, list, peek, people, reading, received, safety, search, woken};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -65,6 +65,8 @@ pub struct House {
     coming: std::sync::Mutex<HashMap<ChatId, usize>>,
     /// Nobody is told what I read, see `reading.rs`.
     pub quiet: AtomicBool,
+    /// See `received.rs`.
+    pub received: std::sync::Mutex<received::Heard>,
     /// Which chats I am leaving: nothing is written there any more.
     pub leaving: std::sync::Mutex<HashSet<ChatId>>,
     /// The most bytes that the server takes in one file, once it has said so.
@@ -460,6 +462,7 @@ impl House {
             unsent: Kept::default(),
             coming: std::sync::Mutex::default(),
             quiet: AtomicBool::default(),
+            received: std::sync::Mutex::default(),
             leaving: std::sync::Mutex::default(),
             largest: OnceLock::new(),
             folder,
@@ -486,6 +489,7 @@ impl House {
         house.run(people::get_to_know(house.clone()));
         safety::watch(&house).await;
         reading::watch(&house).await;
+        received::watch(&house).await;
         house.sync.start().await;
         house.run(search::look_back(house.clone()));
         *desk.house.lock().unwrap() = Arc::downgrade(&house);

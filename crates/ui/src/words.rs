@@ -96,6 +96,8 @@ words! {
     read: "Read";
     read_by_all: "Read by everybody";
     read_so_far: "Read this far";
+    received: "Received";
+    received_by_all: "Received by everybody";
     chat_gone_not_sent: "Not sent, in a chat that you are no longer in";
     change_not_sent: "Change not sent";
     let_be: "Discard";
@@ -367,6 +369,10 @@ impl Words {
 
     pub fn read_by(&self, names: &[Arc<str>]) -> String {
         format!("Read by {}", self.list(names))
+    }
+
+    pub fn received_by(&self, names: &[Arc<str>]) -> String {
+        format!("Received by {}", self.list(names))
     }
 
     pub fn invites_you(&self, who: Option<&str>) -> String {

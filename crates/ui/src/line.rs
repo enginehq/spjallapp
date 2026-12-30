@@ -667,16 +667,20 @@ impl Shown<'_> {
         row().gap(8.0).items_end().child(content).child(place)
     }
 
-    /// Whether it has been sent and read. On a picture it stands in its corner.
+    /// One when it was sent, two when everybody has it, and in colour when everybody has read it. On a
+    /// picture it stands in its corner.
     fn tick(&self, on_picture: bool) -> Option<El> {
         if !self.m.mine || self.m.sent != Sent::Yes {
             return None;
         }
         let (look, c) = (self.look, &self.look.k.c);
-        let all = read(self.open, self.m) == Read::All;
-        let (icon, words) =
-            if all { (&icons::CHECKS, look.w.read) } else { (&icons::CHECK, look.w.sent) };
-        let color = match (on_picture, all) {
+        let came = came(self.open, self.m);
+        let (icon, words) = match came {
+            Came::Sent => (&icons::CHECK, look.w.sent),
+            Came::Received => (&icons::CHECKS, look.w.received),
+            Came::Read => (&icons::CHECKS, look.w.read),
+        };
+        let color = match (on_picture, came == Came::Read) {
             (false, true) => c.text_accent,
             (false, false) => c.text_muted,
             (true, true) => Color::srgb(0xFFB3D6),
@@ -746,37 +750,56 @@ fn menu_name(line: &LineId) -> String {
     format!("more-{line}")
 }
 
-/// By how many of the others.
-#[derive(PartialEq)]
-enum Read {
-    Nobody,
-    Some,
-    All,
+/// How far a message has come with all of the others.
+#[derive(Clone, Copy, PartialEq)]
+enum Came {
+    Sent,
+    Received,
+    Read,
 }
 
-fn read(open: &OpenChat, m: &Message) -> Read {
-    let mut others = open.members.iter().filter(|who| !who.invited && who.person.id != m.from.id);
-    match m.read.len() {
-        0 => Read::Nobody,
-        _ if others.all(|who| m.read.iter().any(|p| p.id == who.person.id)) => Read::All,
-        _ => Read::Some,
+fn came(open: &OpenChat, m: &Message) -> Came {
+    let all = |who: &[Person]| {
+        let mut others =
+            open.members.iter().filter(|one| !one.invited && one.person.id != m.from.id);
+        !who.is_empty() && others.all(|one| who.iter().any(|p| p.id == one.person.id))
+    };
+    match () {
+        () if all(&m.read) => Came::Read,
+        () if all(&m.received) => Came::Received,
+        () => Came::Sent,
     }
 }
 
-/// When it was sent, and who has read it.
+/// When it was sent, who has read it, and who has it and has not.
 fn sent_and_read(s: &Window, look: &Look, m: &Message) -> Vec<String> {
     let w = look.w;
     let mut words = vec![format!("{} {}", w.sent, look.now.at(m.at, w))];
-    let Some(open) = s.open().filter(|_| !m.read.is_empty()) else { return words };
-    let names: Vec<_> = m.read.iter().map(|who| who.name.clone()).collect();
+    let Some(open) = s.open() else { return words };
+    let names = |who: &[&Person]| {
+        let names: Vec<_> = who.iter().map(|who| who.name.clone()).collect();
+        names
+    };
+    let came = came(open, m);
     // When they came further than this, it is not known when they were here.
     let at = m.seen.iter().find_map(|reader| reader.at).filter(|_| open.kind == Kind::Private);
-    words.push(match (open.kind, at) {
-        (Kind::Private, Some(at)) => format!("{} {}", w.read, look.now.at(at, w)),
-        (Kind::Private, None) => w.read.into(),
-        (Kind::Group, _) if read(open, m) == Read::All => w.read_by_all.into(),
-        (Kind::Group, _) => w.read_by(&names),
-    });
+    if !m.read.is_empty() {
+        words.push(match (open.kind, at) {
+            (Kind::Private, Some(at)) => format!("{} {}", w.read, look.now.at(at, w)),
+            (Kind::Private, None) => w.read.into(),
+            (Kind::Group, _) if came == Came::Read => w.read_by_all.into(),
+            (Kind::Group, _) => w.read_by(&names(&m.read.iter().collect::<Vec<_>>())),
+        });
+    }
+    let unread = m.received.iter().filter(|who| m.read.iter().all(|one| one.id != who.id));
+    let unread = names(&unread.collect::<Vec<_>>());
+    if !unread.is_empty() {
+        words.push(match open.kind {
+            Kind::Private => w.received.into(),
+            Kind::Group if came == Came::Received && m.read.is_empty() => w.received_by_all.into(),
+            Kind::Group => w.received_by(&unread),
+        });
+    }
     words
 }
 

@@ -143,6 +143,11 @@ impl Here {
         self.0.new_people.notify_one();
     }
 
+    /// Somebody has received more than before.
+    pub fn received(&self) {
+        self.0.new_received.notify_one();
+    }
+
     pub async fn typing(&self, typing: bool) -> Result<()> {
         // Nobody needs to hear that this did not work.
         if let Err(error) = self.room().typing_notice(typing).await {
@@ -174,12 +179,29 @@ struct Work {
     /// The names or pictures of people are not what they were, so every line
     /// has to be made again.
     new_people: Notify,
+    new_received: Notify,
     /// The message that somebody wants to see.
     wanted: Mutex<Option<OwnedEventId>>,
     new_wanted: Notify,
     /// There is a locked message that was not there before.
     new_locked: Notify,
     showing: tokio::sync::Mutex<()>,
+}
+
+/// Others than me, each once.
+#[derive(Default)]
+struct Others {
+    known: HashSet<OwnedUserId>,
+    all: Arc<Vec<Person>>,
+}
+
+impl Others {
+    fn add(&mut self, id: &UserId, maker: &Maker) {
+        if id != maker.me && !self.known.contains(id) {
+            self.known.insert(id.to_owned());
+            Arc::make_mut(&mut self.all).push(maker.person(id));
+        }
+    }
 }
 
 /// The chat as it is in the view.
@@ -261,6 +283,7 @@ impl House {
             changed: Mutex::default(),
             moves: Mutex::default(),
             new_people: Notify::new(),
+            new_received: Notify::new(),
             wanted: Mutex::default(),
             new_wanted: Notify::new(),
             new_locked: Notify::new(),
@@ -444,6 +467,7 @@ impl Work {
                 }
                 () = self.new_people.notified() => made.clear(),
                 () = self.new_wanted.notified() => {}
+                () = self.new_received.notified() => {}
             }
             self.make_lines(&mut made, &mut asked);
             let now = self.locked();
@@ -491,21 +515,31 @@ impl Work {
             kept.insert(key, line);
         }
         // From the newest on: whoever has read that has read what came before it, and so has whoever
-        // wrote it. Also where a line is that is not shown.
-        let (mut readers, mut read) = (HashSet::new(), Arc::new(Vec::new()));
-        for item in items.iter().rev().filter(|_| !quiet) {
+        // wrote it. Also where a line is that is not shown. It is the same with what was received.
+        let heard = self.house.received.lock().unwrap().get(self.room.room_id()).cloned();
+        let heard = heard.unwrap_or_default();
+        let (mut read, mut received) = (Others::default(), Others::default());
+        for item in items.iter().rev() {
             let Some(event) = item.as_event() else { continue };
-            for id in event.read_receipts().keys().map(|id| &**id).chain([event.sender()]) {
-                if id != me && readers.insert(id) {
-                    Arc::make_mut(&mut read).push(maker.person(id));
+            let from = event.sender();
+            if !quiet {
+                for id in event.read_receipts().keys().map(|id| &**id).chain([from]) {
+                    read.add(id, &maker);
+                    received.add(id, &maker);
                 }
+            }
+            received.add(from, &maker);
+            let at = event.timestamp().get().into();
+            for (id, _) in heard.iter().filter(|(_, until)| **until >= at) {
+                received.add(id, &maker);
             }
             if let Some(Some(line)) = kept.get_mut(&Arc::as_ptr(item).addr())
                 && let What::Message(message) = &mut line.row.what
                 && message.mine
-                && message.read != read
+                && (message.read != read.all || message.received != received.all)
             {
-                Arc::make_mut(message).read = read.clone();
+                let message = Arc::make_mut(message);
+                (message.read, message.received) = (read.all.clone(), received.all.clone());
             }
         }
         let shown = |item: &Arc<TimelineItem>| kept.get(&Arc::as_ptr(item).addr())?.as_ref();

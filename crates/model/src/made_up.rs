@@ -27,6 +27,7 @@ fn message(from: &str, minute: u64, body: Body) -> Message {
         sent: Sent::Yes,
         seen: vec![],
         read: Arc::default(),
+        received: Arc::default(),
         doubt: None,
         can_edit: from == "Anna",
         can_delete: from == "Anna",

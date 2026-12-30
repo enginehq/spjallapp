@@ -96,6 +96,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             sent: Sent::Yes,
             seen: vec![],
             read: Arc::default(),
+            received: Arc::default(),
             doubt: None,
             can_edit: true,
             can_delete: true,

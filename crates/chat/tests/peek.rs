@@ -73,6 +73,11 @@ async fn a_message_is_read_while_the_app_is_closed_and_the_app_reads_it_too() {
     // Too long for Apple.
     second.content = None;
     assert_eq!(said(&second, home.path()).await, says("Summer house", "Anna: I am at home"));
+    // She hears that both have arrived, and he has read neither.
+    for text in ["Hello  Björn,\nare you there?", "I am at home"] {
+        let (_, message) = anna.message(text, |message| !message.received.is_empty()).await;
+        assert!(message.read.is_empty());
+    }
 
     // The app finds everything as if nobody had looked.
     let bjorn = Device::open_again("bjorn", home);

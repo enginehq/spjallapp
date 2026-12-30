@@ -171,6 +171,7 @@ impl Maker<'_> {
             sent: self.sent(event),
             seen,
             read: Arc::default(),
+            received: Arc::default(),
             doubt: self.doubt(event, &body),
             can_edit: event.is_editable(),
             can_delete: event.is_own() && !gone,

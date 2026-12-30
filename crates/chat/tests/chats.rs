@@ -145,6 +145,50 @@ async fn whoever_reads_quietly_is_not_told_of_and_not_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_received_before_it_is_read() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn) =
+        tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    let chat = anna.open().await.id.clone();
+    bjorn.accept().await;
+    anna.joined(2).await;
+    bjorn.chat.ask(Ask::Close);
+    // Also from somebody who does not say what is read.
+    bjorn.chat.ask(Ask::ReadQuietly(true));
+    bjorn.until("quiet", |view| view.reads_quietly.then_some(())).await;
+
+    anna.say("One");
+    let (_, one) = anna.message("One", |message| !message.received.is_empty()).await;
+    assert_eq!(one.received[0].id, bjorn.id());
+    assert!(one.read.is_empty() && one.seen.is_empty());
+
+    // Nothing arrives where the app is closed.
+    let home = bjorn.close().await;
+    for text in ["Two", "Three"] {
+        anna.say(text);
+        anna.hears(text).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    for text in ["Two", "Three"] {
+        let (_, message) = anna.hears(text).await;
+        assert!(message.received.is_empty() && message.read.is_empty());
+    }
+    // The newest says it for those before it.
+    let bjorn = Device::open_again("bjorn", home);
+    for text in ["Two", "Three"] {
+        let (_, message) = anna.message(text, |message| !message.received.is_empty()).await;
+        assert!(message.read.is_empty());
+    }
+
+    // It is still known after a while.
+    let anna = anna.restart().await;
+    anna.chat.ask(Ask::Open(chat));
+    anna.message("Three", |message| !message.received.is_empty()).await;
+    drop(bjorn);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chat_says_what_was_not_read_when_it_was_opened() {
     let Some(servers) = servers() else { return };
     let (anna, bjorn) =

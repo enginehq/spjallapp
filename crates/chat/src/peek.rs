@@ -20,7 +20,7 @@ use matrix_sdk::ruma::events::{
     AnyMessageLikeEvent, AnyTimelineEvent, AnyToDeviceEvent, MessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedDeviceId, OwnedRoomId, OwnedUserId};
+use matrix_sdk::ruma::{OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, TransactionId};
 use matrix_sdk_base::crypto::{EncryptionSyncChanges, MegolmError, OlmMachineBuilder};
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use rusqlite::{Connection, OpenFlags};
@@ -30,6 +30,7 @@ use url::Url;
 
 use crate::account::{House, trusts};
 use crate::keep::{Secrets, Session};
+use crate::received::{self, Received};
 use crate::{lines, words};
 
 /// What the SDK calls it.
@@ -39,6 +40,8 @@ const LOOKS: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(8);
 /// A phone gives half a minute for all of it.
 const LONGEST: Duration = Duration::from_secs(20);
+/// How long it may take to say that the message has arrived.
+const TELLS: Duration = Duration::from_secs(3);
 /// If the app runs too it may have taken the key from the server a moment ago. Then it is in the
 /// spare copy soon.
 const COMES: [u64; 3] = [0, 1500, 2500];
@@ -239,7 +242,13 @@ async fn read(
         return match &opened.encryption_info.verification_state {
             VerificationState::Verified
             | VerificationState::Unverified(VerificationLevel::UnverifiedIdentity) => {
-                Ok(in_short(&opened.event.deserialize()?))
+                let said = in_short(&opened.event.deserialize()?);
+                // The notice waits for this, but not long.
+                let told = tokio::time::timeout(TELLS, server.received(news)).await;
+                if let Err(error) = told.context("it took too long").flatten() {
+                    log::warn!("saying that a message has arrived: {error:#}");
+                }
+                Ok(said)
             }
             // The app shows such a message with a warning, for which there is no room here.
             VerificationState::Unverified(why) => bail!("it is doubtful: {why}"),
@@ -286,6 +295,24 @@ impl<'a> Server<'a> {
             .extend([room, "event", event]);
         let got = self.web.get(at).bearer_auth(self.token).send().await?;
         Ok(serde_json::from_slice(&got.error_for_status()?.bytes().await?)?)
+    }
+
+    /// Tells whoever wrote it that it is here, as the app does when it runs, see `received.rs`. This
+    /// changes nothing that the app has.
+    async fn received(&self, news: &News) -> Result<()> {
+        let (Some(event), Some(from)) = (&news.event, &news.sender) else { return Ok(()) };
+        let chats = [(OwnedRoomId::try_from(&*news.room)?, OwnedEventId::try_from(&**event)?)];
+        let what = json!({ "messages": { from: { "*": Received { chats: chats.into() } } } });
+        let mut at = self.at.join("/_matrix/client/v3/sendToDevice/")?;
+        at.path_segments_mut()
+            .ok()
+            .context("an odd address")?
+            .pop_if_empty()
+            .extend([received::KIND, TransactionId::new().as_str()]);
+        let told = self.web.put(at).bearer_auth(self.token);
+        let told = told.header("content-type", "application/json").body(what.to_string());
+        told.send().await?.error_for_status()?;
+        Ok(())
     }
 
     /// What others have sent to this device alone, which is how keys come. The server takes it that
