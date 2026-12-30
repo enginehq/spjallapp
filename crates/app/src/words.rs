@@ -1,8 +1,8 @@
 //! The few words that are in no window.
 
-use spjalla_meet::link::LinkWhy;
-use spjalla_meet::{Stage, Why};
-use spjalla_ui::Lang;
+use spjallapp_meet::link::LinkWhy;
+use spjallapp_meet::{Stage, Why};
+use spjallapp_ui::Lang;
 
 use crate::links::Trouble;
 

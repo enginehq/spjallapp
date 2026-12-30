@@ -2,7 +2,7 @@
 //! [`CallsView`] and does what a [`CallAsk`] says. It knows nothing about windows.
 //!
 //! Who is in a call, the keys and the ringing are MatrixRTC, and the library for that does them.
-//! The sound and the pictures go through `spjalla-call`. This crate puts the two together, and
+//! The sound and the pictures go through `spjallapp-call`. This crate puts the two together, and
 //! says who may be heard and seen: only a device that its owner has signed.
 
 mod current;
@@ -20,7 +20,7 @@ pub use devices::{Chosen, Device, Devices, Found};
 pub use made_up::MadeUp;
 pub use matrix_rtc_core::EncryptionConfig;
 pub use media::{Broken, Captured, Media, Sound};
-pub use spjalla_call as call;
+pub use spjallapp_call as call;
 pub use view::{
     CallAsk, CallsView, Current, Ended, Invite, Link, Ongoing, Somebody, Stage, Video, Why,
 };
@@ -98,13 +98,13 @@ impl Meet {
 
     /// The keys of the last call, to see what somebody who kept them can still do with them.
     #[cfg(feature = "testing")]
-    pub fn keys(&self) -> Option<spjalla_call::Keys> {
+    pub fn keys(&self) -> Option<spjallapp_call::Keys> {
         self.desk.keys.lock().unwrap().clone()
     }
 
     /// The last call, to disturb its connection.
     #[cfg(feature = "testing")]
-    pub fn call(&self) -> Option<Arc<spjalla_call::Call>> {
+    pub fn call(&self) -> Option<Arc<spjallapp_call::Call>> {
         self.desk.call.lock().unwrap().clone()
     }
 
@@ -154,9 +154,9 @@ struct Desk {
     view: Mutex<CallsView>,
     options: Options,
     #[cfg(feature = "testing")]
-    keys: Mutex<Option<spjalla_call::Keys>>,
+    keys: Mutex<Option<spjallapp_call::Keys>>,
     #[cfg(feature = "testing")]
-    call: Mutex<Option<Arc<spjalla_call::Call>>>,
+    call: Mutex<Option<Arc<spjallapp_call::Call>>>,
     /// What those who may be heard are called on the call's server, by [`Somebody::id`].
     #[cfg(feature = "testing")]
     names: Mutex<std::collections::HashMap<Arc<str>, String>>,

@@ -23,7 +23,7 @@ const ANSWER: usize = 256 * 1024;
 /// The call server's name for the call of a link. It gets no id to write into its log, or to send
 /// to the chat server: whoever reads those cannot join.
 pub fn room_of(id: &str) -> String {
-    let hash = Sha256::new().chain_update("spjalla call link\0").chain_update(id).finalize();
+    let hash = Sha256::new().chain_update("spjallapp call link\0").chain_update(id).finalize();
     format!("link-{}", BASE64_URL_SAFE_NO_PAD.encode(hash))
 }
 

@@ -4,7 +4,7 @@ use rune::Icon;
 
 macro_rules! icons {
     ($($name:ident $id:literal $body:literal;)*) => { $(
-        pub static $name: Icon = Icon { name: concat!("spjalla-", $id), view: 20.0, body: $body };
+        pub static $name: Icon = Icon { name: concat!("spjallapp-", $id), view: 20.0, body: $body };
     )* };
 }
 

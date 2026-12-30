@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
 use crate::welcome::{AllowAsk, May, Need};

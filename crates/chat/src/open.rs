@@ -20,7 +20,7 @@ use matrix_sdk_ui::timeline::{
     EncryptedMessage, EventTimelineItem, RoomExt, Timeline, TimelineDetails, TimelineItem,
     TimelineReadReceiptTracking,
 };
-use spjalla_model::{ChatId, Kind, LineId, May, Member, Older, OpenChat, Person, Trust, What};
+use spjallapp_model::{ChatId, Kind, LineId, May, Member, Older, OpenChat, Person, Trust, What};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

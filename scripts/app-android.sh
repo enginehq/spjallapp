@@ -4,8 +4,8 @@
 #   adb install -r out/spjallapp.apk
 # Wants Android's SDK with its NDK, a JDK and `kotlinc` (brew install kotlin). No Gradle.
 # Without a key of your own it is signed with one made here, which is good for trying it only:
-#   SPJALLA_KEYSTORE       the file, as keytool makes it
-#   SPJALLA_KEYSTORE_PASS  its password
+#   SPJALLAPP_KEYSTORE       the file, as keytool makes it
+#   SPJALLAPP_KEYSTORE_PASS  its password
 # PROFILE=debug builds quicker, for trying things.
 set -eu
 cd "$(dirname "$0")/.."
@@ -37,7 +37,7 @@ export CXXFLAGS_aarch64_linux_android="-ffile-prefix-map=$HOME=~"
 # Only an app for trying things may be told how to start, and looked into.
 debuggable=
 if [ "$profile" = release ]; then set -- --release; else set --; debuggable=--debug-mode; fi
-cargo build --config "$flags" -j "${JOBS:-5}" -p spjalla-android --target "$target" "$@"
+cargo build --config "$flags" -j "${JOBS:-5}" -p spjallapp-android --target "$target" "$@"
 
 # Rune's own Kotlin, of the version we build with.
 rune=$(cargo metadata --format-version 1 --locked --filter-platform "$target" |
@@ -65,9 +65,9 @@ kotlinc -nowarn -jvm-target 11 -cp "$android:$webrtc:$work/r" -d "$work/app.jar"
   "$work/app.jar" "$work/r.jar" "$webrtc" "$kotlin/libexec/lib/kotlin-stdlib.jar" \
   > "$work/d8.txt" 2>&1 || { cat "$work/d8.txt" >&2; exit 1; }
 
-"$bin/llvm-strip" --strip-unneeded -o "$work/lib/arm64-v8a/libspjalla_android.so" \
-  "$CARGO_TARGET_DIR/$target/$profile/libspjalla_android.so"
-library=$work/lib/arm64-v8a/libspjalla_android.so
+"$bin/llvm-strip" --strip-unneeded -o "$work/lib/arm64-v8a/libspjallapp_android.so" \
+  "$CARGO_TARGET_DIR/$target/$profile/libspjallapp_android.so"
+library=$work/lib/arm64-v8a/libspjallapp_android.so
 "$bin/llvm-readelf" -lW "$library" | awk '$1 == "LOAD" { all++; if ($NF != "0x4000") bad++ }
   END { exit !all || bad }' || { echo "the library is not laid out for pages of 16 KB" >&2; exit 1; }
 if [ "$profile" = release ] && grep -qaF "$HOME/" "$library"; then
@@ -80,14 +80,14 @@ mkdir -p out
 "$tools/zipalign" -f -P 16 4 "$work/app.apk" "$work/aligned.apk"
 "$tools/zipalign" -c -P 16 4 "$work/aligned.apk"
 
-key=${SPJALLA_KEYSTORE:-}
-export SPJALLA_KEYSTORE_PASS="${SPJALLA_KEYSTORE_PASS:-android}"
+key=${SPJALLAPP_KEYSTORE:-}
+export SPJALLAPP_KEYSTORE_PASS="${SPJALLAPP_KEYSTORE_PASS:-android}"
 if [ -z "$key" ]; then
   key=$CARGO_TARGET_DIR/for-trying.keystore
-  [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -alias spjalla \
+  [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -alias spjallapp \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Spjallapp for trying" >/dev/null 2>&1
 fi
-"$tools/apksigner" sign --ks "$key" --ks-pass env:SPJALLA_KEYSTORE_PASS \
+"$tools/apksigner" sign --ks "$key" --ks-pass env:SPJALLAPP_KEYSTORE_PASS \
   --out out/spjallapp.apk "$work/aligned.apk"
 rm -f out/spjallapp.apk.idsig
 echo out/spjallapp.apk

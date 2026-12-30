@@ -2,7 +2,7 @@
 
 use rune::{El, LiveRegion, ScrollSpec, TextEdit, col, el, row, spacer};
 use rune_kit::{ButtonVariant, Spinner, TextInput};
-use spjalla_model::Stage;
+use spjallapp_model::Stage;
 
 use crate::icons;
 use crate::style::{Look, TOP};

@@ -27,8 +27,8 @@ use matrix_rtc_transport::keys::{FrameKeyRing, MediaKeyHandler};
 use matrix_rtc_transport::livekit::{LiveKitTarget, first_livekit, identity_mapper};
 use matrix_sdk::Room;
 use matrix_sdk_base::crypto::{IdentityState, IdentityStatusChange};
-use spjalla_call::{Call, Keys, Line, Profile, Scene, Seat};
-use spjalla_model::{ChatId, PersonId};
+use spjallapp_call::{Call, Keys, Line, Profile, Scene, Seat};
+use spjallapp_model::{ChatId, PersonId};
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -709,7 +709,7 @@ impl Live {
         self.ours.show(&mut self.view);
         let scene = scene.unwrap_or_default();
         let (camera, screen) = self.ours.seen();
-        let theirs = |video: Option<spjalla_call::RemoteVideo>| {
+        let theirs = |video: Option<spjallapp_call::RemoteVideo>| {
             let video = video?;
             Some(Video { id: video.id().into(), track: video.track.rtc_track() })
         };

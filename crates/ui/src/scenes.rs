@@ -3,7 +3,7 @@
 use std::sync::{Arc, LazyLock};
 
 use rune::NativeSurface;
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, Shows, Tile};
 use crate::full::{Full, Out};
@@ -259,7 +259,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("join-link", |s| {
         s.set_view(view());
-        s.show(Sheet::JoinLink { address: LINK.into(), server: "spjalla.example.org".into() });
+        s.show(Sheet::JoinLink { address: LINK.into(), server: "spjallapp.example.org".into() });
     }),
     ("by-link", |s| {
         s.set_view(View { open: None, ..view() });
@@ -272,7 +272,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     ("site-call-is", |s| site::call(s, true)),
 ];
 
-const LINK: &str = "https://spjalla.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const LINK: &str = "https://spjallapp.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 static HOUSE: LazyLock<Arc<[u8]>> = LazyLock::new(|| house(800, 534).into());
 

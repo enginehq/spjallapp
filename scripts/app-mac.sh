@@ -1,14 +1,14 @@
 #!/bin/sh
 # Builds out/Spjallapp.app. macOS gives the camera, microphone and screen only to an app that says
 # why it wants them, and remembers the answer only while the app's signature stays the same.
-# SPJALLA_SIGN picks the certificate; without one the app asks again after every build.
-# SPJALLA_OUT is another folder than out, as distribute-mac.sh wants.
-# `app-mac.sh spjalla-spike` builds the first try instead, for camera-test.sh.
+# SPJALLAPP_SIGN picks the certificate; without one the app asks again after every build.
+# SPJALLAPP_OUT is another folder than out, as distribute-mac.sh wants.
+# `app-mac.sh spjallapp-spike` builds the first try instead, for camera-test.sh.
 set -eu
 cd "$(dirname "$0")/.."
-package=${1:-spjalla} out=${SPJALLA_OUT:-out}
+package=${1:-spjallapp} out=${SPJALLAPP_OUT:-out}
 case $package in
-  spjalla) app=$out/Spjallapp.app id=app.spjall ;;
+  spjallapp) app=$out/Spjallapp.app id=app.spjall ;;
   *) app=$out/$package.app id=local.$package ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -43,6 +43,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>So that the others in the call hear you.</string>
 </dict></plist>
 PLIST
-sign=${SPJALLA_SIGN:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}
+sign=${SPJALLAPP_SIGN:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}
 told=$(codesign --force --sign "${sign:--}" "$app" 2>&1) || { echo "$told" >&2; exit 1; }
 echo "$PWD/$app"

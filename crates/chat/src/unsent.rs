@@ -14,14 +14,14 @@ use matrix_sdk::store::{
     ChildTransactionId, DependentQueuedRequestKind, QueuedRequest, SentRequestKey,
 };
 use serde::{Deserialize, Serialize};
-use spjalla_model::{ChatId, LineId, Unsent};
+use spjallapp_model::{ChatId, LineId, Unsent};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The numbers of all there is, each of which has a place of its own.
-const ALL: &str = "spjalla.unsent";
+const ALL: &str = "spjallapp.unsent";
 
 static NUMBER: AtomicU64 = AtomicU64::new(1);
 

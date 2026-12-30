@@ -8,7 +8,7 @@ use matrix_sdk::DynStateStore;
 use matrix_sdk_store_encryption::StoreCipher;
 use serde::{Serialize, de::DeserializeOwned};
 
-const CIPHER: &[u8] = b"spjalla.cipher";
+const CIPHER: &[u8] = b"spjallapp.cipher";
 
 pub struct Shelf(StoreCipher);
 

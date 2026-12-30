@@ -1,7 +1,7 @@
 //! When something happened, as a person would say it.
 
 use rune::time::LocalTime;
-use spjalla_model::Millis;
+use spjallapp_model::Millis;
 
 use crate::words::Words;
 

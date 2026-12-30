@@ -1,5 +1,5 @@
 # Everything Spjallapp needs on one server. Run ./setup.sh first. See README.md.
-name: spjalla
+name: spjallapp
 
 x-everywhere: &everywhere
   restart: unless-stopped
@@ -29,7 +29,7 @@ services:
   # that scripts/program-for-host.sh puts in program/.
   web:
     <<: *everywhere
-    image: spjalla-host
+    image: spjallapp-host
     build: ./program
     pull_policy: build
     # Everybody can get this far. If somebody finds a way to keep it busy, chats go on.
@@ -38,8 +38,8 @@ services:
     ulimits:
       nofile: 65536
     volumes:
-      - ./settings/spjalla.toml:/etc/spjalla.toml:ro,Z
-      - ./data/web:/var/lib/spjalla:Z
+      - ./settings/spjallapp.toml:/etc/spjallapp.toml:ro,Z
+      - ./data/web:/var/lib/spjallapp:Z
     ports:
       - "${PORT:-443}:${PORT:-443}/tcp"
       - "${PORT:-443}:${PORT:-443}/udp"
@@ -51,7 +51,7 @@ services:
         # The chat server calls the call server by its public address. This keeps that inside.
         aliases: ["${DOMAIN:?run ./setup.sh first}"]
     healthcheck:
-      test: ["CMD", "/spjalla-host", "--healthy", "/etc/spjalla.toml"]
+      test: ["CMD", "/spjallapp-host", "--healthy", "/etc/spjallapp.toml"]
       interval: 30s
       timeout: 5s
       start_period: 90s

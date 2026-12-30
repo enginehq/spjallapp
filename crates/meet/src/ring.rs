@@ -8,7 +8,7 @@ use matrix_sdk::Room;
 use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::serde::Raw;
 use serde_json::{Value, json};
-use spjalla_model::Millis;
+use spjallapp_model::Millis;
 use std::time::Duration;
 
 use crate::work::SLOT;

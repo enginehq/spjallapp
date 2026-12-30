@@ -44,7 +44,7 @@ export async function keyOf(link: Link, who: string): Promise<ArrayBuffer> {
       name: "HKDF",
       hash: "SHA-256",
       salt: text.encode(link.id),
-      info: text.encode(`spjalla call link 1\0${who}`),
+      info: text.encode(`spjallapp call link 1\0${who}`),
     },
     secret,
     256,

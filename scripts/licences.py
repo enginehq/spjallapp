@@ -35,7 +35,7 @@ def used():
     """The ids of the packages that are linked into the app, not those that only build it."""
     meta = json.loads(run("cargo", "metadata", "--format-version=1", "--filter-platform", TARGET))
     # The tree is the only one to say which features, and so which packages, are really used.
-    tree = run("cargo", "tree", "-p", "spjalla", "--target", TARGET, "-e", "normal",
+    tree = run("cargo", "tree", "-p", "spjallapp", "--target", TARGET, "-e", "normal",
                "--prefix", "none", "-f", "{p}")
     names = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
     return [p for p in meta["packages"] if (p["name"], "v" + p["version"]) in names]
@@ -102,7 +102,7 @@ def main():
     packages, seen, unknown = [], {}, []
     for package in sorted(used(), key=lambda p: (p["name"].lower(), p["version"])):
         # Our own.
-        if package["name"].startswith("spjalla"):
+        if package["name"].startswith("spjallapp"):
             continue
         name, licence = f'{package["name"]} {package["version"]}', package.get("license") or ""
         parts = set(re.split(r"[\s()/]+", licence)) - {"", "OR", "AND", "WITH"}

@@ -3,10 +3,10 @@
 
 mod together;
 
-use spjalla_model::*;
+use spjallapp_model::*;
 use together::{Device, find, said, servers};
 
-async fn a_chat(servers: &spjalla_servers::Servers) -> (Device, Device, ChatId) {
+async fn a_chat(servers: &spjallapp_servers::Servers) -> (Device, Device, ChatId) {
     let (anna, bjorn) =
         tokio::join!(Device::sign_up("anna", servers), Device::sign_up("bjorn", servers));
     anna.chat.ask(Ask::StartPrivate(bjorn.id()));
@@ -229,7 +229,7 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
         anna.chat.ask(Ask::Draft { chat: id.clone(), text: text.into() });
     }
     let picture = Ask::SendPicture { png: PNG.into(), caption: None, reply: None };
-    let elsewhere: ChatId = "!gone:spjalla.test".into();
+    let elsewhere: ChatId = "!gone:spjallapp.test".into();
     anna.chat.ask(Ask::In(elsewhere.clone(), Box::new(picture)));
     anna.until("both", |view| (view.unsent.len() == 2).then_some(())).await;
     let half = Ask::Draft { chat: elsewhere.clone(), text: "Half a word".into() };
@@ -317,7 +317,7 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
     })
     .await;
 
-    anna.chat.ask(Ask::Open("!nowhere:spjalla.test".into()));
+    anna.chat.ask(Ask::Open("!nowhere:spjallapp.test".into()));
     anna.until("no such chat", |view| view.not_opened.clone()).await;
 }
 
@@ -458,7 +458,7 @@ async fn words_that_wait_come_back_when_somebody_is_removed() {
     servers.start_chat().unwrap();
     // On the server only: Bjorn hears of it when his app is there again.
     let room = matrix_sdk::ruma::RoomId::parse(&*id.0).unwrap();
-    let who = matrix_sdk::ruma::UserId::parse("@bjorn:spjalla.test").unwrap();
+    let who = matrix_sdk::ruma::UserId::parse("@bjorn:spjallapp.test").unwrap();
     let removed = async || elsewhere.get_room(&room).unwrap().kick_user(&who, None).await;
     while removed().await.is_err() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -554,9 +554,9 @@ async fn files_from_while_the_server_was_away_are_not_lost_by_closing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_picture_that_was_spoilt_on_the_disk_is_fetched_again() {
     use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
-    use spjalla_chat::matrix_sdk::media::{MediaFormat, MediaRequestParameters};
-    use spjalla_chat::matrix_sdk::ruma::OwnedMxcUri;
-    use spjalla_chat::matrix_sdk::ruma::events::room::MediaSource;
+    use spjallapp_chat::matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+    use spjallapp_chat::matrix_sdk::ruma::OwnedMxcUri;
+    use spjallapp_chat::matrix_sdk::ruma::events::room::MediaSource;
 
     let Some(servers) = servers() else { return };
     let anna = Device::sign_up("anna", &servers).await;

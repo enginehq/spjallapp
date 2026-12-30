@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{ControlSize, Spinner};
-use spjalla_model::{Ask, ChatId, Kind, Member, Older, OpenChat, Trust};
+use spjallapp_model::{Ask, ChatId, Kind, Member, Older, OpenChat, Trust};
 
 use crate::call::{self, CallAsk, Current};
 use crate::style::Look;

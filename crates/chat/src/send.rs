@@ -17,7 +17,7 @@ use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, SendTarget,
     TimelineItemContent,
 };
-use spjalla_model::{ChatId, LineId, Member, Unsent};
+use spjallapp_model::{ChatId, LineId, Member, Unsent};
 use std::path::Path;
 
 impl House {

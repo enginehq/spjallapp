@@ -101,7 +101,7 @@ class EnableFlexFecFieldTrials final : public webrtc::FieldTrialsView {
   }
 };
 
-// Spjalla's change: WebRTC's newer loss-based estimate takes 3% of lost packets for a full line and
+// Spjallapp's change: WebRTC's newer loss-based estimate takes 3% of lost packets for a full line and
 // falls to some 0.5 Mbit/s, on which a shared screen stutters. The older one, used without it,
 // holds its rate up to 10%, and the delay-based estimate still notices a line that is full.
 class HoldRateOnLossFieldTrials final : public webrtc::FieldTrialsView {

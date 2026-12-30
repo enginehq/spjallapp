@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-meet"
+name = "spjallapp-meet"
 description = "Calls in encrypted chats: who is in one, ringing, keys, and the call itself. No UI."
 version.workspace = true
 edition.workspace = true
@@ -11,8 +11,8 @@ license.workspace = true
 testing = []
 
 [dependencies]
-spjalla-call.workspace = true
-spjalla-model.workspace = true
+spjallapp-call.workspace = true
+spjallapp-model.workspace = true
 anyhow.workspace = true
 async-trait = "0.1"
 base64 = "0.22"
@@ -38,9 +38,9 @@ livekit-protocol = "0.13"
 prost = "0.14"
 tokio = { workspace = true, features = ["test-util"] }
 matrix-sdk-ui.workspace = true
-spjalla-meet = { path = ".", features = ["testing"] }
+spjallapp-meet = { path = ".", features = ["testing"] }
 env_logger.workspace = true
-spjalla-chat.workspace = true
-spjalla-servers.workspace = true
+spjallapp-chat.workspace = true
+spjallapp-servers.workspace = true
 tempfile = "3"
 tokio-tungstenite = "0.29"

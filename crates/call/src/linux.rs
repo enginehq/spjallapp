@@ -71,7 +71,7 @@ pub fn screen(longest: u32, wanted: &Wanted) -> Result<(Arc<VideoFeed>, ScreenCa
     let running = Arc::new(AtomicBool::new(true));
     let capture = ScreenCapture(running.clone());
     // WebRTC's capturers stay on the thread they were made on.
-    thread::Builder::new().name("spjalla screen".into()).spawn(move || {
+    thread::Builder::new().name("spjallapp screen".into()).spawn(move || {
         let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
         options.set_include_cursor(true);
         let Some(mut capturer) = DesktopCapturer::new(options) else {
@@ -204,7 +204,7 @@ pub fn camera(id: Option<&str>, wanted: &Wanted) -> Result<(Arc<VideoFeed>, Came
     let running = Arc::new(AtomicBool::new(true));
     let capture = CameraCapture(running.clone());
     let (id, still) = (id.map(str::to_owned), wanted.clone());
-    thread::Builder::new().name("spjalla camera".into()).spawn(move || {
+    thread::Builder::new().name("spjallapp camera".into()).spawn(move || {
         let opened = Camera::open(id.as_deref(), &still).and_then(|mut camera| {
             // Not every camera that opens gives pictures.
             let picture = camera.picture(&running)?;

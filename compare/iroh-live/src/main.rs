@@ -1,4 +1,4 @@
-//! The same made-up screen over the same made-up bad network as `spjalla-bench`, but straight from
+//! The same made-up screen over the same made-up bad network as `spjallapp-bench`, but straight from
 //! one to the other with iroh-live (QUIC with BBR3) in place of LiveKit (WebRTC).
 //!
 //! No outside server is used: no relay, no address lookup, everything on 127.0.0.1.

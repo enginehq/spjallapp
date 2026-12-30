@@ -2,7 +2,7 @@
 
 use rune::{El, ScrollSpec, col, el, row, spacer};
 use rune_kit::{ButtonVariant, Switch};
-use spjalla_model::{Ask, Kind, Stage};
+use spjallapp_model::{Ask, Kind, Stage};
 
 use crate::style::Look;
 use crate::view::Edges;

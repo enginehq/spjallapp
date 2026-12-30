@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use spjalla_call::low_light::Planes;
-use spjalla_call::mac::{Camera, CameraOptions, Picture};
-use spjalla_call::{VideoFeed, VideoKind};
+use spjallapp_call::low_light::Planes;
+use spjallapp_call::mac::{Camera, CameraOptions, Picture};
+use spjallapp_call::{VideoFeed, VideoKind};
 
 /// Long enough for the camera to get used to the light.
 const EACH: Duration = Duration::from_millis(2500);
@@ -120,7 +120,7 @@ fn bmp(p: &Planes) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spjalla_call::mac::PicturePool;
+    use spjallapp_call::mac::PicturePool;
 
     /// Everything but the camera itself.
     #[test]
@@ -141,7 +141,7 @@ mod tests {
         for _ in 0..5 {
             seen.add(&pool.picture(&luma, &chroma).unwrap());
         }
-        let path = std::env::temp_dir().join(format!("spjalla-{}.bmp", std::process::id()));
+        let path = std::env::temp_dir().join(format!("spjallapp-{}.bmp", std::process::id()));
         let said = seen.save(&path).unwrap();
         let bmp = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

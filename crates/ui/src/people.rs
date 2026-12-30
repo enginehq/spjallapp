@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{ButtonVariant, ControlSize, Spinner, TextInput};
-use spjalla_model::{Ask, Member, OpenChat, Person, PersonId, Trust};
+use spjallapp_model::{Ask, Member, OpenChat, Person, PersonId, Trust};
 
 use crate::icons;
 use crate::style::Look;

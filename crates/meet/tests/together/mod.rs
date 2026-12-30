@@ -16,15 +16,15 @@ use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use matrix_sdk::Client;
 use matrix_sdk_ui::sync_service::SyncService;
-use spjalla_chat::{Chat, InFile, Language};
-use spjalla_meet::call::mac::Picture;
-use spjalla_meet::call::test_screen::Screen;
-use spjalla_meet::call::{VideoKind, Wanted};
-use spjalla_meet::*;
-use spjalla_model::{
+use spjallapp_chat::{Chat, InFile, Language};
+use spjallapp_meet::call::mac::Picture;
+use spjallapp_meet::call::test_screen::Screen;
+use spjallapp_meet::call::{VideoKind, Wanted};
+use spjallapp_meet::*;
+use spjallapp_model::{
     Ask, ChatId, Device, Line, NewAccount, PersonId, Stage as Signed, Standing, View,
 };
-use spjalla_servers::{INVITE, Servers};
+use spjallapp_servers::{INVITE, Servers};
 use tempfile::TempDir;
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -234,7 +234,7 @@ impl Media for Stubborn {
 
 /// Has a call make its connection from scratch, and waits until it has. `meanwhile` is done when
 /// the old one has just gone.
-pub async fn connects_anew(call: &spjalla_meet::call::Call, meanwhile: impl FnOnce()) {
+pub async fn connects_anew(call: &spjallapp_meet::call::Call, meanwhile: impl FnOnce()) {
     use livekit::SimulateScenario::FullReconnect;
     let sent = || -> std::collections::HashSet<_> {
         call.local().track_publications().into_keys().collect()
@@ -264,13 +264,13 @@ pub async fn connects_anew(call: &spjalla_meet::call::Call, meanwhile: impl FnOn
     tokio::time::timeout(PATIENCE, again).await.expect("the microphone to be sent again");
 }
 
-fn is_microphone(call: &spjalla_meet::call::Call, sid: &livekit::prelude::TrackSid) -> bool {
+fn is_microphone(call: &spjallapp_meet::call::Call, sid: &livekit::prelude::TrackSid) -> bool {
     let sent = call.local().get_track_publication(sid);
     sent.is_some_and(|one| one.source() == livekit::prelude::TrackSource::Microphone)
 }
 
 /// How many cameras and screens are sent. LiveKit has the same again after a new connection.
-pub fn videos(call: &spjalla_meet::call::Call) -> usize {
+pub fn videos(call: &spjallapp_meet::call::Call) -> usize {
     let sent = call.local().track_publications().into_values();
     sent.filter(|one| one.source() != livekit::prelude::TrackSource::Microphone).count()
 }
@@ -278,8 +278,8 @@ pub fn videos(call: &spjalla_meet::call::Call) -> usize {
 /// The microphone of `ours` as it comes to `theirs`, on or off. After a new connection it is another
 /// one, and this is never the one before.
 pub async fn arrives(
-    theirs: &spjalla_meet::call::Call,
-    ours: &spjalla_meet::call::Call,
+    theirs: &spjallapp_meet::call::Call,
+    ours: &spjallapp_meet::call::Call,
 ) -> RtcAudioTrack {
     let find = || {
         let sent = ours.local().track_publications().into_keys();
@@ -314,7 +314,7 @@ pub async fn is_silent(voice: &RtcAudioTrack) {
 }
 
 /// The microphone that is sent is switched off, whatever is said of it.
-pub fn is_off(call: &spjalla_meet::call::Call) -> bool {
+pub fn is_off(call: &spjallapp_meet::call::Call) -> bool {
     use livekit::prelude::{LocalTrack, TrackSource};
     let sent = call.local().track_publications().into_values();
     let mut voices = sent.filter(|one| one.source() == TrackSource::Microphone).peekable();
@@ -432,7 +432,7 @@ impl Person {
         let wake = news.clone();
         let chat = Chat::start(
             &runtime,
-            spjalla_chat::Options {
+            spjallapp_chat::Options {
                 home: home.path().join("store"),
                 secrets: Arc::new(InFile(home.path().join("session"))),
                 device: format!("{name}’s computer"),

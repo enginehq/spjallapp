@@ -3,11 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use spjalla_chat::Chat;
-use spjalla_meet::link::{A_DAY, CallLink, LinkCall, LinkOptions, LinkView, LinkWhy, Links};
-use spjalla_meet::{CallAsk, Media, Meet};
-use spjalla_model::{Millis, PersonId, Stage};
-use spjalla_ui::call::{self as ui, DeviceKind, MyLink};
+use spjallapp_chat::Chat;
+use spjallapp_meet::link::{A_DAY, CallLink, LinkCall, LinkOptions, LinkView, LinkWhy, Links};
+use spjallapp_meet::{CallAsk, Media, Meet};
+use spjallapp_model::{Millis, PersonId, Stage};
+use spjallapp_ui::call::{self as ui, DeviceKind, MyLink};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 

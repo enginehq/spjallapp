@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rune::NativeSurface;
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::call::{Calls, Shows, Tile};
 use crate::scenes::{self, RED, house_at};

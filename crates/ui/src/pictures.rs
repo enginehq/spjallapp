@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rune::{Image, ImageCache, Waker};
-use spjalla_model::{Media, MediaId};
+use spjallapp_model::{Media, MediaId};
 
 /// The largest a picture stands in a chat, in points. Decoding is kept to that, so that a chat
 /// full of photographs does not fill the memory.

@@ -10,8 +10,8 @@ use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::video_frame::I420Buffer;
-use spjalla_call::test_screen::Screen;
-use spjalla_call::{VideoFeed, VideoKind, now_us};
+use spjallapp_call::test_screen::Screen;
+use spjallapp_call::{VideoFeed, VideoKind, now_us};
 
 use crate::{Captured, Chosen, Device, Found, Media, Sound};
 

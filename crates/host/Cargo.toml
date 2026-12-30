@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-host"
+name = "spjallapp-host"
 description = "Everything that a Spjallapp server needs besides the chat server, in one program."
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 # It is built for a Linux server on any machine, by scripts/program-for-host.sh. The only C in it is
 # aws-lc, which rustls encrypts with.
 [dependencies]
-spjalla-guests.workspace = true
-spjalla-relay.workspace = true
+spjallapp-guests.workspace = true
+spjallapp-relay.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false }
 env_logger.workspace = true

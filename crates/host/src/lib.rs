@@ -21,14 +21,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use spjalla_guests::{Guests, Limits};
-use spjalla_relay::{Reached, Relay};
+use spjallapp_guests::{Guests, Limits};
+use spjallapp_relay::{Reached, Relay};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
 pub use certificate::Authority;
 
-/// The file for it is made from `server/host/templates/spjalla.toml`.
+/// The file for it is made from `server/host/templates/spjallapp.toml`.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -105,7 +105,7 @@ impl Host {
         let listens =
             doors.iter().map(TcpListener::local_addr).collect::<std::io::Result<Vec<_>>>()?;
         let chat = settings.chat.trim_end_matches('/').to_owned();
-        let relay = Relay::start(spjalla_relay::Settings {
+        let relay = Relay::start(spjallapp_relay::Settings {
             listen: inside,
             media: listens.clone(),
             addresses: vec![Reached::Port((settings.address, settings.port).into())],
@@ -120,7 +120,7 @@ impl Host {
             after_last: 120,
         })
         .await?;
-        let guests = Guests::start(spjalla_guests::Settings {
+        let guests = Guests::start(spjallapp_guests::Settings {
             listen: inside,
             page: Some(settings.page.clone()),
             state: settings.state.join("links.toml"),

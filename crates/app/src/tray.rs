@@ -2,7 +2,7 @@
 //! this is the way back to it and the way out.
 
 use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
-use spjalla_ui::Window;
+use spjallapp_ui::Window;
 
 use crate::words::Words;
 

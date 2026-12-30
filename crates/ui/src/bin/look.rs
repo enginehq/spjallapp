@@ -1,19 +1,19 @@
 //! The windows with made-up people in them, to look at and to click through:
 //!
 //! ```sh
-//! cargo run -p spjalla-ui --bin look
-//! cargo run -p spjalla-ui --bin look --features tooling -- --snap out.png --scene chat --theme dark
+//! cargo run -p spjallapp-ui --bin look
+//! cargo run -p spjallapp-ui --bin look --features tooling -- --snap out.png --scene chat --theme dark
 //! ```
 //!
-//! `SPJALLA_LANG=is` speaks Icelandic whatever the system does. `SPJALLA_PHONE=1` looks as on a phone:
+//! `SPJALLAPP_LANG=is` speaks Icelandic whatever the system does. `SPJALLAPP_PHONE=1` looks as on a phone:
 //! with `--size 402x874`, and `--text-scale 1.65` for large letters.
 
 use std::sync::{Arc, mpsc};
 
 use rune::AppSpec;
-use spjalla_model::*;
-use spjalla_ui::call::{CallAsk, Calls, Current, Shows, Tile};
-use spjalla_ui::{Lang, Window};
+use spjallapp_model::*;
+use spjallapp_ui::call::{CallAsk, Calls, Current, Shows, Tile};
+use spjallapp_ui::{Lang, Window};
 
 fn main() {
     let (asks, asked) = mpsc::channel();
@@ -21,21 +21,21 @@ fn main() {
     let mut window = Window::new(move |ask| drop(asks.send(ask)))
         .on_call(move |ask| drop(calls.send(ask)))
         .at_server("example.org");
-    match std::env::var("SPJALLA_LANG").as_deref() {
+    match std::env::var("SPJALLAPP_LANG").as_deref() {
         Ok("is") => window = window.speak(Lang::Is),
         Ok("en") => window = window.speak(Lang::En),
         _ => (),
     }
-    if std::env::var_os("SPJALLA_PHONE").is_some() {
+    if std::env::var_os("SPJALLAPP_PHONE").is_some() {
         window = window.as_phone();
     }
     window.set_view(made_up::view());
 
     #[cfg(feature = "tooling")]
-    let spec = AppSpec { scenes: spjalla_ui::scenes::ALL, ..spjalla_ui::spec() };
+    let spec = AppSpec { scenes: spjallapp_ui::scenes::ALL, ..spjallapp_ui::spec() };
     #[cfg(not(feature = "tooling"))]
-    let spec: AppSpec<Window> = spjalla_ui::spec();
-    let app = spjalla_ui::dress(spec.with_state(window));
+    let spec: AppSpec<Window> = spjallapp_ui::spec();
+    let app = spjallapp_ui::dress(spec.with_state(window));
 
     // Where the real app has its chat side: on another thread, one view after the other.
     let handle = app.handle();

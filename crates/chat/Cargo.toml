@@ -1,12 +1,12 @@
 [package]
-name = "spjalla-chat"
+name = "spjallapp-chat"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
 [dependencies]
-spjalla-model.workspace = true
+spjallapp-model.workspace = true
 matrix-sdk.workspace = true
 matrix-sdk-base.workspace = true
 matrix-sdk-sqlite.workspace = true
@@ -32,5 +32,5 @@ keyring = "4"
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-spjalla-servers.workspace = true
+spjallapp-servers.workspace = true
 tempfile = "3"

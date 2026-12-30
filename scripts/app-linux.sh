@@ -24,9 +24,9 @@ else
   machine=$(uname -m)
   # So that the name of whoever built it is not in it, as the place of every source file.
   quiet="target.'cfg(all())'.rustflags=['--remap-path-prefix=$HOME=~']"
-  cargo build --config "$quiet" --release -p spjalla
+  cargo build --config "$quiet" --release -p spjallapp
   # What is for finding faults is six times as large as the app.
-  strip -o "$pack/bin/spjallapp" "${CARGO_TARGET_DIR:-target}/release/spjalla"
+  strip -o "$pack/bin/spjallapp" "${CARGO_TARGET_DIR:-target}/release/spjallapp"
 fi
 chmod 755 "$pack/bin/spjallapp"
 cp crates/app/icon/icon.png "$pack/share/icons/hicolor/256x256/apps/$id.png"

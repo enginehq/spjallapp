@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-guests"
+name = "spjallapp-guests"
 description = "Call links: a small web service that lets people without an account into a call."
 version.workspace = true
 edition.workspace = true

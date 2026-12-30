@@ -1,15 +1,15 @@
-//! Calls, from what `spjalla-meet` knows to what the window shows.
+//! Calls, from what `spjallapp-meet` knows to what the window shows.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rune::Waker;
-use spjalla_chat::Chat;
-use spjalla_meet::call::VideoKind;
-use spjalla_meet::{self as meet, CallsView, Link, Meet, Somebody};
-use spjalla_model::{Call, ChatId, Person, PersonId, Stage, View};
-use spjalla_ui::call::{self as ui, Shows, Tile};
+use spjallapp_chat::Chat;
+use spjallapp_meet::call::VideoKind;
+use spjallapp_meet::{self as meet, CallsView, Link, Meet, Somebody};
+use spjallapp_model::{Call, ChatId, Person, PersonId, Stage, View};
+use spjallapp_ui::call::{self as ui, Shows, Tile};
 
 use crate::devices::Chosen;
 use crate::links::ByLink;
@@ -321,7 +321,7 @@ fn guess(view: &View, chat: &ChatId, who: &PersonId) -> Person {
     )
 }
 
-/// What the window asks for, as `spjalla-meet` wants it. Links are none of its business.
+/// What the window asks for, as `spjallapp-meet` wants it. Links are none of its business.
 pub fn ask(ask: ui::CallAsk) -> meet::CallAsk {
     use meet::CallAsk as To;
     use ui::CallAsk as From;

@@ -24,8 +24,8 @@ use matrix_sdk::ruma::api::client::account::request_openid_token;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use spjalla_call::{Call, Keys, Profile, Scene, Seat};
-use spjalla_model::{ChatId, Millis, PersonId};
+use spjallapp_call::{Call, Keys, Profile, Scene, Seat};
+use spjallapp_model::{ChatId, Millis, PersonId};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -88,7 +88,7 @@ impl CallLink {
     fn key_of(&self, who: &str) -> [u8; 32] {
         let mut key = [0; 32];
         Hkdf::<Sha256>::new(Some(self.id.as_bytes()), &self.secret)
-            .expand(format!("spjalla call link 1\0{who}").as_bytes(), &mut key)
+            .expand(format!("spjallapp call link 1\0{who}").as_bytes(), &mut key)
             .expect("32 bytes are few enough");
         key
     }
@@ -538,7 +538,7 @@ impl Going {
     fn listen(&mut self) -> Option<Instant> {
         let line = self.line.as_mut()?;
         let scene = line.scene.borrow();
-        let silent = |them: &&spjalla_call::Member| {
+        let silent = |them: &&spjallapp_call::Member| {
             !line.read.contains(&them.who)
                 && (!them.muted || them.camera.is_some() || them.screen.is_some())
         };
@@ -552,7 +552,7 @@ impl Going {
 
     fn scene(&mut self) {
         let Some(line) = &mut self.line else { return };
-        if let spjalla_call::Line::Ended(why) = &line.scene.borrow_and_update().line {
+        if let spjallapp_call::Line::Ended(why) = &line.scene.borrow_and_update().line {
             log::warn!("the call's server is gone: {why}");
         } else {
             return;
@@ -567,7 +567,7 @@ impl Going {
 
     fn show(&mut self) {
         let scene = self.line.as_ref().map(|line| line.scene.borrow().clone());
-        let up = scene.as_ref().is_some_and(|scene| scene.line == spjalla_call::Line::Up);
+        let up = scene.as_ref().is_some_and(|scene| scene.line == spjallapp_call::Line::Up);
         self.view.stage = match self.since {
             None => Stage::Joining,
             Some(_) if !up => Stage::Lost,
@@ -597,7 +597,7 @@ impl Going {
             for them in scene.members {
                 let locked = !them.has_key
                     || line.unread.get(&them.who).is_some_and(|since| since.elapsed() >= UNREAD);
-                let theirs = |video: Option<spjalla_call::RemoteVideo>| {
+                let theirs = |video: Option<spjallapp_call::RemoteVideo>| {
                     let video = video.filter(|_| !locked)?;
                     Some(Video { id: video.id().into(), track: video.track.rtc_track() })
                 };

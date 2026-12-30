@@ -4,7 +4,7 @@ use rune::tok::type_;
 use rune::{
     ChromeInsets, Color, Cx, El, NativeSurface, SurfaceFit, Tx, Waker, col, el, row, spacer, text,
 };
-use spjalla_call::VideoKind;
+use spjallapp_call::VideoKind;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::Args;
@@ -47,7 +47,7 @@ impl State {
 
     fn invite(&self) -> String {
         let Args { url, room, .. } = &self.args;
-        format!("spjalla-spike --url {url} --room {room} --key {}", self.key)
+        format!("spjallapp-spike --url {url} --room {room} --key {}", self.key)
     }
 
     /// A call with two videos, for pictures of the window.

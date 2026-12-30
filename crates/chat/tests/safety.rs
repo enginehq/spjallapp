@@ -2,19 +2,19 @@
 
 mod together;
 
-use spjalla_chat::matrix_sdk::Client;
-use spjalla_chat::matrix_sdk::ruma::RoomId;
-use spjalla_chat::matrix_sdk::ruma::api::client::backup::{
+use spjallapp_chat::matrix_sdk::Client;
+use spjallapp_chat::matrix_sdk::ruma::RoomId;
+use spjallapp_chat::matrix_sdk::ruma::api::client::backup::{
     create_backup_version, get_backup_info, get_latest_backup_info,
 };
-use spjalla_model::*;
+use spjallapp_model::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 use together::{Device, PASSWORD, servers};
 
 /// Two people in a private chat, with one message from Anna.
-async fn a_chat(servers: &spjalla_servers::Servers) -> (Device, Device, ChatId) {
+async fn a_chat(servers: &spjallapp_servers::Servers) -> (Device, Device, ChatId) {
     let (anna, bjorn) =
         tokio::join!(Device::sign_up("anna", servers), Device::sign_up("bjorn", servers));
     anna.chat.ask(Ask::StartPrivate(bjorn.id()));
@@ -80,7 +80,7 @@ async fn keys(device: &Device, chat: &ChatId, to: PathBuf) -> HashSet<String> {
     keys
 }
 
-async fn state(device: &Device, wanted: spjalla_model::Device) {
+async fn state(device: &Device, wanted: spjallapp_model::Device) {
     device
         .until("the state of the device", |view| (view.safety.device == wanted).then_some(()))
         .await;
@@ -150,7 +150,7 @@ async fn a_lost_device_and_its_recovery_key() {
     // Bjorn's computer falls into the sea, and he signs in on a new one.
     drop(bjorn);
     let bjorn = Device::sign_in("bjorn", &servers).await;
-    state(&bjorn, spjalla_model::Device::Unconfirmed).await;
+    state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
     opened(&bjorn, &id).await;
     bjorn
         .until("a locked message", |view| {
@@ -163,7 +163,7 @@ async fn a_lost_device_and_its_recovery_key() {
     bjorn.chat.ask(Ask::Dismiss);
 
     bjorn.chat.ask(Ask::UseRecoveryKey(key.to_string()));
-    state(&bjorn, spjalla_model::Device::Trusted).await;
+    state(&bjorn, spjallapp_model::Device::Trusted).await;
     let (_, old) = bjorn.hears("The code is 4711").await;
     assert!(old.doubt.as_ref().is_some_and(|doubt| doubt.contains("backup")));
     // And Anna can go on as if nothing had happened.
@@ -179,7 +179,7 @@ async fn a_second_device_is_confirmed_by_the_first() {
     let Some(servers) = servers() else { return };
     let (anna, first, id) = a_chat(&servers).await;
     let second = Device::sign_in("bjorn", &servers).await;
-    state(&second, spjalla_model::Device::Unconfirmed).await;
+    state(&second, spjallapp_model::Device::Unconfirmed).await;
 
     // Until then nobody sends it anything it can read.
     opened(&second, &id).await;
@@ -193,7 +193,7 @@ async fn a_second_device_is_confirmed_by_the_first() {
 
     second.chat.ask(Ask::CheckMyDevice);
     same_pictures(&second, &first).await;
-    state(&second, spjalla_model::Device::Trusted).await;
+    state(&second, spjallapp_model::Device::Trusted).await;
     anna.say("For both");
     first.hears("For both").await;
     second.hears("For both").await;
@@ -237,10 +237,10 @@ async fn whoever_has_two_devices_answers_on_either() {
     let Some(servers) = servers() else { return };
     let (anna, first, _) = a_chat(&servers).await;
     let second = Device::sign_in("bjorn", &servers).await;
-    state(&second, spjalla_model::Device::Unconfirmed).await;
+    state(&second, spjallapp_model::Device::Unconfirmed).await;
     second.chat.ask(Ask::CheckMyDevice);
     same_pictures(&second, &first).await;
-    state(&second, spjalla_model::Device::Trusted).await;
+    state(&second, spjallapp_model::Device::Trusted).await;
 
     let id = first.id();
     anna.until("both devices", |view| {
@@ -278,7 +278,7 @@ struct Locked {
     secret: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
-impl spjalla_chat::Secrets for Locked {
+impl spjallapp_chat::Secrets for Locked {
     fn read(&self) -> anyhow::Result<Option<Vec<u8>>> {
         Ok(self.secret.lock().unwrap().clone())
     }
@@ -362,7 +362,7 @@ async fn the_wrong_password_and_a_taken_name() {
         server: servers.chat.clone(),
         name: "anna".into(),
         password: PASSWORD.into(),
-        invite: spjalla_servers::INVITE.into(),
+        invite: spjallapp_servers::INVITE.into(),
     };
     let other = Device::new("anna");
     other.chat.ask(Ask::SignUp(new.clone()));
@@ -398,9 +398,9 @@ async fn nothing_is_lost_by_signing_out_right_after_making_a_key() {
         .until("signed out", |view| matches!(view.stage, Stage::SignedOut { .. }).then_some(()))
         .await;
     let bjorn = Device::sign_in("bjorn", &servers).await;
-    state(&bjorn, spjalla_model::Device::Unconfirmed).await;
+    state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
     bjorn.chat.ask(Ask::UseRecoveryKey(key.to_string()));
-    state(&bjorn, spjalla_model::Device::Trusted).await;
+    state(&bjorn, spjallapp_model::Device::Trusted).await;
     opened(&bjorn, &id).await;
     for words in ["The code is 4711", "Number 0", "Number 4"] {
         bjorn.hears(words).await;
@@ -484,9 +484,9 @@ async fn a_key_is_made_after_all_when_the_app_just_ends() {
         let on = |view: &View| (view.safety.backup == Backup::On).then_some(());
         device.until("a backup", on).await;
         let other = Device::sign_in(name, &servers).await;
-        state(&other, spjalla_model::Device::Unconfirmed).await;
+        state(&other, spjallapp_model::Device::Unconfirmed).await;
         other.chat.ask(Ask::UseRecoveryKey(key.to_string()));
-        state(&other, spjalla_model::Device::Trusted).await;
+        state(&other, spjallapp_model::Device::Trusted).await;
         other.until("the backup", on).await;
     }
 }
@@ -499,11 +499,11 @@ async fn a_key_that_nobody_wrote_down_is_forgotten_when_somebody_starts_over() {
     anna.until("a recovery key", |view| view.safety.new_key.clone()).await;
     let home = anna.close().await;
     let other = Device::sign_in("anna", &servers).await;
-    state(&other, spjalla_model::Device::Unconfirmed).await;
+    state(&other, spjallapp_model::Device::Unconfirmed).await;
     other.chat.ask(Ask::StartOver { password: PASSWORD.into() });
-    state(&other, spjalla_model::Device::Trusted).await;
+    state(&other, spjallapp_model::Device::Trusted).await;
     let anna = Device::open_again("anna", home);
-    state(&anna, spjalla_model::Device::Unconfirmed).await;
+    state(&anna, spjallapp_model::Device::Unconfirmed).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     let view = anna.chat.view();
     assert_eq!((view.safety.new_key, view.trouble), (None, None));
@@ -614,7 +614,7 @@ async fn a_new_key_takes_the_place_of_a_backup_that_cannot_be_opened() {
 
     // A device that is not confirmed has no business replacing it.
     let other = Device::sign_in("anna", &servers).await;
-    state(&other, spjalla_model::Device::Unconfirmed).await;
+    state(&other, spjallapp_model::Device::Unconfirmed).await;
     other.until("no backup", no_key).await;
     let before = backup(&anna).await.version;
     other.chat.ask(Ask::MakeRecoveryKey);
@@ -656,9 +656,9 @@ async fn a_new_key_takes_the_place_of_a_backup_that_cannot_be_opened() {
     assert_ne!(first, second);
 
     let other = Device::sign_in("anna", &servers).await;
-    state(&other, spjalla_model::Device::Unconfirmed).await;
+    state(&other, spjallapp_model::Device::Unconfirmed).await;
     other.chat.ask(Ask::UseRecoveryKey(second));
-    state(&other, spjalla_model::Device::Trusted).await;
+    state(&other, spjallapp_model::Device::Trusted).await;
     // Anna's first device could give it the key to a message too, but not the backup.
     other.until("the backup", |view| (view.safety.backup == Backup::On).then_some(())).await;
     opened(&other, &id).await;
@@ -685,7 +685,7 @@ async fn old_keys_come_for_a_chat_that_is_joined_later() {
 
     // His new device gets the key to the backup while he is not in that chat, and is closed.
     let laptop = Device::sign_in("bjorn", &servers).await;
-    state(&laptop, spjalla_model::Device::Unconfirmed).await;
+    state(&laptop, spjallapp_model::Device::Unconfirmed).await;
     laptop.chat.ask(Ask::UseRecoveryKey(key));
     laptop.until("the backup", |view| (view.safety.backup == Backup::On).then_some(())).await;
     let laptop = laptop.restart().await;
@@ -721,21 +721,21 @@ async fn everything_is_lost_and_bjorn_starts_over() {
     let old = bjorn.id();
     drop(bjorn);
     let bjorn = Device::sign_in("bjorn", &servers).await;
-    state(&bjorn, spjalla_model::Device::Unconfirmed).await;
+    state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
 
     let guess = "guess".to_string();
     bjorn.chat.ask(Ask::StartOver { password: guess });
     let why = bjorn.until("a complaint", |view| view.trouble.clone()).await;
     assert_eq!(&*why, "The password is wrong");
     bjorn.chat.ask(Ask::Dismiss);
-    state(&bjorn, spjalla_model::Device::Unconfirmed).await;
+    state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
     // Whoever guesses destroys nothing.
     let still = backup(&bjorn).await;
     assert_eq!((still.version, still.count), (kept.version.clone(), kept.count));
 
     let password = PASSWORD.to_string();
     bjorn.chat.ask(Ask::StartOver { password });
-    state(&bjorn, spjalla_model::Device::Trusted).await;
+    state(&bjorn, spjallapp_model::Device::Trusted).await;
     // He gets a new backup a moment after that.
     let backups = client(&bjorn).encryption().backups();
     let new = async {

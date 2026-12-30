@@ -22,7 +22,7 @@ pub fn relay_ports(udp: u16) -> std::ops::Range<u16> {
 
 #[derive(Clone, Copy, clap::ValueEnum, Debug, PartialEq)]
 pub enum Which {
-    /// crates/relay, built with `cargo build --release -p spjalla-relay`.
+    /// crates/relay, built with `cargo build --release -p spjallapp-relay`.
     Ours,
     Livekit,
 }
@@ -43,7 +43,7 @@ impl Server {
             "(version 1)(allow default)(deny network-outbound (remote udp \"*:*\"))\
              (allow network-outbound {relay})"
         );
-        let settings = std::env::temp_dir().join(format!("spjalla-bench-{http}.toml"));
+        let settings = std::env::temp_dir().join(format!("spjallapp-bench-{http}.toml"));
         // One UDP port, no TCP to fall back on: everything goes through the relay.
         let config = format!(
             "port: {http}\nbind_addresses: [\"127.0.0.1\"]\nkeys: {{{API_KEY}: {API_SECRET}}}\n\
@@ -105,13 +105,13 @@ impl Server {
 }
 
 fn ours() -> Result<std::path::PathBuf> {
-    if let Some(program) = std::env::var_os("SPJALLA_RELAY") {
+    if let Some(program) = std::env::var_os("SPJALLAPP_RELAY") {
         return Ok(program.into());
     }
-    let built =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/spjalla-relay");
+    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/release/spjallapp-relay");
     if !built.exists() {
-        bail!("there is no call server of ours: cargo build --release -p spjalla-relay");
+        bail!("there is no call server of ours: cargo build --release -p spjallapp-relay");
     }
     Ok(built)
 }

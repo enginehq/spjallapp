@@ -8,7 +8,7 @@ use rune_kit::{
     IconButtonMetrics, IconButtonVariant, Kit, KitCx, KitEnv, KitTheme, PaletteFocus, PaletteSeed,
     Radius, TextAreaMetrics,
 };
-use spjalla_model::Person;
+use spjallapp_model::Person;
 
 use crate::icons;
 use crate::panel::Panel;
@@ -257,7 +257,7 @@ impl Look {
         &self,
         s: &Window,
         name: &str,
-        picture: Option<&spjalla_model::MediaId>,
+        picture: Option<&spjallapp_model::MediaId>,
         size: f32,
     ) -> El {
         let round = el().size(size, size).radius(size / 2.0).a11y_hidden();

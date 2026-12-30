@@ -1,13 +1,13 @@
 #!/bin/sh
 # Builds the app for the iPhone and sends it to TestFlight. The app has to be there already: only a
 # person can make it, at https://appstoreconnect.apple.com/apps.
-#   SPJALLA_SIGN     the certificate for the App Store ("Apple Distribution: ...")
-#   SPJALLA_PROFILE  a profile for the App Store, of our app and that certificate
+#   SPJALLAPP_SIGN     the certificate for the App Store ("Apple Distribution: ...")
+#   SPJALLAPP_PROFILE  a profile for the App Store, of our app and that certificate
 #   ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID   the key for App Store Connect
 # `testflight.sh check` only asks Apple whether the app would be taken.
 set -eu
 cd "$(dirname "$0")/.."
-: "${SPJALLA_SIGN:?}" "${SPJALLA_PROFILE:?}" "${ASC_KEY_PATH:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
+: "${SPJALLAPP_SIGN:?}" "${SPJALLAPP_PROFILE:?}" "${ASC_KEY_PATH:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
 app=$(scripts/app-ios.sh device | tail -1)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -14,7 +14,7 @@ use matrix_rtc_core::{JoinedMembership, RoomOptions};
 use matrix_rtc_matrix_sdk::SdkMatrixBackend;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::{Client, Room, RoomState};
-use spjalla_model::{ChatId, Millis, PersonId};
+use spjallapp_model::{ChatId, Millis, PersonId};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};

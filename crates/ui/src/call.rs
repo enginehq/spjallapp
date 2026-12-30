@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rune::{Color, El, Icon, LiveRegion, NativeSurface, SurfaceFit, Tx, col, el, row, spacer};
-use spjalla_model::{ChatId, Millis, Person};
+use spjallapp_model::{ChatId, Millis, Person};
 
 use crate::full::Full;
 use crate::icons;

@@ -27,8 +27,8 @@ out=out/release; app="$out/Spjallapp.app"; name="Spjallapp-$version-$build"
 trap '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/$app" >/dev/null 2>&1 || true' EXIT
 mkdir -p "$out"
 # Everybody types in the server that they were told of.
-unset SPJALLA_SERVER
-SPJALLA_OUT="$out" SPJALLA_SIGN=- scripts/app-mac.sh >/dev/null
+unset SPJALLAPP_SERVER
+SPJALLAPP_OUT="$out" SPJALLAPP_SIGN=- scripts/app-mac.sh >/dev/null
 
 if grep -aqE "$HOME|\.ts\.net" "$app/Contents/MacOS/Spjallapp"; then
   echo "Something of this Mac's or its network's is in the app." >&2; exit 1

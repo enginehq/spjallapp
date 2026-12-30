@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use livekit::webrtc::audio_source::RtcAudioSource;
-use spjalla_call::{Ended, VideoFeed, VideoKind, Wanted};
+use spjallapp_call::{Ended, VideoFeed, VideoKind, Wanted};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -91,7 +91,7 @@ pub(crate) mod phones {
     use crate::devices::{Device, record};
     use anyhow::{Context, anyhow};
     use livekit::prelude::PlatformAudio;
-    use spjalla_call::phone;
+    use spjallapp_call::phone;
     use std::sync::{Mutex, Weak};
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 

@@ -42,7 +42,7 @@ pub struct Browser {
 }
 
 fn program() -> Option<PathBuf> {
-    if let Some(program) = std::env::var_os("SPJALLA_BROWSER") {
+    if let Some(program) = std::env::var_os("SPJALLAPP_BROWSER") {
         return Some(program.into());
     }
     // The one Playwright brings: it cannot open a window even if it wanted to.
@@ -63,7 +63,7 @@ impl Browser {
     /// Nothing, with a word about it, when there is none.
     pub async fn start() -> Option<Self> {
         let Some(program) = program() else {
-            eprintln!("skipped: there is no browser; SPJALLA_BROWSER can name one");
+            eprintln!("skipped: there is no browser; SPJALLAPP_BROWSER can name one");
             return None;
         };
         let home = tempfile::tempdir().unwrap();
@@ -242,9 +242,9 @@ impl Page {
         self.tell("Emulation.setUserAgentOverride", agent).await;
     }
 
-    /// Keeps a picture of the page in `out/guests`, when `SPJALLA_PICTURES` is set.
+    /// Keeps a picture of the page in `out/guests`, when `SPJALLAPP_PICTURES` is set.
     pub async fn picture(&mut self, name: &str) {
-        if std::env::var_os("SPJALLA_PICTURES").is_none() {
+        if std::env::var_os("SPJALLAPP_PICTURES").is_none() {
             return;
         }
         let picture = self.tell("Page.captureScreenshot", json!({ "format": "png" })).await;

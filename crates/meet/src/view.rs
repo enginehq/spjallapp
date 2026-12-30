@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use livekit::webrtc::video_track::RtcVideoTrack;
-use spjalla_model::{ChatId, Millis, PersonId};
+use spjallapp_model::{ChatId, Millis, PersonId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CallAsk {

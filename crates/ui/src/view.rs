@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::{Cx, El, LiveRegion, col, el, row};
 use rune_kit::KitCx;
-use spjalla_model::{Ask, Line, Stage};
+use spjallapp_model::{Ask, Line, Stage};
 
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
@@ -50,7 +50,7 @@ fn whole(
         trailing: chrome.trailing,
     };
     let root = col()
-        .key("spjalla")
+        .key("spjallapp")
         .w_full()
         .h_full()
         .fill(c.bg_base)

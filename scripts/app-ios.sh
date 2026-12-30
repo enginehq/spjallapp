@@ -3,22 +3,22 @@
 # `app-ios.sh` makes out/ios-sim/Spjallapp.app for the simulator:
 #   xcrun simctl install DEVICE out/ios-sim/Spjallapp.app
 # `app-ios.sh device` makes out/ios/Spjallapp.app for a real phone, which takes only signed apps:
-#   SPJALLA_SIGN     the certificate, as `security find-identity -v -p codesigning` names it
-#   SPJALLA_PROFILE  the .mobileprovision from Apple's developer site
+#   SPJALLAPP_SIGN     the certificate, as `security find-identity -v -p codesigning` names it
+#   SPJALLAPP_PROFILE  the .mobileprovision from Apple's developer site
 #   xcrun devicectl device install app --device DEVICE out/ios/Spjallapp.app
-# SPJALLA_ID is for a profile that is of another app id than ours.
+# SPJALLAPP_ID is for a profile that is of another app id than ours.
 # PROFILE=debug builds quicker, for trying things.
 set -eu
 cd "$(dirname "$0")/.."
-id=${SPJALLA_ID:-app.spjall}
+id=${SPJALLAPP_ID:-app.spjall}
 profile=${PROFILE:-release}
 case ${1:-sim} in
   sim) target=aarch64-apple-ios-sim out=out/ios-sim platform=iphonesimulator system=iPhoneSimulator ;;
   device) target=aarch64-apple-ios out=out/ios platform=iphoneos system=iPhoneOS ;;
   *) echo "app-ios.sh [sim|device]" >&2; exit 2 ;;
 esac
-if [ "$target" = aarch64-apple-ios ] && [ -z "${SPJALLA_SIGN:-}" -o -z "${SPJALLA_PROFILE:-}" ]; then
-  echo "a real phone needs SPJALLA_SIGN and SPJALLA_PROFILE" >&2
+if [ "$target" = aarch64-apple-ios ] && [ -z "${SPJALLAPP_SIGN:-}" -o -z "${SPJALLAPP_PROFILE:-}" ]; then
+  echo "a real phone needs SPJALLAPP_SIGN and SPJALLAPP_PROFILE" >&2
   exit 2
 fi
 # As MinimumOSVersion below says. The camera is turned upright with something new in it.
@@ -44,12 +44,12 @@ if [ "$platform" = iphonesimulator ]; then
 EOF
   set -- "$@" -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$rights"
 fi
-cargo rustc --config "$quiet" -j "${JOBS:-5}" -p spjalla --bin spjalla --target "$target" "$@"
+cargo rustc --config "$quiet" -j "${JOBS:-5}" -p spjallapp --bin spjallapp --target "$target" "$@"
 
 app=$out/Spjallapp.app
 rm -rf "$app"
 mkdir -p "$app/en.lproj" "$app/is.lproj"
-cp "$CARGO_TARGET_DIR/$target/$profile/spjalla" "$app/Spjallapp"
+cp "$CARGO_TARGET_DIR/$target/$profile/spjallapp" "$app/Spjallapp"
 # What a phone needs to say where it crashed stays in target.
 told=$(strip -S -x "$app/Spjallapp" 2>&1) || { echo "$told" >&2; exit 1; }
 if [ "$profile" = release ] && grep -qaF "$HOME/" "$app/Spjallapp"; then
@@ -175,11 +175,11 @@ PLIST
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy" "$app"/*.lproj/* >/dev/null
 
 if [ "$platform" = iphoneos ]; then
-  cp "$SPJALLA_PROFILE" "$app/embedded.mobileprovision"
+  cp "$SPJALLAPP_PROFILE" "$app/embedded.mobileprovision"
   said=$(mktemp)
   rights=$(mktemp)
   trap 'rm -f "$said" "$rights"' EXIT
-  security cms -D -i "$SPJALLA_PROFILE" -o "$said"
+  security cms -D -i "$SPJALLAPP_PROFILE" -o "$said"
   of() { plutil -extract "$1" raw -o - "$said"; }
   whose=$(of ApplicationIdentifierPrefix.0).$id
   team=$(of TeamIdentifier.0)
@@ -189,7 +189,7 @@ if [ "$platform" = iphoneos ]; then
   allowed=$(of Entitlements.application-identifier)
   case $whose in
     $allowed) ;;
-    *) echo "the profile is for $allowed and not for $whose: set SPJALLA_ID" >&2; exit 1 ;;
+    *) echo "the profile is for $allowed and not for $whose: set SPJALLAPP_ID" >&2; exit 1 ;;
   esac
   cat > "$rights" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,7 +206,7 @@ EOF
     plutil -insert beta-reports-active -bool true "$rights"
   fi
   plutil -lint "$rights" >/dev/null
-  set -- --sign "$SPJALLA_SIGN" --entitlements "$rights"
+  set -- --sign "$SPJALLAPP_SIGN" --entitlements "$rights"
 else
   set -- --sign - --timestamp=none
 fi

@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-relay"
+name = "spjallapp-relay"
 description = "The call server: passes on the encrypted voice, video and screens of everybody in a call."
 version.workspace = true
 edition.workspace = true

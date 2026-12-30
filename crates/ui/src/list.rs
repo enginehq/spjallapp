@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::{El, ScrollSpec, col, el, row, spacer};
 use rune_kit::TextInput;
-use spjalla_model::{Ask, Chat, Hit, Kind, Line, Person, Standing};
+use spjallapp_model::{Ask, Chat, Hit, Kind, Line, Person, Standing};
 
 use crate::chat::{to_call, unsent};
 use crate::icons;
@@ -237,8 +237,8 @@ fn matching(s: &Window) -> Vec<usize> {
 
 /// Me, at the bottom, where the settings are.
 fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
-    let safe = s.view.safety.backup != spjalla_model::Backup::Off
-        && s.view.safety.device != spjalla_model::Device::Unconfirmed;
+    let safe = s.view.safety.backup != spjallapp_model::Backup::Off
+        && s.view.safety.device != spjallapp_model::Device::Unconfirmed;
     let mut row = row()
         .key("me")
         .role("button")

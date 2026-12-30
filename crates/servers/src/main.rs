@@ -5,10 +5,10 @@ use anyhow::{Context, Result};
 use std::io::{Read, Write};
 
 fn main() -> Result<()> {
-    let servers = spjalla_servers::Servers::start()?
+    let servers = spjallapp_servers::Servers::start()?
         .context("there is no chat server yet: scripts/get-server.sh")?;
     println!("{}", servers.chat);
-    println!("invite code: {}", spjalla_servers::INVITE);
+    println!("invite code: {}", spjallapp_servers::INVITE);
     println!("call links: {}", servers.links);
     std::io::stdout().flush()?;
     // Ends with whoever started it, and takes the servers along.

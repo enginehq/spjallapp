@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::calls::Invited;
 use crate::words::Words;
@@ -190,7 +190,7 @@ impl Notices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spjalla_ui::Lang;
+    use spjallapp_ui::Lang;
 
     const NOW: Millis = 1_800_000_000_000;
 
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn the_open_chat_is_quiet_only_while_somebody_looks() {
         let mut now = view(vec![chat("a", Kind::Private, 1, NOW)]);
-        let made_up = spjalla_model::made_up::view().open.unwrap();
+        let made_up = spjallapp_model::made_up::view().open.unwrap();
         now.open = Some(Arc::new(OpenChat { id: "a".into(), ..(*made_up).clone() }));
         assert!(quiet().look(&now, true).new.is_empty());
         assert_eq!(quiet().look(&now, false).new.len(), 1);

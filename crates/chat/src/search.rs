@@ -11,7 +11,7 @@ use matrix_sdk::event_cache::SearchBackfillStrategy;
 use matrix_sdk::ruma::events::room::message::{Relation, RoomMessageEventContentWithoutRelation};
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::{EventId, OwnedEventId};
-use spjalla_model::{ChatId, Hit, Said};
+use spjallapp_model::{ChatId, Hit, Said};
 use std::sync::Arc;
 use std::time::Duration;
 

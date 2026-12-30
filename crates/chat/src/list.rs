@@ -9,7 +9,7 @@ use matrix_sdk::{Room, RoomDisplayName, RoomState};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
 use matrix_sdk_ui::timeline::{LatestEventValue, RoomExt};
-use spjalla_model::{Chat, Kind, Last, Person, Standing};
+use spjallapp_model::{Chat, Kind, Last, Person, Standing};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
@@ -177,7 +177,7 @@ pub async fn kind(room: &Room) -> Kind {
     }
 }
 
-pub async fn picture(house: &House, room: &Room) -> Option<spjalla_model::MediaId> {
+pub async fn picture(house: &House, room: &Room) -> Option<spjallapp_model::MediaId> {
     let uri = match room.avatar_url() {
         Some(uri) => Some(uri),
         // A private chat looks like the other person.

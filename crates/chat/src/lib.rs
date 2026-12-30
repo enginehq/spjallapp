@@ -27,7 +27,7 @@ pub use words::Language;
 use account::House;
 use futures_util::future::BoxFuture;
 use matrix_sdk::Client;
-use spjalla_model::{Ask, ChatId, Person, PersonId, View};
+use spjallapp_model::{Ask, ChatId, Person, PersonId, View};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;

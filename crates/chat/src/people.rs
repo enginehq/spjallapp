@@ -18,7 +18,7 @@ use matrix_sdk::ruma::events::{AnyInitialStateEvent, InitialStateEvent};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Room, RoomMemberships, RoomState};
-use spjalla_model::{ChatId, Found, Kind, Person, PersonId, Stage};
+use spjallapp_model::{ChatId, Found, Kind, Person, PersonId, Stage};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;

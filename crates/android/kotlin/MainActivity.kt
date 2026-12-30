@@ -14,7 +14,7 @@ class MainActivity : RuneActivity() {
         // for it.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent.getStringArrayExtra("args")?.let {
-                Os.setenv("SPJALLA_ARGS", it.joinToString("\n"), true)
+                Os.setenv("SPJALLAPP_ARGS", it.joinToString("\n"), true)
             }
         }
         super.onCreate(savedInstanceState)

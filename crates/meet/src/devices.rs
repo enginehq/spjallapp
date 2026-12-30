@@ -53,12 +53,12 @@ mod computer {
     use livekit::prelude::{AudioResult, PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
 
     #[cfg(target_os = "linux")]
-    use spjalla_call::linux as system;
+    use spjallapp_call::linux as system;
     #[cfg(target_os = "macos")]
-    use spjalla_call::mac as system;
+    use spjallapp_call::mac as system;
     #[cfg(windows)]
-    use spjalla_call::windows as system;
-    use spjalla_call::{VideoKind, Wanted};
+    use spjallapp_call::windows as system;
+    use spjallapp_call::{VideoKind, Wanted};
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
     use super::{Chosen, Device, Found};

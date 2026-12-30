@@ -21,7 +21,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
 use matrix_sdk_ui::sync_service::{State, SyncService};
-use spjalla_model::{Ask, Backup, ChatId, Line, NewAccount, Person, Stage, Unsent};
+use spjallapp_model::{Ask, Backup, ChatId, Line, NewAccount, Person, Stage, Unsent};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -345,7 +345,7 @@ async fn rest(client: &Client) {
 
 fn signed_out(desk: &Desk, why: Option<Arc<str>>) {
     desk.change(|view| {
-        *view = spjalla_model::View {
+        *view = spjallapp_model::View {
             stage: Stage::SignedOut { busy: false, why },
             ..Default::default()
         };

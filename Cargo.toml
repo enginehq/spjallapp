@@ -10,13 +10,13 @@ publish = false
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
-spjalla-call = { path = "crates/call" }
-spjalla-chat = { path = "crates/chat" }
-spjalla-servers = { path = "crates/servers" }
-spjalla-model = { path = "crates/model" }
-spjalla-meet = { path = "crates/meet" }
-spjalla-guests = { path = "crates/guests" }
-spjalla-relay = { path = "crates/relay" }
+spjallapp-call = { path = "crates/call" }
+spjallapp-chat = { path = "crates/chat" }
+spjallapp-servers = { path = "crates/servers" }
+spjallapp-model = { path = "crates/model" }
+spjallapp-meet = { path = "crates/meet" }
+spjallapp-guests = { path = "crates/guests" }
+spjallapp-relay = { path = "crates/relay" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"

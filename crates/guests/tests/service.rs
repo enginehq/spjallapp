@@ -11,7 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use serde_json::{Value, json};
-use spjalla_guests::{Guests, Limits, Settings, room_of};
+use spjallapp_guests::{Guests, Limits, Settings, room_of};
 use tempfile::TempDir;
 
 /// Both servers in one.
@@ -35,8 +35,8 @@ async fn userinfo(
     Query(asked): Query<std::collections::HashMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
     match asked["access_token"].as_str() {
-        "anna" => (StatusCode::OK, Json(json!({ "sub": "@anna:spjalla.test" }))),
-        "bjorn" => (StatusCode::OK, Json(json!({ "sub": "@bjorn:spjalla.test" }))),
+        "anna" => (StatusCode::OK, Json(json!({ "sub": "@anna:spjallapp.test" }))),
+        "bjorn" => (StatusCode::OK, Json(json!({ "sub": "@bjorn:spjallapp.test" }))),
         "stranger" => (StatusCode::OK, Json(json!({ "sub": "@anna:elsewhere.test" }))),
         _ => (StatusCode::UNAUTHORIZED, Json(json!({ "errcode": "M_UNKNOWN_TOKEN" }))),
     }
@@ -116,7 +116,7 @@ impl Test {
             calls: "wss://calls.test/calls".into(),
             calls_inside: inside.clone(),
             chat_inside: inside,
-            server_name: "spjalla.test".into(),
+            server_name: "spjallapp.test".into(),
             api_key: "key".into(),
             api_secret: "secret".into(),
             behind_proxy: true,

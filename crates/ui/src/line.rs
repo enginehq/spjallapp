@@ -8,7 +8,7 @@ use rune_kit::markdown::Dialect;
 use rune_kit::{
     ButtonVariant, ControlSize, Markdown, MarkdownStyle, Menu, MenuItem, Progress, Spinner,
 };
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::style::Look;
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};

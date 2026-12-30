@@ -100,7 +100,7 @@ pub fn screen(longest: u32, wanted: &Wanted) -> Result<(Arc<VideoFeed>, ScreenCa
     let (end, ended) = oneshot::channel();
     let capture = ScreenCapture(news.clone());
     // Everything of Direct3D stays on this one thread.
-    thread::Builder::new().name("spjalla screen".into()).spawn(move || {
+    thread::Builder::new().name("spjallapp screen".into()).spawn(move || {
         let shared = match Shared::start(longest, &news) {
             Ok(shared) => shared,
             Err(error) => {
@@ -700,7 +700,7 @@ pub fn camera(id: Option<&str>, wanted: &Wanted) -> Result<(Arc<VideoFeed>, Came
     let end: Ending = end;
     let capture = CameraCapture(tell.clone());
     let (id, still) = (id.map(str::to_owned), wanted.clone());
-    thread::Builder::new().name("spjalla camera".into()).spawn(move || {
+    thread::Builder::new().name("spjallapp camera".into()).spawn(move || {
         let opened = Media::start()
             .and_then(|media| Ok((Camera::open(id.as_deref(), &still, tell, came)?, media)));
         // In this order they are let go of: the camera first.

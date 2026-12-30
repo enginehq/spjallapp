@@ -10,7 +10,7 @@ folder=${1:-backups}
 mkdir -p "$folder"
 . ./maintain.sh
 # Now, when no other one runs: two of them may have been started in the same second.
-while file=$folder/spjalla-$(date +%Y-%m-%d-%H%M%S).tar.gz && [ -e "$file" ]; do sleep 1; done
+while file=$folder/spjallapp-$(date +%Y-%m-%d-%H%M%S).tar.gz && [ -e "$file" ]; do sleep 1; done
 trap 'rm -rf "$file.part" "$file.links"; resume' EXIT
 pause chat
 set -- .env data/chat

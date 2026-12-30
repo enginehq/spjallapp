@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-call"
+name = "spjallapp-call"
 description = "An end-to-end encrypted call: joining, publishing and receiving. No UI."
 version.workspace = true
 edition.workspace = true

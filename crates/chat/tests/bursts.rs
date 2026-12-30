@@ -2,7 +2,7 @@
 
 mod together;
 
-use spjalla_model::*;
+use spjallapp_model::*;
 use together::{Device, said, servers};
 
 #[tokio::test(flavor = "multi_thread")]

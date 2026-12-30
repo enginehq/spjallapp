@@ -20,10 +20,10 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use matrix_sdk::reqwest;
 use serde_json::{Value, json};
-use spjalla_meet::call::VideoKind;
-use spjalla_meet::call::test_screen::Screen;
-use spjalla_meet::link::*;
-use spjalla_meet::*;
+use spjallapp_meet::call::VideoKind;
+use spjallapp_meet::call::test_screen::Screen;
+use spjallapp_meet::link::*;
+use spjallapp_meet::*;
 use together::{
     Alone, Person, Stubborn, arrives, connects_anew, is_negative, is_off, is_sharp, is_silent,
     listen, loudness, servers, tone,
@@ -117,7 +117,7 @@ impl Guest {
     }
 
     /// The connection, once there is one.
-    async fn line(&self) -> Arc<spjalla_meet::call::Call> {
+    async fn line(&self) -> Arc<spjallapp_meet::call::Call> {
         self.sees("the call", |_| self.call.call()).await
     }
 
@@ -172,7 +172,7 @@ async fn anna_makes_a_link() -> Option<(Alone, Person, Links, CallLink)> {
     let client = anna.chat.client().borrow().clone().unwrap();
     let links = Links::new(client, Some(&servers.links)).unwrap();
     let (link, until) = links.make(A_DAY).await.expect("a link");
-    let left = until - spjalla_meet::call::now_us() / 1000;
+    let left = until - spjallapp_meet::call::now_us() / 1000;
     assert!((86_000_000..=86_400_000).contains(&left), "{left}");
     Some((servers, anna, links, link))
 }
@@ -224,7 +224,7 @@ async fn it_runs_out() {
     let anna = Guest::new("Anna", &link, false, false);
     anna.sees("when it ends", |view| (view.until == Some(until)).then_some(())).await;
     assert_eq!(anna.ended().await, LinkWhy::Over);
-    let late = (spjalla_meet::call::now_us() / 1000) as i64 - until as i64;
+    let late = (spjallapp_meet::call::now_us() / 1000) as i64 - until as i64;
     assert!((0..8000).contains(&late), "{late} ms");
 }
 

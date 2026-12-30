@@ -579,7 +579,7 @@ impl Camera {
                 held: Held::new(&self.device.0),
             })
         };
-        let queue = DispatchQueue::new("spjalla.camera", None);
+        let queue = DispatchQueue::new("spjallapp.camera", None);
         let device = &self.device.0;
         // SAFETY: live objects, used from this thread alone until the session runs.
         let session = unsafe {

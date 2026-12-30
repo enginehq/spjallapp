@@ -1,4 +1,4 @@
-//! The call server by itself: `spjalla-relay settings.toml`.
+//! The call server by itself: `spjallapp-relay settings.toml`.
 
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ async fn main() -> Result<()> {
     let settings = toml::from_str(&text).map_err(|error: toml::de::Error| {
         anyhow::anyhow!("{file:?} is not right: {}", error.message())
     })?;
-    let _relay = spjalla_relay::Relay::start(settings).await?;
+    let _relay = spjallapp_relay::Relay::start(settings).await?;
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};

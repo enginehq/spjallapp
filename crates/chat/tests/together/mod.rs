@@ -2,9 +2,9 @@
 
 #![allow(dead_code)]
 
-use spjalla_chat::{Chat, InFile, Language, Options, Secrets};
-use spjalla_model::*;
-use spjalla_servers::{INVITE, Servers};
+use spjallapp_chat::{Chat, InFile, Language, Options, Secrets};
+use spjallapp_model::*;
+use spjallapp_servers::{INVITE, Servers};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -103,7 +103,7 @@ impl Device {
         device.until("signed in", online).await;
         device
             .until("a trusted device", |view| {
-                (view.safety.device == spjalla_model::Device::Trusted).then_some(())
+                (view.safety.device == spjallapp_model::Device::Trusted).then_some(())
             })
             .await;
         device

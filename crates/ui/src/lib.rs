@@ -1,12 +1,12 @@
 //! The chat windows of Spjallapp. [`Window`] holds what a window remembers by itself, [`view`]
-//! draws it, a [`spjalla_model::View`] goes in and [`spjalla_model::Ask`]s come out:
+//! draws it, a [`spjallapp_model::View`] goes in and [`spjallapp_model::Ask`]s come out:
 //!
 //! ```no_run
-//! let window = spjalla_ui::Window::new(|ask| println!("{ask:?}")).at_server("example.org");
-//! let app = spjalla_ui::app(window);
+//! let window = spjallapp_ui::Window::new(|ask| println!("{ask:?}")).at_server("example.org");
+//! let app = spjallapp_ui::app(window);
 //! // From any thread, whenever something changed:
 //! let handle = app.handle();
-//! handle.update(|window, _| window.set_view(spjalla_model::made_up::view()));
+//! handle.update(|window, _| window.set_view(spjallapp_model::made_up::view()));
 //! app.run();
 //! ```
 

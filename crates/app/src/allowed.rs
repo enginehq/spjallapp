@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use spjalla_ui::welcome::{AllowAsk, May, Need};
+use spjallapp_ui::welcome::{AllowAsk, May, Need};
 
 type Needs = Vec<(Need, May)>;
 
@@ -140,7 +140,7 @@ mod real {
     use std::time::Duration;
 
     use rune_notify::{Permission, PermissionOptions};
-    use spjalla_meet::call::{self, Use};
+    use spjallapp_meet::call::{self, Use};
 
     use super::*;
 

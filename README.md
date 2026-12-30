@@ -10,7 +10,7 @@ SDK, which has some fixes of ours, through a call server that we wrote ourselves
 with [Rune](https://github.com/anomalyco/rune).
 
 - `crates/app`: the app, all of the below put together, with the system's notices. The library
-  `spjalla_app` is the same for all systems; `crates/android` is what Android starts it with.
+  `spjallapp` is the same for all systems; `crates/android` is what Android starts it with.
 - `crates/ui`: the windows. They know nothing of Matrix or LiveKit.
 - `crates/model`: what goes between the windows and the rest, as plain types.
 - `crates/chat`: accounts, chats, devices and the checking of who is who.
@@ -152,14 +152,14 @@ The tests of `crates/chat` and `crates/meet` start servers of their own, and ski
 it when the servers are not installed. One of them joins a call by link with a real browser without a
 window, when Playwright's Chromium or Chrome is there. That browser cannot reach the microphone, the
 camera or the speakers. That `crates/host` gets a certificate is only tested with Let's Encrypt's own
-test server: `crates/host/tests/host.rs` says how. With `SPJALLA_CALLS=livekit` LiveKit's call server
+test server: `crates/host/tests/host.rs` says how. With `SPJALLAPP_CALLS=livekit` LiveKit's call server
 is used instead of ours, to see which of the two a mistake is in.
 
 ## Measure it
 
     cargo build --release
-    RUST_LOG=off target/release/spjalla-bench --codec h265 --net bad-up
-    RUST_LOG=off target/release/spjalla-bench --codec h265 --net bad-up --server livekit
+    RUST_LOG=off target/release/spjallapp-bench --codec h265 --net bad-up
+    RUST_LOG=off target/release/spjallapp-bench --codec h265 --net bad-up --server livekit
 
 The second one has LiveKit's server in the middle (`brew install livekit`) instead of ours. `--help`
 tells the rest. The numbers are only good on a machine that is not busy. Runs at the same

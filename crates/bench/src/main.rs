@@ -20,12 +20,12 @@ use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::prelude::*;
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
-use spjalla_call::mac::{Picture, PicturePool};
-use spjalla_call::{Call, CallEvent, Join, Profile, VideoFeed, VideoKind, now_us};
+use spjallapp_call::mac::{Picture, PicturePool};
+use spjallapp_call::{Call, CallEvent, Join, Profile, VideoFeed, VideoKind, now_us};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use net::{Line, Net};
-use spjalla_call::test_screen::Screen;
+use spjallapp_call::test_screen::Screen;
 
 #[derive(Clone, Copy, ValueEnum, Debug)]
 enum Codec {
@@ -145,7 +145,8 @@ async fn main() -> Result<()> {
         Net::start(([127, 0, 0, 1], udp).into(), server.media, server::relay_ports(udp)).await?;
 
     let join = |name: &str, key: &str| -> Result<Join> {
-        let token = spjalla_relay::permission(server::API_KEY, server::API_SECRET, "bench", name)?;
+        let token =
+            spjallapp_relay::permission(server::API_KEY, server::API_SECRET, "bench", name)?;
         Ok(Join { url: server.url.clone(), token, key: key.into() })
     };
     let key = "one key that both of them have";
@@ -330,7 +331,7 @@ async fn main() -> Result<()> {
 
 async fn remote_video(
     events: &mut UnboundedReceiver<CallEvent>,
-) -> Result<spjalla_call::RemoteVideo> {
+) -> Result<spjallapp_call::RemoteVideo> {
     let wait = async {
         while let Some(event) = events.recv().await {
             if let CallEvent::Video(video) = event {
@@ -491,7 +492,7 @@ async fn inbound(track: &livekit::track::RemoteVideoTrack) -> Option<Inbound> {
 async fn voice(call: &Call) -> Result<()> {
     const RATE: u32 = 48_000;
     let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 100);
-    call.send(&spjalla_call::Track::microphone(RtcAudioSource::Native(source.clone()))).await?;
+    call.send(&spjallapp_call::Track::microphone(RtcAudioSource::Native(source.clone()))).await?;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(10));
         for part in 0u32.. {

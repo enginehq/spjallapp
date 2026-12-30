@@ -33,8 +33,8 @@ EOF
   # Rust's own linker: a Mac has none for Linux.
   env "CC_${cpu}_unknown_linux_musl=$tools/cc-$cpu" "AR_${cpu}_unknown_linux_musl=$tools/ar" \
     RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes -C target-feature=+crt-static -C strip=debuginfo" \
-    cargo build --release --locked -p spjalla-host --target "$target"
-  cp "${CARGO_TARGET_DIR:-target}/$target/release/spjalla-host" "$out/spjalla-host-${kind#*:}"
+    cargo build --release --locked -p spjallapp-host --target "$target"
+  cp "${CARGO_TARGET_DIR:-target}/$target/release/spjallapp-host" "$out/spjallapp-host-${kind#*:}"
 done
 # Whoever runs the program in the container must be able to read them.
 chmod -R a+rX "$out"

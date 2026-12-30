@@ -2,7 +2,7 @@
 
 use rune::{El, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
-use spjalla_model::{Ask, Backup, Device, Person};
+use spjallapp_model::{Ask, Backup, Device, Person};
 
 use crate::icons;
 use crate::style::Look;

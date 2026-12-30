@@ -2,11 +2,11 @@
 //! Matrix server (Tuwunel), our call server and the one for call links. For
 //! tests, and for trying things. What they keep is gone when they stop.
 //!
-//! With `SPJALLA_CALLS=livekit` the call server is LiveKit's, to see whether
+//! With `SPJALLAPP_CALLS=livekit` the call server is LiveKit's, to see whether
 //! something is the fault of ours.
 
 use anyhow::{Context, Result, bail};
-use spjalla_guests::{Guests, Limits, Settings};
+use spjallapp_guests::{Guests, Limits, Settings};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use tempfile::TempDir;
 /// What an account on [`Servers`] is made with.
 pub const INVITE: &str = "only-for-tests";
 const LIVEKIT: &str = "livekit-server";
-const NAME: &str = "spjalla.test";
+const NAME: &str = "spjallapp.test";
 const PATIENCE: Duration = Duration::from_secs(20);
 
 pub struct Servers {
@@ -46,7 +46,7 @@ impl Servers {
         };
         // The servers only take ports by number. Between finding a free one and a
         // server having it, nobody else who starts servers here may look for one.
-        let turn = std::fs::File::create(std::env::temp_dir().join("spjalla-servers.lock"))?;
+        let turn = std::fs::File::create(std::env::temp_dir().join("spjallapp-servers.lock"))?;
         turn.lock()?;
         let mut tries = 1;
         loop {
@@ -60,9 +60,9 @@ impl Servers {
     }
 
     fn start_all(program: &Path) -> Result<Self> {
-        let folder = tempfile::Builder::new().prefix("spjalla-").tempdir()?;
+        let folder = tempfile::Builder::new().prefix("spjallapp-").tempdir()?;
         let chat_port = free_tcp()?;
-        let livekit = std::env::var_os("SPJALLA_CALLS").is_some_and(|which| which == "livekit");
+        let livekit = std::env::var_os("SPJALLAPP_CALLS").is_some_and(|which| which == "livekit");
         let (call_server, calls_port) = match livekit {
             true => CallServer::livekit(folder.path(), chat_port)?,
             false => CallServer::ours(chat_port)?,
@@ -193,10 +193,10 @@ impl CallServer {
     /// With the port of its web part.
     fn ours(chat: u16) -> Result<(Self, u16)> {
         let here = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let settings = spjalla_relay::Settings {
+        let settings = spjallapp_relay::Settings {
             listen: here(0),
             media: vec![here(0)],
-            addresses: vec![spjalla_relay::Reached::Ip(here(0).ip())],
+            addresses: vec![spjallapp_relay::Reached::Ip(here(0).ip())],
             media_tcp: None,
             media_tcp_elsewhere: false,
             api_key: CALL_KEY.into(),
@@ -213,7 +213,7 @@ impl CallServer {
         let thread = std::thread::Builder::new().name("calls".into()).spawn(move || {
             let start = || -> Result<_> {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-                let relay = runtime.block_on(spjalla_relay::Relay::start(settings))?;
+                let relay = runtime.block_on(spjallapp_relay::Relay::start(settings))?;
                 Ok((runtime, relay))
             };
             match start() {
@@ -327,7 +327,7 @@ fn end(process: &mut Option<Child>) {
 }
 
 fn tuwunel() -> Option<PathBuf> {
-    if let Some(program) = std::env::var_os("SPJALLA_TUWUNEL") {
+    if let Some(program) = std::env::var_os("SPJALLAPP_TUWUNEL") {
         return Some(program.into());
     }
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/server/tuwunel");

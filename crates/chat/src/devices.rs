@@ -7,7 +7,7 @@ use matrix_sdk::ruma::OwnedDeviceId;
 use matrix_sdk::ruma::api::client::account::change_password;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, Password, UserIdentifier};
 use matrix_sdk::{HttpError, HttpResult};
-use spjalla_model::MyDevice;
+use spjallapp_model::MyDevice;
 use std::sync::Arc;
 
 impl House {

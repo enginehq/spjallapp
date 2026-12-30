@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rune::credentials::Credentials;
-use spjalla_chat::Secrets;
+use spjallapp_chat::Secrets;
 
 /// The Keychain on an iPhone, and a key in the Keystore on Android.
 pub struct OnPhone {

@@ -1,5 +1,5 @@
 [package]
-name = "spjalla-spike"
+name = "spjallapp-spike"
 description = "Phase 0: a Rune window with an end-to-end encrypted call in it."
 version.workspace = true
 edition.workspace = true
@@ -7,8 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-spjalla-call.workspace = true
-spjalla-relay.workspace = true
+spjallapp-call.workspace = true
+spjallapp-relay.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 env_logger.workspace = true

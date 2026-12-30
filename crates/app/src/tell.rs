@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use rune::AppHandle;
 use rune_notify::{Identity, Notification, Urgency};
-use spjalla_model::ChatId;
-use spjalla_ui::Window;
+use spjallapp_model::ChatId;
+use spjallapp_ui::Window;
 
 use crate::notices::{About, Told};
 

@@ -102,7 +102,7 @@ fn somewhere() -> Handle {
     Handle::try_current().unwrap_or_else(|_| {
         let own = OWN.get_or_init(|| {
             let mut own = tokio::runtime::Builder::new_multi_thread();
-            own.worker_threads(1).thread_name("spjalla feeds").enable_time();
+            own.worker_threads(1).thread_name("spjallapp feeds").enable_time();
             own.build().expect("a thread can be started")
         });
         own.handle().clone()

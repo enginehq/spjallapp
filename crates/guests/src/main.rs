@@ -1,4 +1,4 @@
-//! `spjalla-guests <settings file>` runs the service. With `--healthy` it only asks the one that
+//! `spjallapp-guests <settings file>` runs the service. With `--healthy` it only asks the one that
 //! runs whether it is well, for Docker.
 
 use std::io::{Read, Write};
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use spjalla_guests::{Guests, Settings};
+use spjallapp_guests::{Guests, Settings};
 
 fn main() -> Result<()> {
     let mut given: Vec<_> = std::env::args_os().skip(1).collect();
@@ -15,7 +15,9 @@ fn main() -> Result<()> {
     if ask {
         given.remove(0);
     }
-    let [file] = given.as_slice() else { bail!("use: spjalla-guests [--healthy] <settings file>") };
+    let [file] = given.as_slice() else {
+        bail!("use: spjallapp-guests [--healthy] <settings file>")
+    };
     let settings = Settings::read(&PathBuf::from(file))?;
     if ask {
         return healthy(settings.listen.port());

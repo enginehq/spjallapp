@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
-use spjalla_meet::{self as meet, Media};
-use spjalla_ui::call::{AllDevices, Device, DeviceKind, Devices};
+use spjallapp_meet::{self as meet, Media};
+use spjallapp_ui::call::{AllDevices, Device, DeviceKind, Devices};
 
 pub struct Chosen {
     now: Arc<Mutex<Arc<AllDevices>>>,

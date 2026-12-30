@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::OwnedMxcUri;
 use matrix_sdk::ruma::events::room::MediaSource;
-use spjalla_model::{Media, MediaId};
+use spjallapp_model::{Media, MediaId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

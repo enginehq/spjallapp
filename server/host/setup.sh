@@ -34,7 +34,7 @@ case $(uname -m) in
     aarch64 | arm64) kind=arm64 ;;
     *) stop "there is no program for this kind of processor, $(uname -m). It must be x86_64 or arm64" ;;
 esac
-for name in "spjalla-host-$kind" page/index.html page/page.js page/worker.js page/style.css; do
+for name in "spjallapp-host-$kind" page/index.html page/page.js page/worker.js page/style.css; do
     [ -s "program/$name" ] ||
         stop "program/$name is missing. Run scripts/program-for-host.sh where the source is, then copy this folder again"
 done
@@ -112,7 +112,7 @@ chmod 600 .env.new
 mv .env.new .env
 
 mkdir -p settings data/chat data/web
-for name in tuwunel.toml spjalla.toml; do
+for name in tuwunel.toml spjallapp.toml; do
     # Not as arguments: everybody on the machine can see those.
     sed -f /dev/stdin "templates/$name" >"settings/$name.new" <<EOF
 s|@DOMAIN@|$domain|g

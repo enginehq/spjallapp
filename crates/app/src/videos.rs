@@ -10,8 +10,8 @@ use livekit::webrtc::prelude::*;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Transfer};
 use rune::{NativeSurface, Waker};
-use spjalla_meet::Video;
-use spjalla_meet::call::VideoKind;
+use spjallapp_meet::Video;
+use spjallapp_meet::call::VideoKind;
 use tokio::task::JoinHandle;
 
 pub struct Videos {
@@ -101,7 +101,7 @@ fn show(
     id: u64,
 ) -> Result<(), String> {
     #[cfg(target_vendor = "apple")]
-    if let Some(picture) = buffer.as_native().and_then(spjalla_meet::call::apple::Picture::of) {
+    if let Some(picture) = buffer.as_native().and_then(spjallapp_meet::call::apple::Picture::of) {
         use rune::native_surface::macos::PixelBuffer;
         // SAFETY: `picture` holds a live CVPixelBuffer that nothing writes to any more.
         let buffer = unsafe { PixelBuffer::from_raw(picture.as_raw()) }?;

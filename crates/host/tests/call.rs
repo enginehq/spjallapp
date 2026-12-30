@@ -9,7 +9,7 @@ use livekit::webrtc::prelude::*;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rcgen::{CertificateParams, KeyPair};
-use spjalla_host::{Authority, Host, Settings};
+use spjallapp_host::{Authority, Host, Settings};
 
 const SECRET: &str = "a secret that is long enough for this";
 
@@ -83,7 +83,7 @@ async fn a_call_gets_through() {
 async fn call(port: u16, kind: &str) {
     let room = made_room(port).await;
     let url = format!("wss://localhost:{port}/calls");
-    let token = |who: &str| spjalla_relay::permission("key", SECRET, &room, who).unwrap();
+    let token = |who: &str| spjallapp_relay::permission("key", SECRET, &room, who).unwrap();
     let (anna, _events) =
         Room::connect(&url, &token("anna"), RoomOptions::default()).await.expect("anna");
     let (bjorn, mut events) =
@@ -135,7 +135,7 @@ async fn call(port: u16, kind: &str) {
 /// Only somebody who may do so makes rooms, which is what the chat server does.
 async fn made_room(port: u16) -> String {
     let room = format!("room-{port}");
-    let token = spjalla_relay::permission_to_make_rooms("key", SECRET).unwrap();
+    let token = spjallapp_relay::permission_to_make_rooms("key", SECRET).unwrap();
     let made = reqwest::Client::builder()
         .no_proxy()
         .tls_danger_accept_invalid_certs(true)

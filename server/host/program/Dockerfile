@@ -2,7 +2,7 @@
 # scripts/program-for-host.sh puts both in this folder.
 FROM scratch
 ARG TARGETARCH
-COPY spjalla-host-${TARGETARCH} /spjalla-host
+COPY spjallapp-host-${TARGETARCH} /spjallapp-host
 COPY page /page
-ENTRYPOINT ["/spjalla-host"]
-CMD ["/etc/spjalla.toml"]
+ENTRYPOINT ["/spjallapp-host"]
+CMD ["/etc/spjallapp.toml"]

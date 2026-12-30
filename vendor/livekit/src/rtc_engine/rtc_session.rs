@@ -122,7 +122,7 @@ enum NegotiationState {
     PendingRetry,
 }
 
-// Spjalla: whether a negotiation runs is decided by this one value, under its
+// Spjallapp: whether a negotiation runs is decided by this one value, under its
 // lock. It used to be asked of two flags beside it, which were lowered a moment
 // after the task had looked here for the last time. A request in that moment
 // was left for a task that never looked again, and so was every one after it:

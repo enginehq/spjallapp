@@ -303,7 +303,7 @@ struct Running {
 
 impl Running {
     fn new(camera: Camera, capture: CameraCapture, wanted: Wanted) -> Self {
-        let queue = DispatchQueue::new("spjalla.camera.runs", None);
+        let queue = DispatchQueue::new("spjallapp.camera.runs", None);
         let camera = Arc::new(Mutex::new(Some((camera, capture))));
         Self { queue, camera, wanted, goes_on: Wanted::default() }
     }

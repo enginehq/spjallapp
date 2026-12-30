@@ -12,11 +12,11 @@ rune::android_main!(start);
 fn start() {
     // What tests say with `am start --esa args one,two`, here one to a line: see
     // kotlin/MainActivity.kt.
-    let args = std::env::var("SPJALLA_ARGS").unwrap_or_default();
+    let args = std::env::var("SPJALLAPP_ARGS").unwrap_or_default();
     rune::tooling::set_extra_args(args.lines().map(String::from).collect());
     // Nothing may be asked of a server before this works: that would end the app without a word.
     if let Err(error) = trust() {
-        return spjalla_app::sorry(&error.context("Android does not say which servers to trust"));
+        return spjallapp::sorry(&error.context("Android does not say which servers to trust"));
     }
     // Each on its own: a phone that cannot make calls can still write.
     for (what, done) in [("calls", calls()), ("the notices' icon", icon())] {
@@ -24,7 +24,7 @@ fn start() {
             eprintln!("Android's part of {what}: {error:#}");
         }
     }
-    spjalla_app::main();
+    spjallapp::main();
 }
 
 /// Asks Java something. What it throws is taken away again: the next question would end the app.
@@ -51,7 +51,7 @@ fn trust() -> Result<()> {
 fn calls() -> Result<()> {
     let (vm, context) = java_vm().zip(application_context()).context("no app")?;
     // SAFETY: as above.
-    unsafe { spjalla_meet::call::android::begin(vm.as_ptr(), context.as_ptr()) }
+    unsafe { spjallapp_meet::call::android::begin(vm.as_ptr(), context.as_ptr()) }
 }
 
 fn icon() -> Result<()> {
@@ -68,7 +68,7 @@ pub unsafe extern "system" fn Java_app_spjall_MainActivity_bye(
     _: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) {
-    spjalla_app::bye();
+    spjallapp::bye();
 }
 
 /// Notices have the bubble alone beside them: Android makes everything of an icon that is not

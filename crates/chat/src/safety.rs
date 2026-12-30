@@ -25,7 +25,7 @@ use matrix_sdk_base::crypto::secret_storage::SecretStorageKey;
 use matrix_sdk_base::crypto::store::CryptoStore;
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use serde::{Deserialize, Serialize};
-use spjalla_model::{Backup, CheckStep, Checking, Device, Person, PersonId};
+use spjallapp_model::{Backup, CheckStep, Checking, Device, Person, PersonId};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,7 +70,7 @@ impl Check {
 }
 
 /// Where the recovery key is until somebody has written it down.
-const NEW_KEY: &str = "spjalla.recovery-key";
+const NEW_KEY: &str = "spjallapp.recovery-key";
 
 /// Only pictures: there is no camera in the chat to scan a code with.
 const HOW: [VerificationMethod; 1] = [VerificationMethod::SasV1];
@@ -158,7 +158,7 @@ async fn watch_backup(house: Arc<House>) {
 struct Fetched(BTreeSet<OwnedRoomId>);
 
 impl Fetched {
-    const NAME: &str = "spjalla.fetched";
+    const NAME: &str = "spjallapp.fetched";
 
     /// Nothing when there is nothing to fetch.
     async fn read(house: &House) -> Result<Option<Self>> {

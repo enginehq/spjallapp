@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use spjalla_meet::call::{Call, Seat, VideoKind, now_us};
-use spjalla_meet::link::*;
-use spjalla_meet::*;
-use spjalla_model::Ask;
+use spjallapp_meet::call::{Call, Seat, VideoKind, now_us};
+use spjallapp_meet::link::*;
+use spjallapp_meet::*;
+use spjallapp_model::Ask;
 use together::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -61,20 +61,20 @@ async fn ring_answer_talk_and_hang_up() {
     }
 }
 
-/// Not in `spjalla-call`: only together with Matrix are there two libraries that encrypt. All other
+/// Not in `spjallapp-call`: only together with Matrix are there two libraries that encrypt. All other
 /// tests are without encryption on the way to the server, so this would not show in them.
 #[tokio::test]
 async fn an_encrypted_way_to_the_server_does_not_panic() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("wss://{}", listener.local_addr().unwrap());
     let hangs_up = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
-    let seat = Seat { url, token: "none".into(), keys: spjalla_meet::call::Keys::new() };
+    let seat = Seat { url, token: "none".into(), keys: spjallapp_meet::call::Keys::new() };
     assert!(Call::sit(seat).await.is_err());
     hangs_up.abort();
 }
 
 /// Whether calls work on a server that is up, with real addresses, certificates and firewalls:
-///   REAL_SERVER=chat.example.org REAL_INVITE=... cargo test -p spjalla-meet --test calls -- \
+///   REAL_SERVER=chat.example.org REAL_INVITE=... cargo test -p spjallapp-meet --test calls -- \
 ///     --ignored --nocapture on_a_real_server
 /// It makes two accounts there, `try-…-a` and `try-…-b`, which stay until you remove them.
 #[ignore = "needs a server, and leaves accounts on it"]

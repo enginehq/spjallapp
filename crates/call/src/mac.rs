@@ -463,7 +463,7 @@ fn start(
 ) -> Result<(ScreenCapture, Ended)> {
     wanted.check()?;
     let (tell, ended) = Tell::new();
-    let queue = DispatchQueue::new("spjalla.screen", None);
+    let queue = DispatchQueue::new("spjallapp.screen", None);
     let is = Mutex::new(Sizes { now: size, newest: size, soon: false });
     let output = Screen::new(Seeing {
         sender: Sender::new(feed, preview, None),

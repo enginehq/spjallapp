@@ -1,19 +1,16 @@
 [package]
-name = "spjalla"
+name = "spjallapp"
 description = "Spjallapp: private chats and calls in one app."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
-[lib]
-name = "spjalla_app"
-
 [dependencies]
-spjalla-chat.workspace = true
-spjalla-meet.workspace = true
-spjalla-model.workspace = true
-spjalla-ui = { path = "../ui" }
+spjallapp-chat.workspace = true
+spjallapp-meet.workspace = true
+spjallapp-model.workspace = true
+spjallapp-ui = { path = "../ui" }
 anyhow.workspace = true
 clap.workspace = true
 dirs = "6"

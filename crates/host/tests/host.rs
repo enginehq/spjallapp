@@ -9,7 +9,7 @@ use axum::extract::Request;
 use axum::http::HeaderMap;
 use axum::routing::any;
 use rcgen::{CertificateParams, KeyPair};
-use spjalla_host::{Authority, Host, Settings, healthy};
+use spjallapp_host::{Authority, Host, Settings, healthy};
 use tempfile::TempDir;
 
 const DOMAIN: &str = "chat.example.com";
@@ -228,11 +228,11 @@ async fn strangers_hear_nothing() {
 }
 
 /// With Pebble, which Let's Encrypt makes for tests:
-/// `go install github.com/letsencrypt/pebble/v2/cmd/...@latest`, and `SPJALLA_PEBBLE` is the folder
+/// `go install github.com/letsencrypt/pebble/v2/cmd/...@latest`, and `SPJALLAPP_PEBBLE` is the folder
 /// with both programs in it.
 #[tokio::test(flavor = "multi_thread")]
 async fn it_gets_its_certificate_by_itself() {
-    let Some(programs) = std::env::var_os("SPJALLA_PEBBLE") else {
+    let Some(programs) = std::env::var_os("SPJALLAPP_PEBBLE") else {
         eprintln!("skipped: there is no Pebble");
         return;
     };

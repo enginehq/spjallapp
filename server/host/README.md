@@ -1,7 +1,7 @@
 # Your own Spjallapp server
 
 One Linux server for a family or a small team: chats, files and calls. It runs two programs in
-Docker: Tuwunel (accounts and chats), and `spjalla-host` (the way in from the web with its
+Docker: Tuwunel (accounts and chats), and `spjallapp-host` (the way in from the web with its
 certificate, calls, and links to calls for people without an account).
 
 ## What you need
@@ -72,7 +72,7 @@ lasts a day, and its maker can end it before that: then everybody is out. It ope
   call on the way and gets hold of the link later can open the recording.
 
 How many people fit in such a call, how long links may last and how many one person can have is in
-`templates/spjalla.toml`. All links end at once with:
+`templates/spjallapp.toml`. All links end at once with:
 
     sudo docker compose stop web
     sudo rm data/web/links.toml
@@ -118,7 +118,7 @@ somewhere safe, and not only on this server. Delete old ones yourself.
 
 On a new server, first point the DNS record at it. Put this folder there. In it:
 
-    sudo tar xzf spjalla-2027-01-31-030000.tar.gz
+    sudo tar xzf spjallapp-2027-01-31-030000.tar.gz
     sudo ./setup.sh chat.example.com 203.0.113.7
     sudo ./admin.sh "users clear-one-time-keys"
     sudo docker compose up -d --force-recreate
@@ -205,7 +205,7 @@ ours does. The program gets 1 GB of memory at most (`mem_limit` in `compose.yaml
 if somebody finds a way to keep it busy.
 
 With many people in calls, let Linux keep more of what arrives while the program is busy:
-`echo net.core.rmem_max=8388608 | sudo tee /etc/sysctl.d/60-spjalla.conf`, then `sudo sysctl --system`
+`echo net.core.rmem_max=8388608 | sudo tee /etc/sysctl.d/60-spjallapp.conf`, then `sudo sysctl --system`
 and `sudo docker compose restart web`.
 
 ## Another port

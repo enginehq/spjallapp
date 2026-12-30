@@ -14,7 +14,7 @@ use matrix_sdk_ui::timeline::{
     TimelineEventShieldStateCode as Shield, TimelineItem, TimelineItemContent, TimelineItemKind,
     VirtualTimelineItem,
 };
-use spjalla_model::{
+use spjallapp_model::{
     Body, File, LineId, Message, Millis, Person, Quote, Reaction, Row, Sent, What,
 };
 use std::collections::HashMap;

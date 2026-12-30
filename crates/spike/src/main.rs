@@ -1,6 +1,6 @@
 //! Phase 0: a Rune window with an end-to-end encrypted call in it.
 //!
-//! Start `spjalla-relay server/this-machine.toml`, run this twice, and give the second
+//! Start `spjallapp-relay server/this-machine.toml`, run this twice, and give the second
 //! one what "Copy invite" of the first one copied.
 
 mod backend;
@@ -11,7 +11,7 @@ use clap::Parser;
 use rune::{AppSpec, Titlebar, WindowOptions};
 
 #[derive(Parser, Clone, Debug)]
-#[command(name = "spjalla-spike")]
+#[command(name = "spjallapp-spike")]
 pub struct Args {
     #[arg(long, default_value = "ws://127.0.0.1:7880")]
     pub url: String,
@@ -55,7 +55,7 @@ fn main() {
     )
     .init();
     let ours =
-        std::iter::once("spjalla-spike").chain(rune::extra_args().iter().map(String::as_str));
+        std::iter::once("spjallapp-spike").chain(rune::extra_args().iter().map(String::as_str));
     let args = Args::parse_from(ours);
     if let Some(folder) = &args.camera_test {
         if let Err(e) = camera_test::run(folder) {

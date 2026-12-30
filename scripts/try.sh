@@ -6,12 +6,12 @@ cd "$(dirname "$0")/.."
 [ -x out/server/tuwunel ] || scripts/get-server.sh
 app=$(scripts/app-mac.sh)
 app=$(echo "$app" | tail -1)
-cargo build --release -p spjalla-servers
+cargo build --release -p spjallapp-servers
 # The page for calls by link, for whoever has Node.
 [ -d web/dist ] || ! command -v npm >/dev/null || (cd web && npm ci && npm run build) >/dev/null
 home=$(mktemp -d)
 mkfifo "$home/stop"
-target/release/spjalla-servers <"$home/stop" >"$home/servers.txt" &
+target/release/spjallapp-servers <"$home/stop" >"$home/servers.txt" &
 exec 3>"$home/stop"
 trap 'exec 3>&-; wait; rm -rf "$home"' EXIT
 trap 'exit 1' INT TERM

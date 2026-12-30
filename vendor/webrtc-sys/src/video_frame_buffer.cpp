@@ -24,7 +24,7 @@ namespace livekit_ffi {
 VideoFrameBuffer::VideoFrameBuffer(
     webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer)
     : buffer_(std::move(buffer)) {
-  // Spjalla: the list of kinds in Rust has no name for these two, and somebody
+  // Spjallapp: the list of kinds in Rust has no name for these two, and somebody
   // else in the call can choose to send them (as 10-bit VP9).
   using Type = webrtc::VideoFrameBuffer::Type;
   if (buffer_->type() == Type::kI210 || buffer_->type() == Type::kI410) {
@@ -33,7 +33,7 @@ VideoFrameBuffer::VideoFrameBuffer(
 }
 
 VideoFrameBufferType VideoFrameBuffer::buffer_type() const {
-  // Spjalla: WebRTC has those two between I010 and NV12, so the numbers of the
+  // Spjallapp: WebRTC has those two between I010 and NV12, so the numbers of the
   // two lists differ, and an NV12 picture ended the app.
   if (buffer_->type() == webrtc::VideoFrameBuffer::Type::kNV12) {
     return VideoFrameBufferType::NV12;

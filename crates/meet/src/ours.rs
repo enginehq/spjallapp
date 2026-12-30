@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use futures_util::FutureExt;
 use livekit::prelude::{LocalTrack, TrackSource};
-use spjalla_call::{Call, NothingChosen, Profile, Sent, Track, VideoKind, Wanted};
+use spjallapp_call::{Call, NothingChosen, Profile, Sent, Track, VideoKind, Wanted};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::Instant;

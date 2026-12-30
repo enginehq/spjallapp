@@ -1,6 +1,6 @@
 [package]
-name = "spjalla-ui"
-description = "The chat windows: draws a spjalla-model View and hands back Asks."
+name = "spjallapp-ui"
+description = "The chat windows: draws a spjallapp-model View and hands back Asks."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,7 +11,7 @@ license.workspace = true
 tooling = ["rune/tooling"]
 
 [dependencies]
-spjalla-model = { path = "../model" }
+spjallapp-model = { path = "../model" }
 rune.workspace = true
 # The same rev as `rune` in the workspace: two revs would be two copies of it.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4", default-features = false, features = ["markdown", "menu"] }

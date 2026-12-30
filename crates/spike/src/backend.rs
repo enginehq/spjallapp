@@ -12,11 +12,11 @@ use livekit::webrtc::prelude::*;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Transfer, macos::PixelBuffer};
 use rune::{NativeSurface, Waker};
-use spjalla_call::mac::{
+use spjallapp_call::mac::{
     Camera, CameraCapture, CameraOptions, Display, Picture, PicturePool, Preview, ScreenCapture,
 };
-use spjalla_call::test_screen::Screen;
-use spjalla_call::{Call, CallEvent, Join, Profile, RemoteVideo, VideoFeed, VideoKind};
+use spjallapp_call::test_screen::Screen;
+use spjallapp_call::{Call, CallEvent, Join, Profile, RemoteVideo, VideoFeed, VideoKind};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::Args;
@@ -119,7 +119,7 @@ impl Figures {
         {
             self.waiting.pop_front();
             if at == id {
-                let late = spjalla_call::now_us().saturating_sub(captured_us) as f64 / 1000.0;
+                let late = spjallapp_call::now_us().saturating_sub(captured_us) as f64 / 1000.0;
                 self.drawn.push_back((Instant::now(), late));
             }
         }
@@ -191,7 +191,7 @@ impl Tile {
     fn preview(&self) -> Preview {
         let (tile, next) = (self.clone(), std::sync::atomic::AtomicU64::new(1));
         Arc::new(move |picture| {
-            tile.show(picture, next.fetch_add(1, Ordering::Relaxed), spjalla_call::now_us());
+            tile.show(picture, next.fetch_add(1, Ordering::Relaxed), spjallapp_call::now_us());
         })
     }
 }
@@ -256,7 +256,8 @@ async fn run(
     livekit::webrtc::enable_zero_playout_delay()?;
     // Before joining, so that the others are heard: this is the speaker as well.
     let audio = PlatformAudio::new().context("the sound devices")?;
-    let token = spjalla_relay::permission(&args.api_key, &args.api_secret, &args.room, &args.name)?;
+    let token =
+        spjallapp_relay::permission(&args.api_key, &args.api_secret, &args.room, &args.name)?;
     let (call, mut events) = Call::join(Join { url: args.url.clone(), token, key }).await?;
     shared.change(|s| s.status = Status::In);
 
@@ -373,8 +374,8 @@ impl Me {
                 let pool = PicturePool::new(1920, 1080).expect("a pool of pictures");
                 screen.play(60, &on, |id, luma, chroma| {
                     let picture = pool.picture(luma, chroma).expect("a picture");
-                    to.push(picture.to_native(), spjalla_call::now_us());
-                    mine.show(&picture, id.into(), spjalla_call::now_us());
+                    to.push(picture.to_native(), spjallapp_call::now_us());
+                    mine.show(&picture, id.into(), spjallapp_call::now_us());
                 });
             });
             (feed, Capture::MadeUp(running))
@@ -475,7 +476,7 @@ async fn watch(video: RemoteVideo, tile: Tile, shared: Shared) {
             .frame_metadata
             .as_ref()
             .and_then(|m| m.user_timestamp)
-            .unwrap_or_else(spjalla_call::now_us);
+            .unwrap_or_else(spjallapp_call::now_us);
         if let Some(picture) = frame.buffer.as_native().and_then(Picture::of) {
             tile.show(&picture, count, captured);
             continue;

@@ -11,7 +11,7 @@ use rune::{
     ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker, WindowHandle,
 };
 use rune_kit::{ImageZoom, KitTheme, SelectState};
-use spjalla_model::*;
+use spjallapp_model::*;
 
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::full::{Around, Full, Out};

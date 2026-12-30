@@ -36,7 +36,7 @@ object Camera {
         val back: Boolean,
     )
 
-    private val handler = Handler(HandlerThread("spjalla camera").also { it.start() }.looper)
+    private val handler = Handler(HandlerThread("spjallapp camera").also { it.start() }.looper)
 
     // Of that thread. Android lets nobody film from behind another app, so a camera that is wanted
     // is closed meanwhile.

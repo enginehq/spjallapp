@@ -2,7 +2,7 @@
 
 mod together;
 
-use spjalla_model::*;
+use spjallapp_model::*;
 use together::{Device, said, servers};
 
 async fn finds(device: &Device, words: &str, count: usize) -> Vec<Hit> {
@@ -111,7 +111,7 @@ async fn a_new_device_finds_what_was_said_before_it() {
 
     let new = Device::sign_in("bjorn", &servers).await;
     new.until("a new device", |view| {
-        (view.safety.device == spjalla_model::Device::Unconfirmed).then_some(())
+        (view.safety.device == spjallapp_model::Device::Unconfirmed).then_some(())
     })
     .await;
     // Whoever types the key takes their time, and until then every message is locked.

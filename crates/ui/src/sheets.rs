@@ -7,7 +7,7 @@ use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, tex
 use rune_kit::{
     Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextInput,
 };
-use spjalla_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
+use spjallapp_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
 
 use crate::call::{self, CallAsk, DeviceKind, MyLink};
 use crate::panel::Panel;

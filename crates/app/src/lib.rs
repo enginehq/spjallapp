@@ -29,11 +29,11 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use rune::{AppHandle, WindowOptions};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-use spjalla_chat::Keychain as SystemStore;
-use spjalla_chat::{Chat, InFile, Language, Options, Secrets};
-use spjalla_meet::{CallAsk, Meet};
-use spjalla_model::{Ask, ChatId, NewAccount, Stage};
-use spjalla_ui::{Lang, Window, call as ui};
+use spjallapp_chat::Keychain as SystemStore;
+use spjallapp_chat::{Chat, InFile, Language, Options, Secrets};
+use spjallapp_meet::{CallAsk, Meet};
+use spjallapp_model::{Ask, ChatId, NewAccount, Stage};
+use spjallapp_ui::{Lang, Window, call as ui};
 use tokio::sync::Notify;
 
 use allowed::Allowed;
@@ -54,7 +54,7 @@ const ID: &str = "app.spjall";
 #[command(name = "spjallapp")]
 struct Args {
     /// The server that the sign-in screen suggests.
-    #[arg(long, default_value = option_env!("SPJALLA_SERVER").unwrap_or_default())]
+    #[arg(long, default_value = option_env!("SPJALLAPP_SERVER").unwrap_or_default())]
     server: String,
     /// Keeps this account apart from the others on this computer.
     #[arg(long, default_value = "main", value_parser = account)]
@@ -67,7 +67,7 @@ struct Args {
     #[arg(long)]
     key_in_file: bool,
     /// For trying it on one machine only: signs up with this name and a password that everybody
-    /// knows, on a server of `spjalla-servers`. Also does what --account and --key-in-file do.
+    /// knows, on a server of `spjallapp-servers`. Also does what --account and --key-in-file do.
     #[arg(long, value_name = "NAME", value_parser = account, conflicts_with = "account")]
     try_as: Option<String>,
     /// "is" or "en", instead of the system's language.
@@ -179,15 +179,15 @@ fn run(mut args: Args) -> Result<()> {
         },
     ));
 
-    let media: Arc<dyn spjalla_meet::Media> = if args.made_up {
-        Arc::new(spjalla_meet::MadeUp::default())
+    let media: Arc<dyn spjallapp_meet::Media> = if args.made_up {
+        Arc::new(spjallapp_meet::MadeUp::default())
     } else {
-        Arc::new(spjalla_meet::Devices::default())
+        Arc::new(spjallapp_meet::Devices::default())
     };
     let meet = Arc::new(Meet::start(
         runtime.handle(),
         chat.client(),
-        spjalla_meet::Options::new(media.clone(), {
+        spjallapp_meet::Options::new(media.clone(), {
             let changed = changed.clone();
             move || changed.notify_one()
         }),
@@ -298,12 +298,12 @@ fn run(mut args: Args) -> Result<()> {
     };
     // Headphones came or went.
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    spjalla_meet::call::phone::when_moved({
+    spjallapp_meet::call::phone::when_moved({
         let devices = devices.clone();
         move || devices.find()
     });
     let focused = Arc::new(AtomicBool::new(false));
-    let app = spjalla_ui::app(window)
+    let app = spjallapp_ui::app(window)
         .app_id(&id)
         // It goes on without its window, but nobody is to be heard and seen without knowing.
         .on_close(|window, _| window.ask_call(ui::CallAsk::Leave))
