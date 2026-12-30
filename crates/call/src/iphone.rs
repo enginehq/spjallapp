@@ -206,6 +206,43 @@ pub fn go(way: &str) {
     }
 }
 
+/// Says who turns the sound of calls on: the phone, as for a call on its own screen for them, or
+/// WebRTC as soon as it needs it. With the phone it has to be what a call needs before that, and until
+/// [`sound_is_on`] there is none.
+pub fn sound_by_phone(yes: bool) {
+    let done = || -> Result<()> {
+        if yes {
+            sound_is(BOTH_WAYS, SPEAKER | WIRELESS)?;
+        }
+        // SAFETY: WebRTC's own class and properties as its header has them.
+        unsafe {
+            let session: Retained<AnyObject> =
+                msg_send![class(c"RTCAudioSession")?, sharedInstance];
+            let () = msg_send![&*session, setIsAudioEnabled: false];
+            let () = msg_send![&*session, setUseManualAudio: yes];
+        }
+        Ok(())
+    };
+    if let Err(error) = done() {
+        log::warn!("the sound of a call: {error:#}");
+    }
+}
+
+/// The phone has turned the sound of calls on or off. `session` is what it says that of.
+pub fn sound_is_on(session: &AnyObject, on: bool) {
+    let Ok(class) = class(c"RTCAudioSession") else { return };
+    // SAFETY: WebRTC's own class and methods as its header has them, with what CallKit gave us.
+    unsafe {
+        let ours: Retained<AnyObject> = msg_send![class, sharedInstance];
+        if on {
+            let () = msg_send![&*ours, audioSessionDidActivate: session];
+        } else {
+            let () = msg_send![&*ours, audioSessionDidDeactivate: session];
+        }
+        let () = msg_send![&*ours, setIsAudioEnabled: on];
+    }
+}
+
 /// Whether the call may play and record now. During a phone call WebRTC itself stops both.
 pub fn is_ours() -> bool {
     true

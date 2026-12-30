@@ -111,6 +111,18 @@ if [ "$port" = 443 ]; then web=$domain elsewhere=false; else web=$domain:$port e
 chmod 600 .env.new
 mv .env.new .env
 
+# For waking iPhones, see README.md.
+apple=$(value APPLE_KEY_ID) team=$(value APPLE_TEAM) app=$(value APPLE_APP)
+if [ -n "$apple" ]; then
+    for name in "$apple" "$team"; do
+        echo "$name" | LC_ALL=C grep -Eqx '[A-Z0-9]{10}' ||
+            stop "APPLE_KEY_ID and APPLE_TEAM in .env have to be ten letters and digits each"
+    done
+    [ -n "$app" ] || app=app.spjall
+    echo "$app" | LC_ALL=C grep -Eqx '[A-Za-z0-9.-]+' || stop "APPLE_APP in .env is no app"
+    [ -s data/web/apple.p8 ] || stop "data/web/apple.p8 is missing. It belongs to APPLE_KEY_ID in .env"
+fi
+
 mkdir -p settings data/chat data/web
 for name in tuwunel.toml spjallapp.toml; do
     # Not as arguments: everybody on the machine can see those.
@@ -125,6 +137,16 @@ s|@INVITE_CODE@|$(value INVITE_CODE)|g
 s|@CALL_KEY@|$(value CALL_KEY)|g
 s|@CALL_SECRET@|$(value CALL_SECRET)|g
 EOF
+    if [ "$name" = spjallapp.toml ] && [ -n "$apple" ]; then
+        cat >>"settings/$name.new" <<EOF
+
+[apple]
+key = "/var/lib/spjallapp/apple.p8"
+key_id = "$apple"
+team = "$team"
+app = "$app"
+EOF
+    fi
     mv "settings/$name.new" "settings/$name"
 done
 if [ "$(id -u)" = 0 ]; then

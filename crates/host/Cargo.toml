@@ -10,12 +10,16 @@ license.workspace = true
 # aws-lc, which rustls encrypts with.
 [dependencies]
 spjallapp-guests.workspace = true
+spjallapp-push.workspace = true
 spjallapp-relay.workspace = true
 anyhow.workspace = true
+aws-lc-rs = { version = "1", default-features = false }
 axum = { version = "0.8", default-features = false }
+base64 = "0.22"
 env_logger.workspace = true
+futures-util.workspace = true
 hyper = { version = "1", features = ["http1", "http2", "server"] }
-hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "aws-lc-rs", "tls12", "webpki-tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "aws-lc-rs", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
 instant-acme = { version = "0.8", default-features = false, features = ["hyper-rustls", "aws-lc-rs"] }
 log.workspace = true
@@ -31,8 +35,7 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 x509-cert = { version = "0.3", default-features = false, features = ["pem", "std"] }
 
 [dev-dependencies]
-futures-util.workspace = true
 spjallapp-call.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "rustls"] }
 tempfile = "3"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }

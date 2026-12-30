@@ -6431,8 +6431,10 @@ name = "spjallapp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "block2",
  "clap",
  "dirs",
+ "dispatch2",
  "env_logger",
  "futures-util",
  "log",
@@ -6446,6 +6448,7 @@ dependencies = [
  "spjallapp-chat",
  "spjallapp-meet",
  "spjallapp-model",
+ "spjallapp-push",
  "spjallapp-ui",
  "tempfile",
  "tokio",
@@ -6534,6 +6537,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "spjallapp-model",
+ "spjallapp-push",
  "spjallapp-servers",
  "tempfile",
  "tokio",
@@ -6565,7 +6569,9 @@ name = "spjallapp-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
+ "base64 0.22.1",
  "env_logger",
  "futures-util",
  "hyper",
@@ -6581,6 +6587,7 @@ dependencies = [
  "socket2",
  "spjallapp-call",
  "spjallapp-guests",
+ "spjallapp-push",
  "spjallapp-relay",
  "tempfile",
  "tokio",
@@ -6596,6 +6603,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "env_logger",
  "futures-util",
@@ -6616,6 +6624,7 @@ dependencies = [
  "spjallapp-chat",
  "spjallapp-meet",
  "spjallapp-model",
+ "spjallapp-push",
  "spjallapp-servers",
  "tempfile",
  "tokio",
@@ -6626,6 +6635,18 @@ dependencies = [
 [[package]]
 name = "spjallapp-model"
 version = "0.1.0"
+
+[[package]]
+name = "spjallapp-push"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "spjallapp-relay"

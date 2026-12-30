@@ -3,6 +3,7 @@
 //!
 //! What comes to port 443 goes here:
 //! - `/_matrix/…` and `/.well-known/matrix/…` to the chat server, which is another program
+//! - `/_matrix/push/v1/notify` is where that brings what phones are to be woken for
 //! - `/calls/…` to the call server, and voice and video as well
 //! - `/call/…` to calls by link, and the page for them
 //! - nothing else anywhere
@@ -14,6 +15,7 @@ mod door;
 mod patient;
 mod places;
 mod proxy;
+mod push;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -27,6 +29,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
 pub use certificate::Authority;
+pub use push::Apple;
 
 /// The file for it is made from `server/host/templates/spjallapp.toml`.
 #[derive(Clone, Deserialize)]
@@ -59,6 +62,9 @@ pub struct Settings {
     /// Who gives out certificates.
     #[serde(default)]
     pub certificates: Authority,
+    /// How phones are woken. Left out, they hear of nothing while the app is closed.
+    #[serde(default)]
+    pub apple: Option<Apple>,
 }
 
 fn https() -> u16 {
@@ -146,6 +152,7 @@ impl Host {
             chat: chat.parse().with_context(|| format!("{chat:?} is no address"))?,
             links: format!("http://{}", guests.address).parse()?,
             calls: relay.router(),
+            push: settings.apple.clone().map(push::Push::new).transpose()?,
         };
         let house = Arc::new(door::House::new(relay, proxy::Proxy::new(ways)?, certificate)?);
         for door in doors {

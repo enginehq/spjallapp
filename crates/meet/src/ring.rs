@@ -5,10 +5,13 @@
 
 use matrix_rtc_core::wire_event_type;
 use matrix_sdk::Room;
+use matrix_sdk::ruma::TransactionId;
+use matrix_sdk::ruma::api::client::message::send_message_event;
 use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::serde::Raw;
 use serde_json::{Value, json};
 use spjallapp_model::Millis;
+use spjallapp_push::RING;
 use std::time::Duration;
 
 use crate::work::SLOT;
@@ -195,6 +198,30 @@ pub async fn decline(room: Room, call: Call) {
             room.send_raw(decline_type(), &content).with_sticky_duration(lasts).await
         {
             log::warn!("declining: {error}");
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(5));
+        }
+    };
+    let _ = tokio::time::timeout(lasts, sent).await;
+}
+
+/// Has the server wake the phones of the others: see [`RING`]. It is tried for as long as it matters.
+pub async fn wake(room: Room, ring: spjallapp_push::Ring) {
+    let lasts = Duration::from_millis(ring.until.saturating_sub(crate::work::now()));
+    let sent = async {
+        let mut pause = Duration::from_millis(250);
+        loop {
+            let content = Raw::new(&ring).map(Raw::cast_unchecked);
+            let Ok(content) = content else { return };
+            // Not through the room, which would encrypt it.
+            let ask = send_message_event::v3::Request::new_raw(
+                room.room_id().to_owned(),
+                TransactionId::new(),
+                RING.into(),
+                content,
+            );
+            let Err(error) = room.client().send(ask).await else { return };
+            log::warn!("waking the others: {error}");
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(Duration::from_secs(5));
         }

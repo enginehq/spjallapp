@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use axum::http::uri::PathAndQuery;
-use axum::http::{Request, StatusCode, Uri, Version};
+use axum::http::{Method, Request, StatusCode, Uri, Version};
 use axum::response::{IntoResponse, Response};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -18,6 +18,7 @@ use tower::ServiceExt;
 
 use crate::patient::Sent;
 use crate::places::Places;
+use crate::push::{self, Push};
 
 /// These are about one connection, and there are two of them here.
 const ONE_CONNECTION: [HeaderName; 7] = [
@@ -49,12 +50,17 @@ const WAITS: Duration = Duration::from_secs(5 * 60);
 /// Of the chat server, what is only for other chat servers. It has nothing to do with any.
 const FOR_SERVERS: [&str; 2] = ["/_matrix/federation/", "/_matrix/key/"];
 
+/// Where an app says who is to be told of its messages.
+const TELLS: &str = "/pushers/set";
+
 pub struct Ways {
     /// What everybody calls this server.
     pub host: String,
     pub chat: Uri,
     pub links: Uri,
     pub calls: Router,
+    /// Wakes phones, if somebody gave us a key for that.
+    pub push: Option<Push>,
 }
 
 pub struct Proxy {
@@ -99,6 +105,29 @@ impl Proxy {
         }
         if FOR_SERVERS.iter().any(|start| path.starts_with(start)) {
             return StatusCode::NOT_FOUND.into_response();
+        }
+        if path == spjallapp_push::PATH {
+            let (Some(push), Some(_place)) = (&self.ways.push, self.questions.take(from.ip()))
+            else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            return push.answer(request).await;
+        }
+        if path.starts_with("/_matrix/") && path.ends_with(TELLS) {
+            let (parts, body) = request.into_parts();
+            let body = Body::new(Sent::new(body, PATIENCE, None));
+            let Ok(asked) = to_bytes(body, 64 * 1024).await else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            let here = self.ways.push.as_ref();
+            let here = here.map(|_| format!("https://{}{}", self.ways.host, spjallapp_push::PATH));
+            if parts.method == Method::POST && !push::may_go(&asked, here.as_deref()) {
+                let why = r#"{"errcode":"M_FORBIDDEN","error":"This server only tells phones through itself"}"#;
+                let kind = [(header::CONTENT_TYPE, "application/json")];
+                return (StatusCode::FORBIDDEN, kind, why).into_response();
+            }
+            let request = Request::from_parts(parts, Body::from(asked));
+            return self.pass(&self.ways.chat, from, request).await;
         }
         if path.starts_with("/_matrix/") || path.starts_with("/.well-known/matrix/") {
             return self.pass(&self.ways.chat, from, request).await;

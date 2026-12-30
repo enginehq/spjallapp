@@ -162,6 +162,12 @@ impl Notices {
         told
     }
 
+    /// How many chats have something unread.
+    #[cfg(target_os = "ios")]
+    pub fn waiting(&self) -> u32 {
+        self.waiting.unwrap_or(0)
+    }
+
     fn calls(&mut self, told: &mut Told, invited: &[Invited], focused: bool) {
         self.calls.retain(|id, _| {
             let stays = invited.iter().any(|invited| invited.chat == *id);

@@ -34,7 +34,7 @@ use tokio::time::Instant;
 
 use crate::ours::Ours;
 use crate::view::{CallAsk, Current, Link, Somebody, Stage, Video, Why};
-use crate::work::{Rtc, SLOT, is_private};
+use crate::work::{Rtc, SLOT, is_private, now};
 use crate::{Desk, ring, trust};
 
 /// How long the call's server is tried, at the start and when it is lost.
@@ -141,6 +141,11 @@ pub async fn run(
         Ok((call, turn)) => (Arc::new(call), turn),
         Err(why) => return why,
     };
+    if plan.ring {
+        let until = now() + desk.options.ring_for.as_millis() as u64;
+        let ring = spjallapp_push::Ring { rings: plan.private, video: plan.video, until };
+        tokio::spawn(ring::wake(plan.room.clone(), ring));
+    }
     let live = match Live::new(desk.clone(), &mut plan, view, call.clone(), ours).await {
         Ok(live) => live,
         Err(error) => {

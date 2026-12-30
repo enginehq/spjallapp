@@ -56,6 +56,7 @@ async fn a_call_gets_through() {
             directory: "https://127.0.0.1:9/dir".into(),
             ..Authority::default()
         },
+        apple: None,
     };
     let host = Host::start(settings.clone()).await.unwrap();
     call(listen.port(), "udp").await;

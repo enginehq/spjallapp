@@ -9,7 +9,11 @@ mod devices;
 mod iphone;
 mod links;
 mod notices;
+#[cfg(target_os = "ios")]
+mod phone;
 mod ring;
+#[cfg(any(target_os = "ios", test))]
+mod ringing;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod secrets;
 mod tell;
@@ -135,6 +139,8 @@ fn run(mut args: Args) -> Result<()> {
     let choice = home.join("devices");
     let welcome = home.join("welcome");
 
+    #[cfg(target_os = "ios")]
+    let name = args.account.clone();
     let secrets: Arc<dyn Secrets> = if args.key_in_file {
         Arc::new(InFile(home.join("session")))
     } else {
@@ -352,6 +358,21 @@ fn run(mut args: Args) -> Result<()> {
             handle.open();
         }
     });
+    // Before the app runs: Apple may have started it for a call.
+    #[cfg(target_os = "ios")]
+    let (app, phone) = {
+        let phone = phone::start(&name, chat.clone(), by_link.clone(), {
+            let changed = changed.clone();
+            Arc::new(move || changed.notify_one())
+        });
+        let app = app
+            .on_remote_notification_token(move |_, address, _| match address {
+                Ok(address) => phone.notices_at(&address),
+                Err(error) => log::warn!("Apple does not know this phone: {error}"),
+            })
+            .on_ready(|_| rune::ios::register_remote_notifications());
+        (app, phone)
+    };
     let calls = Calls::new(
         meet.clone(),
         chat.clone(),
@@ -380,6 +401,8 @@ fn run(mut args: Args) -> Result<()> {
         read,
         tell,
         heard: !args.made_up,
+        #[cfg(target_os = "ios")]
+        phone,
     }));
     app.run();
     // A server that does not answer must not keep the app from closing.
@@ -511,6 +534,8 @@ struct PassOn {
     tell: Tell,
     /// Whether calls ring aloud.
     heard: bool,
+    #[cfg(target_os = "ios")]
+    phone: &'static phone::Phone,
 }
 
 /// Shows the window what is new, and the system what is worth a notice.
@@ -518,26 +543,59 @@ async fn pass_on(mut on: PassOn) {
     let mut notices = Notices::default();
     let mut tone = Tone::Quiet;
     let mut ring = Ring::default();
+    // Only the newest: an iPhone's app can be in a call for hours before anybody opens it, and the
+    // window looks at nothing until then.
+    let newest = Arc::new(Mutex::new(None));
+    #[cfg(target_os = "ios")]
+    let mut looked = false;
     loop {
+        #[cfg(target_os = "ios")]
+        if on.phone.waits() {
+            let _ = tokio::time::timeout(Duration::from_secs(1), on.changed.notified()).await;
+        } else {
+            on.changed.notified().await;
+        }
+        #[cfg(not(target_os = "ios"))]
         on.changed.notified().await;
         let mut view = on.chat.view();
-        let look = on.calls.look(&mut view);
+        #[allow(unused_mut)]
+        let mut look = on.calls.look(&mut view);
+        #[cfg(target_os = "ios")]
+        on.phone.look(&mut look);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
         let focused = on.focused.load(Ordering::Relaxed);
         let read = on.read.lock().unwrap().clone();
         let read = read.as_ref();
-        let told = notices.look(&view, &look.invited, focused, read, now);
-        let calls = look.window;
-        on.handle.update(move |window, tx| {
-            // An iPhone's screen would go dark while somebody looks at the others in a call.
-            if cfg!(target_os = "ios") {
-                tx.set_keep_awake(calls.current.is_some());
+        #[allow(unused_mut)]
+        let mut told = notices.look(&view, &look.invited, focused, read, now);
+        // Then Apple tells of it, whether the app runs or not.
+        #[cfg(target_os = "ios")]
+        {
+            if !focused && on.chat.is_woken() {
+                told.new.clear();
+                told.waiting = None;
             }
-            window.set_view(view);
-            window.set_calls(calls);
-        });
+            if focused && !std::mem::replace(&mut looked, focused) || !told.read.is_empty() {
+                let chats = view.chats.iter();
+                phone::read(chats.filter(|chat| chat.unread == 0).map(|chat| &chat.id));
+                told.waiting = told.waiting.or(Some(notices.waiting()));
+            }
+            looked = focused;
+        }
+        if newest.lock().unwrap().replace((view, look.window)).is_none() {
+            let newest = newest.clone();
+            on.handle.update(move |window, tx| {
+                let Some((view, calls)) = newest.lock().unwrap().take() else { return };
+                // An iPhone's screen would go dark while somebody looks at the others in a call.
+                if cfg!(target_os = "ios") {
+                    tx.set_keep_awake(calls.current.is_some());
+                }
+                window.set_view(view);
+                window.set_calls(calls);
+            });
+        }
         if tone != look.tone {
             tone = look.tone;
             if on.heard {

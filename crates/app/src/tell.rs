@@ -22,6 +22,10 @@ pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Te
     }
     let mine = tell.0.clone();
     rune_notify::on_click(move |click| {
+        #[cfg(target_os = "ios")]
+        if let Some(chat) = crate::phone::pressed(&click) {
+            return open(chat);
+        }
         if let Some(name) = click.id.strip_prefix(&*mine) {
             open(About::chat(name));
         }
@@ -31,9 +35,6 @@ pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Te
     // Windows does not list them, but forgets them together.
     #[cfg(windows)]
     rune_notify::remove_group(&tell.group(""));
-    // An iPhone keeps the number as well while the app is closed.
-    #[cfg(target_os = "ios")]
-    rune_notify::set_badge(0);
     let mine = tell.0.clone();
     rune_notify::delivered(move |all| {
         let old = all.iter().map(|one| &*one.id);

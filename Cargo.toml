@@ -18,6 +18,7 @@ spjallapp-meet = { path = "crates/meet" }
 spjallapp-guests = { path = "crates/guests" }
 spjallapp-relay = { path = "crates/relay" }
 spjallapp-wire = { path = "crates/wire" }
+spjallapp-push = { path = "crates/push" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"

@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 spjallapp-model.workspace = true
+spjallapp-push.workspace = true
 matrix-sdk.workspace = true
 matrix-sdk-base.workspace = true
 matrix-sdk-sqlite.workspace = true

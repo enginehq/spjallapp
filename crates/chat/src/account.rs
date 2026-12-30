@@ -6,7 +6,7 @@ use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
 use crate::words;
-use crate::{Desk, files::Files, list, people, safety, search};
+use crate::{Desk, files::Files, list, people, safety, search, woken};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio::runtime::Handle;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinSet;
@@ -69,6 +70,8 @@ pub struct House {
     /// What is kept on this disk.
     pub folder: PathBuf,
     running: std::sync::Mutex<JoinSet<()>>,
+    /// Where it runs, as the system may ask for something from a thread of its own.
+    runtime: Handle,
     /// What is on its way to the line of what is to be sent.
     sending: std::sync::Mutex<JoinSet<()>>,
     /// Ends when what was last written in a chat has got there.
@@ -450,6 +453,7 @@ impl House {
             largest: OnceLock::new(),
             folder,
             running: std::sync::Mutex::default(),
+            runtime: Handle::current(),
             sending: std::sync::Mutex::default(),
             last: std::sync::Mutex::default(),
             sync,
@@ -462,6 +466,7 @@ impl House {
         house.find_unsent().await;
         house.show_me().await?;
         house.run(send_the_rest(house.clone()));
+        house.run(woken::register(house.clone()));
         house.run(watch_line(house.clone()));
         house.run(watch_sending(house.clone()));
         house.run(watch_session(house.clone()));
@@ -480,7 +485,7 @@ impl House {
     pub fn run(&self, work: impl Future<Output = ()> + Send + 'static) {
         let mut running = self.running.lock().unwrap();
         while running.try_join_next().is_some() {}
-        running.spawn(work);
+        running.spawn_on(work, &self.runtime);
     }
 
     pub async fn show_me(&self) -> Result<()> {
@@ -601,6 +606,7 @@ impl House {
 
     async fn stop(&self) {
         self.desk.client.send_replace(None);
+        self.desk.wakes.send_replace(false);
         self.client.send_queue().set_enabled(false).await;
         // No chat that is still being opened comes after this.
         self.went.next();

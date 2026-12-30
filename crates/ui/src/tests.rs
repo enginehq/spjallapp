@@ -633,6 +633,19 @@ fn ringing_does_not_take_the_keyboard() {
     assert_eq!(app.calls.take(), [CallAsk::Leave]);
 }
 
+#[test]
+fn answered_on_the_phones_own_screen_it_is_there_when_the_app_opens() {
+    let bjorn = ChatId::from("!bjorn:example.org");
+    let mut app = App::wide();
+    app.rt.update(|s, _| s.set_calls(in_call(&bjorn)));
+    assert_eq!(app.asked(), [], "on a computer somebody is doing something else");
+    app.rt.update(|s, _| s.set_calls(Default::default()));
+    app.rt.set_touch_controls(true);
+    app.wait(0.4);
+    app.rt.update(|s, _| s.set_calls(in_call(&bjorn)));
+    assert_eq!(app.asked(), [Ask::Open(bjorn)]);
+}
+
 fn in_call(chat: &ChatId) -> crate::call::Calls {
     let current = crate::call::Current {
         chat: chat.clone(),

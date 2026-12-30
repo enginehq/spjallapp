@@ -79,8 +79,8 @@ Each script says at its top what it needs and how to install what it makes. Chat
 with made-up pictures have been tried in both. What only a real phone can show has not been: the
 camera, the microphone, where the sound comes out, and a call while the phone is locked.
 
-A phone does not tell of messages and calls while the app is closed. That needs a service that wakes
-the phone through Apple and Google, which is not made yet.
+An iPhone tells of messages and calls while the app is closed when the server may ask Apple to wake
+it: see "Wake iPhones" in `server/host/README.md`. An Android phone does not yet.
 
 Everybody in a call says what they can decode, and a video is sent
 with the best that all of them have: H.265 while everybody has it, as Macs do. This WebRTC has no

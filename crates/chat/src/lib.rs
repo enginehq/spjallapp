@@ -16,12 +16,15 @@ mod search;
 mod send;
 mod shelf;
 mod unsent;
+mod woken;
 mod words;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use keep::Keychain;
 pub use keep::{InFile, Secrets};
 pub use matrix_sdk;
+pub use spjallapp_push::Key;
+pub use woken::Phone;
 
 use account::House;
 use futures_util::future::BoxFuture;
@@ -60,6 +63,8 @@ impl Chat {
             options,
             house: Mutex::default(),
             before_sign_out: OnceLock::new(),
+            phone: watch::channel(None).0,
+            wakes: watch::channel(false).0,
         });
         let (asks, waiting) = mpsc::unbounded_channel();
         let work = runtime.spawn(work(desk.clone(), waiting));
@@ -103,6 +108,34 @@ impl Chat {
         let _ = self.desk.before_sign_out.set(Box::new(work));
     }
 
+    /// Has the server wake this phone, from now on and whoever signs in.
+    pub fn wake_by(&self, phone: Phone) {
+        self.desk.phone.send_if_modified(|known| {
+            let new = known.as_ref() != Some(&phone);
+            *known = Some(phone);
+            new
+        });
+    }
+
+    /// Whether the server does that. Then the phone tells of what comes while nobody looks, and the
+    /// app need not.
+    pub fn is_woken(&self) -> bool {
+        *self.desk.wakes.borrow()
+    }
+
+    /// Asks the server for news now. An app that slept has a connection that may be dead, and would
+    /// wait a while before it noticed.
+    pub fn hurry(&self) {
+        let house = self.desk.house.lock().unwrap().upgrade();
+        if let Some(house) = house {
+            let sync = house.sync.clone();
+            house.run(async move {
+                sync.stop().await;
+                sync.start().await;
+            });
+        }
+    }
+
     /// The account, for calls; nothing while signed out.
     pub fn client(&self) -> watch::Receiver<Option<Client>> {
         self.desk.client.subscribe()
@@ -125,6 +158,9 @@ struct Desk {
     /// While somebody is signed in.
     house: Mutex<Weak<House>>,
     before_sign_out: OnceLock<Box<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
+    phone: watch::Sender<Option<Phone>>,
+    /// The server wakes it for the account that is signed in.
+    wakes: watch::Sender<bool>,
 }
 
 impl Desk {

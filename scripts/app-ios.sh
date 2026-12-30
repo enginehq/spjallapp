@@ -21,6 +21,17 @@ if [ "$target" = aarch64-apple-ios ] && [ -z "${SPJALLAPP_SIGN:-}" -o -z "${SPJA
   echo "a real phone needs SPJALLAPP_SIGN and SPJALLAPP_PROFILE" >&2
   exit 2
 fi
+if [ "$target" = aarch64-apple-ios ]; then
+  said=$(mktemp)
+  rights=$(mktemp)
+  trap 'rm -f "$said" "$rights"' EXIT
+  security cms -D -i "$SPJALLAPP_PROFILE" -o "$said"
+  of() { plutil -extract "$1" raw -o - "$said"; }
+  # Which of Apple's two servers can wake the app. Only a build for trying things uses the other one.
+  wakes=$(of Entitlements.aps-environment 2>/dev/null) || wakes=
+  unset SPJALLAPP_TRYING
+  if [ "$wakes" = development ]; then export SPJALLAPP_TRYING=1; fi
+fi
 # As MinimumOSVersion below says. The camera is turned upright with something new in it.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # Apart from the builds for this Mac, which would otherwise be thrown away each time.
@@ -40,6 +51,7 @@ if [ "$platform" = iphonesimulator ]; then
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>application-identifier</key><string>SIMULATOR0.$id</string>
+  <key>aps-environment</key><string>development</string>
 </dict></plist>
 EOF
   set -- "$@" -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$rights"
@@ -68,9 +80,11 @@ cat > "$icons/All.xcassets/AppIcon.appiconset/Contents.json" <<'JSON'
 { "images": [{ "filename": "phone.png", "idiom": "universal", "platform": "ios", "size": "1024x1024" }],
   "info": { "author": "xcode", "version": 1 } }
 JSON
-xcrun actool "$icons/All.xcassets" --compile "$app" --platform "$platform" --app-icon AppIcon \
+# With whole paths: a part of the tool stays behind, and looks where whoever used it first was.
+full=$(cd "$icons" && pwd)
+xcrun actool "$full/All.xcassets" --compile "$PWD/$app" --platform "$platform" --app-icon AppIcon \
   --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" --target-device iphone \
-  --target-device ipad --output-partial-info-plist "$icons/icons.plist" > "$icons/told.txt" ||
+  --target-device ipad --output-partial-info-plist "$full/icons.plist" > "$icons/told.txt" ||
   { cat "$icons/told.txt" >&2; exit 1; }
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -136,8 +150,8 @@ cat > "$app/Info.plist" <<PLIST
     <string>UIInterfaceOrientationLandscapeLeft</string>
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
-  <!-- A call goes on when somebody looks at another app. -->
-  <key>UIBackgroundModes</key><array><string>audio</string></array>
+  <!-- A call goes on when somebody looks at another app, and wakes this one. -->
+  <key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>
   <key>NSCameraUsageDescription</key><string>So that the others in the call see you.</string>
   <key>NSMicrophoneUsageDescription</key><string>So that the others in the call hear you.</string>
 </dict></plist>
@@ -172,11 +186,6 @@ plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy" "$app"/*.lproj/* >/d
 
 if [ "$platform" = iphoneos ]; then
   cp "$SPJALLAPP_PROFILE" "$app/embedded.mobileprovision"
-  said=$(mktemp)
-  rights=$(mktemp)
-  trap 'rm -f "$said" "$rights"' EXIT
-  security cms -D -i "$SPJALLAPP_PROFILE" -o "$said"
-  of() { plutil -extract "$1" raw -o - "$said"; }
   whose=$(of ApplicationIdentifierPrefix.0).$id
   team=$(of TeamIdentifier.0)
   # Whether somebody may look into it while it runs: only in one for trying things.
@@ -200,6 +209,11 @@ EOF
   # For TestFlight, which only a profile for the App Store allows.
   if [ "$(of Entitlements.beta-reports-active 2>/dev/null)" = true ]; then
     plutil -insert beta-reports-active -bool true "$rights"
+  fi
+  if [ -n "$wakes" ]; then
+    plutil -insert aps-environment -string "$wakes" "$rights"
+  else
+    echo "the profile is without Push Notifications: calls will not ring while the app is closed" >&2
   fi
   plutil -lint "$rights" >/dev/null
   set -- --sign "$SPJALLAPP_SIGN" --entitlements "$rights"

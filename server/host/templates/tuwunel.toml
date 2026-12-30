@@ -50,6 +50,17 @@ api_secret = "@CALL_SECRET@"
 # The container's address can change. It would remember the old one for three hours.
 passthru_domains = ['^@DOMAIN_PATTERN@\.?$']
 
+[global.network.http]
+# Where it never asks anything of. This is the default without the two ranges that Docker takes its
+# networks from: our other program is there, and wakes phones. That lets nobody else use this: it
+# takes no other address for it from anybody.
+ip_range_denylist = [
+    "127.0.0.0/8", "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "169.254.0.0/16",
+    "192.88.99.0/24", "198.18.0.0/15", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+    "224.0.0.0/4", "::1/128", "::/128", "fe80::/10", "fc00::/7", "2001:db8::/32", "ff00::/8",
+    "fec0::/10",
+]
+
 [global.logging]
 filter = "warn"
 colors = false

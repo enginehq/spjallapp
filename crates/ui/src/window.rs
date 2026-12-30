@@ -477,7 +477,15 @@ impl Window {
         self.calls = calls;
         match (before, self.calls.current.is_some()) {
             // The buttons need to know what there is to choose from.
-            (false, true) if self.touch.get() => self.ask_call(CallAsk::FindDevices),
+            (false, true) if self.touch.get() => {
+                self.ask_call(CallAsk::FindDevices);
+                // It may have been answered on the phone's own screen for calls.
+                let chat = self.calls.current.as_ref().filter(|call| call.link.is_none());
+                let chat = chat.map(|call| call.chat.clone());
+                if let Some(chat) = chat.filter(|chat| self.picked.as_ref() != Some(chat)) {
+                    self.go_to(&chat);
+                }
+            }
             // The next call begins with the camera that looks at whoever holds the phone.
             (true, false) if self.touch.get() => self.use_device(DeviceKind::Camera, ""),
             _ => {}

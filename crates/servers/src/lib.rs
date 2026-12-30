@@ -323,6 +323,10 @@ api_secret = "{CALL_SECRET}"
 [global.rate_limiting.login.address]
 burst_count = 1000
 
+# What is told of messages goes to this machine as well.
+[global.network.http]
+ip_range_denylist = []
+
 [global.logging]
 filter = "warn"
 "#

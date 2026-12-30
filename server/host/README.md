@@ -80,6 +80,25 @@ How many people fit in such a call, how long links may last and how many one per
 
 That ends the calls in chats too; people can start them again.
 
+## Wake iPhones
+
+An iPhone rings for a call and tells of messages while the app is closed only if this server asks
+Apple to wake it. Apple allows that to whoever made the app, with a key from
+https://developer.apple.com/account/resources/authkeys (for "Apple Push Notifications service"). So it
+works with an app that you built and signed yourself, and not with somebody else's. Put the key in
+`data/web/apple.p8` and in `.env`
+
+    APPLE_KEY_ID=the ten letters in the name of the key
+    APPLE_TEAM=the ten letters of your team
+    APPLE_APP=app.spjall
+
+and run `sudo ./setup.sh` and `sudo docker compose up -d --force-recreate`. Without it everything else
+works, and iPhones tell of what is new when the app is opened.
+
+Apple sees that something happened, when, and for which phone. Who it is from, in which chat and what it
+says is encrypted for the phone, or not sent at all. This server learns that a call rings and whether
+it is with video; the call and the messages stay encrypted for it as before.
+
 ## Look after it
 
 `admin.sh` runs a command for the chat server. Chats are away for some seconds each time.
