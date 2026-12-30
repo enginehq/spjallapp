@@ -32,9 +32,9 @@ pub fn view(
     // What was opened from the settings stands over them where they are a page.
     if look.phone
         && (s.over_settings() || s.sheet == Some(Sheet::Settings))
-        && let Stage::Ready { me, server } = &s.view.stage
+        && let Stage::Ready { me, .. } = &s.view.stage
     {
-        settings::view(s, look, me, server, wide, over);
+        settings::view(s, look, me, wide, over);
     }
     // These come by themselves, and what was open is there again after them.
     if let Some(key) = &s.view.safety.new_key {
@@ -60,8 +60,8 @@ pub fn view(
         // It is there already.
         Some(Sheet::Settings) if look.phone => (),
         Some(Sheet::Settings) => {
-            if let Stage::Ready { me, server } = &s.view.stage {
-                settings::view(s, look, me, server, wide, over);
+            if let Stage::Ready { me, .. } = &s.view.stage {
+                settings::view(s, look, me, wide, over);
             }
         }
         Some(Sheet::Welcome) => welcome::view(s, look, wide, over),

@@ -802,6 +802,15 @@ fn a_message_says_whether_it_was_read() {
     let all = ticks(&app);
     assert_eq!(all.last().map(|tick| &**tick), Some("Sent"));
     assert!(all.len() > 2 && all[..all.len() - 1].iter().all(|tick| tick == "Read"), "{all:?}");
+    // It has arrived, and is not read.
+    let mut view = scenes::private();
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    let bjorn = open.members[1].person.clone();
+    if let What::Message(last) = &mut Arc::make_mut(&mut open.lines).last_mut().unwrap().what {
+        Arc::make_mut(last).received = Arc::new(vec![bjorn]);
+    }
+    let all = ticks(&App::new(view, (1080.0, 760.0)));
+    assert_eq!(all.last().map(|tick| &**tick), Some("Received"));
     // In a group it is read when everybody has.
     let mut view = scenes::read();
     view.open = view.open.map(|mut open| {
@@ -1323,21 +1332,21 @@ fn whoever_signs_in_next_finds_nothing_of_the_last_one() {
 
 #[test]
 fn a_tall_sheet_can_be_scrolled() {
-    let mut app = App::new(scenes::view(), (360.0, 420.0));
-    app.rt.update(|s, _| s.show(Sheet::Settings));
+    let mut app = App::new(scenes::view(), (360.0, 320.0));
+    app.rt.update(|s, _| s.show_part(Part::Account));
     app.wait(0.4);
     let last = |app: &App| {
         let all = app.rt.elements();
         let button = all.iter().find(|e| e.key.as_deref() == Some("sign-out"));
         button.map(|e| e.rect[1] + e.rect[3])
     };
-    assert!(last(&app).is_none_or(|bottom| bottom > 420.0));
+    assert!(last(&app).is_none_or(|bottom| bottom > 320.0));
     for _ in 0..40 {
-        app.rt.wheel(180.0, 210.0, -120.0);
+        app.rt.wheel(180.0, 160.0, -120.0);
         app.wait(0.02);
     }
     app.wait(0.5);
-    assert!(last(&app).unwrap() <= 420.0);
+    assert!(last(&app).unwrap() <= 320.0);
     app.press("sign-out");
     assert!(app.rt.state.sheet == Some(Sheet::SignOut));
 }
@@ -1667,16 +1676,69 @@ fn what_makes_a_group_is_over_a_phones_keyboard() {
 }
 
 #[test]
+fn every_part_of_the_settings_is_a_page_where_there_is_no_room() {
+    let narrow = App::new(scenes::view(), (560.0, 700.0));
+    for (mut app, touch) in [(narrow, false), (phone((402.0, 874.0), [62.0, 0.0, 34.0, 0.0]), true)]
+    {
+        app.change(|view| {
+            view.safety.device = spjallapp_model::Device::Trusted;
+            view.safety.backup = Backup::Off;
+        });
+        app.rt.update(|s, _| s.set_needs(scenes::needs([May::Yes; 3]), false));
+        app.rt.update(|s, _| s.open_settings());
+        app.wait(0.6);
+        let go = |app: &mut App, key: &str| if touch { app.touch(key) } else { app.press(key) };
+        let parts = [
+            ("part-account", "sign-out"),
+            ("part-general", "theme"),
+            ("part-privacy", "make-key"),
+            ("part-devices", "remove-device-1"),
+            ("part-calls", "permissions"),
+        ];
+        for (part, inside) in parts {
+            if touch && part == "part-calls" {
+                assert!(app.rt.find(part).is_none() && app.rt.find("permissions").is_some());
+                continue;
+            }
+            assert!(app.rt.find(inside).is_none(), "{inside}");
+            go(&mut app, part);
+            app.wait(0.6);
+            assert!(app.rt.find(inside).is_some(), "{inside}");
+            if part == "part-general" {
+                app.key(Key::Escape);
+            } else {
+                go(&mut app, "page-back");
+            }
+            app.wait(0.6);
+            assert!(app.rt.state.sheet == Some(Sheet::Settings));
+        }
+        // What was opened from a part leads back to it.
+        go(&mut app, "part-account");
+        app.wait(0.6);
+        go(&mut app, "change-password");
+        app.wait(0.6);
+        go(&mut app, "cancel");
+        app.wait(0.6);
+        assert!(app.rt.state.in_part && app.rt.find("sign-out").is_some());
+        go(&mut app, "page-back");
+        go(&mut app, "sheet-close");
+        app.wait(0.6);
+        assert!(app.rt.state.sheet.is_none());
+        // The next time it begins with the list.
+        app.rt.update(|s, _| s.open_settings());
+        assert!(!app.rt.state.in_part);
+    }
+}
+
+#[test]
 fn no_keyboard_comes_with_the_settings_on_a_phone() {
     let mut app = phone((402.0, 874.0), [62.0, 0.0, 34.0, 0.0]);
     let writes = |app: &App| {
         let all = app.rt.elements();
         all.into_iter().any(|e| e.focused && e.role == "textbox")
     };
-    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.rt.update(|s, _| s.show_part(Part::Account));
     app.wait(0.6);
-    app.finger((200.0, 700.0), (200.0, 200.0), 0.3);
-    app.wait(1.5);
     for back in ["cancel", "yes"] {
         app.touch("change-password");
         app.rt.set_keyboard_inset(328.0);

@@ -20,6 +20,7 @@ pub struct Panel<'a> {
     outside: bool,
     role: &'static str,
     page: bool,
+    back: Option<fn(&mut Window)>,
     body: Vec<El>,
     buttons: Option<El>,
 }
@@ -41,6 +42,7 @@ impl<'a> Panel<'a> {
             outside: close.is_some(),
             role: "dialog",
             page: false,
+            back: None,
             body: Vec::new(),
             buttons: None,
         }
@@ -73,6 +75,12 @@ impl<'a> Panel<'a> {
         self
     }
 
+    /// It was opened from another page, and leads back to it. It comes from the side.
+    pub fn back(mut self, back: fn(&mut Window)) -> Self {
+        self.back = Some(back);
+        self
+    }
+
     pub fn build(self, k: &Kit, over: &mut Vec<El>) {
         if self.look.phone { self.on_phone(k, over) } else { self.in_middle(k, over) }
     }
@@ -82,8 +90,13 @@ impl<'a> Panel<'a> {
     }
 
     fn in_middle(self, k: &Kit, over: &mut Vec<El>) {
-        let mut top =
-            row().w_full().min_h(34.0).pb(12.0).gap(8.0).items_center().child(self.title());
+        let back = self.back.map(|back| {
+            let button = self.look.icon_button(&icons::BACK, self.look.w.back);
+            let button = button.control_size(ControlSize::Small).on_press(back);
+            button.build(k).key("page-back")
+        });
+        let mut top = row().w_full().min_h(34.0).pb(12.0).gap(8.0).items_center();
+        top = top.children(back).child(self.title());
         let mut dialog = Dialog::new(self.key, self.title)
             .open(true)
             .width(self.width)
@@ -98,7 +111,7 @@ impl<'a> Panel<'a> {
             let button = self.look.icon_button(&icons::CLOSE, self.look.w.close);
             let button = button.control_size(ControlSize::Small).on_press(close);
             top = top.child(button.build(k).key("sheet-close"));
-            dialog = dialog.on_close(close);
+            dialog = dialog.on_close(self.back.unwrap_or(close));
         }
         let all = self.body.into_iter().chain(self.buttons);
         all.fold(dialog.child(top), Dialog::child).build(k, over);
@@ -106,10 +119,13 @@ impl<'a> Panel<'a> {
 
     fn on_phone(self, k: &Kit, over: &mut Vec<El>) {
         let (look, c) = (self.look, &k.c);
-        let (_, height) = look.window;
+        let (width, height) = look.window;
         let title = self.title();
+        let sideways = self.back.is_some();
+        let leaves = self.back.or(self.close);
         let closes = |icon, label: &str, close: fn(&mut Window)| {
-            look.icon_button(icon, label).on_press(close).build(k).key("sheet-close")
+            let key = if sideways { "page-back" } else { "sheet-close" };
+            look.icon_button(icon, label).on_press(close).build(k).key(key)
         };
         let (top, room) = if self.page {
             let top = row()
@@ -120,7 +136,7 @@ impl<'a> Panel<'a> {
                 .pr(SIDE)
                 .gap(6.0)
                 .items_center()
-                .children(self.close.map(|close| closes(&icons::BACK, look.w.back, close)))
+                .children(leaves.map(|close| closes(&icons::BACK, look.w.back, close)))
                 .child(title);
             (top, col().h(height))
         } else {
@@ -165,7 +181,11 @@ impl<'a> Panel<'a> {
             .child(top)
             .child(body)
             .children(foot)
-            .transition(Transition::offset(0.0, if look.calm { 0.0 } else { height }))
+            .transition(match (look.calm, sideways) {
+                (true, _) => Transition::offset(0.0, 0.0),
+                (false, true) => Transition::offset(width, 0.0),
+                (false, false) => Transition::offset(0.0, height),
+            })
             .transition_motion(quick, quick);
         let mut dialog = headless::Dialog::new(self.key)
             .open(true)
@@ -175,7 +195,7 @@ impl<'a> Panel<'a> {
             .scrim(el().fill(rune::Color::BLACK.alpha(0.5)))
             .layer_box(col().justify_end())
             .content(panel);
-        if let Some(close) = self.close {
+        if let Some(close) = leaves {
             dialog = dialog.on_close(close);
         }
         dialog.build(over);

@@ -322,6 +322,18 @@ impl Look {
         bad: bool,
         to: impl Fn(&mut Window) + 'static,
     ) -> El {
+        self.leads_and_says(i, label, bad, None, to)
+    }
+
+    /// The same with something at its end.
+    pub fn leads_and_says(
+        &self,
+        i: &'static Icon,
+        label: &str,
+        bad: bool,
+        says: Option<El>,
+        to: impl Fn(&mut Window) + 'static,
+    ) -> El {
         let c = &self.k.c;
         let (ink, tint) =
             if bad { (c.danger.fg, c.danger.icon) } else { (c.text_base, c.icon_muted) };
@@ -335,7 +347,8 @@ impl Look {
             .press(c.pressed)
             .on_press(to)
             .child(self.icon(i, self.k.text_size(20.0), tint).a11y_hidden())
-            .child(self.body(label).color(ink).wrap().grow(1.0).shrink().min_w(0.0));
+            .child(self.body(label).color(ink).wrap().grow(1.0).shrink().min_w(0.0))
+            .children(says);
         if bad {
             return row;
         }

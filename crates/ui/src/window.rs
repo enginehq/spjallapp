@@ -77,6 +77,8 @@ pub struct Window {
     pub(crate) details: bool,
     pub(crate) sheet: Option<Sheet>,
     over_settings: bool,
+    /// Where every part is a page: `part` is open, and not only the list of them.
+    pub(crate) in_part: bool,
     pub(crate) form: Form,
     pub(crate) sign: Sign,
     pub(crate) menu: Option<LineMenu>,
@@ -199,7 +201,8 @@ pub enum Sheet {
     },
 }
 
-/// What the settings are divided into in a window that is wide enough.
+/// What the settings are divided into: beside each other in a window that is wide enough, and else a
+/// page each.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Part {
     #[default]
@@ -322,6 +325,7 @@ impl Window {
             details: false,
             sheet: None,
             over_settings: false,
+            in_part: false,
             form: Form::default(),
             sign: Sign::default(),
             menu: None,
@@ -1378,6 +1382,8 @@ impl Window {
             // What needs something done comes first.
             let waits = self.waits().is_some();
             self.show_part(if waits { Part::Privacy } else { Part::Account });
+            // A list of them says it itself.
+            self.in_part = false;
         }
     }
 
@@ -1389,6 +1395,20 @@ impl Window {
         // Shown already, so nobody has asked yet.
         else if part == Part::Calls {
             self.ask_call(CallAsk::FindDevices);
+        }
+        self.in_part = true;
+    }
+
+    /// From a part to the list of them.
+    pub(crate) fn leave_part(&mut self) {
+        self.in_part = false;
+        // A name that was not saved is not there the next time.
+        self.fill_in_me();
+    }
+
+    fn fill_in_me(&mut self) {
+        if let Stage::Ready { me, .. } = &self.view.stage {
+            self.form.me = TextEdit::new(&*me.name);
         }
     }
 
@@ -1441,10 +1461,9 @@ impl Window {
         }
         let settings = self.sheet == Some(Sheet::Settings) || self.over_settings();
         self.over_settings = settings && sheet != Sheet::Settings;
-        if (settings || sheet == Sheet::Settings)
-            && let Stage::Ready { me, .. } = &self.view.stage
-        {
-            self.form.me = TextEdit::new(&*me.name);
+        self.in_part &= settings;
+        if settings || sheet == Sheet::Settings {
+            self.fill_in_me();
         }
         self.sheet = Some(sheet);
         self.tell_secret();
