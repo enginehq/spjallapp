@@ -109,6 +109,21 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(view());
         s.set_needs(needs([May::Yes; 3]), true);
     }),
+    ("confirm", |s| s.set_view(unconfirmed(false))),
+    ("confirm-alone", |s| s.set_view(unconfirmed(true))),
+    ("unconfirmed", |s| {
+        s.set_view(unconfirmed(true));
+        s.hide();
+    }),
+    ("unconfirmed-list", |s| {
+        s.set_view(View { open: None, ..unconfirmed(true) });
+        s.hide();
+    }),
+    ("call-first-accept", |s| {
+        s.set_view(view());
+        let who = people()[1].clone();
+        s.show(Sheet::Changed(who));
+    }),
     ("sign-out", |s| {
         s.set_view(view());
         s.show(Sheet::SignOut);
@@ -307,6 +322,36 @@ fn checking(step: CheckStep) -> View {
     let mut view = view();
     view.safety.checking =
         Some(Checking { id: "1".into(), with: people()[2].clone(), own: false, step });
+    view
+}
+
+/// Just signed in on a new device, `alone` when the account has no other and no recovery key.
+pub fn unconfirmed(alone: bool) -> View {
+    let mut view = view();
+    view.safety.device = spjallapp_model::Device::Unconfirmed;
+    view.safety.backup = if alone { Backup::Off } else { Backup::Locked };
+    let devices = Arc::make_mut(&mut view.safety.devices);
+    devices.iter_mut().for_each(|device| device.confirmed = !device.this);
+    if alone {
+        devices.retain(|device| device.this);
+    }
+    // One chat in which nothing has been said.
+    let chats = Arc::make_mut(&mut view.chats);
+    (chats[1].last, chats[1].unread, chats[1].call) = (None, 0, false);
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    let last = open.lines.iter().rposition(|row| matches!(&row.what, What::Message(m) if m.mine));
+    for (i, row) in Arc::make_mut(&mut open.lines).iter_mut().enumerate() {
+        if let What::Message(message) = &mut row.what {
+            let message = Arc::make_mut(message);
+            if Some(i) == last {
+                message.sent = Sent::Failed("Confirm this device first".into());
+            } else {
+                message.body = Body::Locked("Confirm this device to read older messages".into());
+                message.reactions.clear();
+                message.reply = None;
+            }
+        }
+    }
     view
 }
 

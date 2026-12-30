@@ -723,6 +723,17 @@ async fn everything_is_lost_and_bjorn_starts_over() {
     let bjorn = Device::sign_in("bjorn", &servers).await;
     state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
 
+    opened(&bjorn, &id).await;
+    bjorn.say("I have lost everything");
+    let why = bjorn
+        .until("a message held back", |view| {
+            let (_, message) =
+                together::find(view, |message| matches!(message.sent, Sent::Failed(_)))?;
+            Some(message.sent.clone())
+        })
+        .await;
+    assert_eq!(why, Sent::Failed("Confirm this device first".into()));
+
     let guess = "guess".to_string();
     bjorn.chat.ask(Ask::StartOver { password: guess });
     let why = bjorn.until("a complaint", |view| view.trouble.clone()).await;
@@ -745,7 +756,8 @@ async fn everything_is_lost_and_bjorn_starts_over() {
     };
     tokio::time::timeout(Duration::from_secs(20), new).await.expect("a new backup");
     assert_ne!(backup(&bjorn).await.version, kept.version);
-    opened(&bjorn, &id).await;
+    // What was held back has gone by itself.
+    bjorn.message("I have lost everything", |message| message.sent == Sent::Yes).await;
     let trust = |view: &View| {
         let open = view.open.as_ref()?;
         let bjorn = open.members.iter().find(|member| member.person.id == old)?;
@@ -762,15 +774,7 @@ async fn everything_is_lost_and_bjorn_starts_over() {
     anna.chat.ask(Ask::AcceptChange(old.clone()));
     anna.until("Bjorn as he is now", |view| (trust(view) == Some(Trust::Unchecked)).then_some(()))
         .await;
-    let (line, _) = anna
-        .until("the message", |view| {
-            together::find(
-                view,
-                |message| matches!(&message.body, Body::Text(text) if &**text == "Is it you?"),
-            )
-        })
-        .await;
-    anna.chat.ask(Ask::Again(line));
+    // It goes by itself after that.
     bjorn.hears("Is it you?").await;
     bjorn.say("Yes");
     bjorn.message("Yes", |message| message.sent == Sent::Yes).await;

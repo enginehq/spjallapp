@@ -166,9 +166,19 @@ words! {
     safety: "Safety";
     this_device: "This device";
     device_trusted: "Confirmed. Others can see that it is yours.";
-    device_unconfirmed: "Not confirmed yet. Others see a warning, and older messages stay locked. Compare with another device of yours, or enter your recovery key.";
+    device_unconfirmed: "Not confirmed yet. Until it is, you cannot send messages, make calls or read older messages.";
     device_unknown: "Finding out…";
-    check_device: "Compare with another device";
+    confirm: "Confirm";
+    confirm_device: "Confirm this device";
+    confirm_first: "Confirm this device to send messages and make calls.";
+    confirm_help: "Your account needs to know that this device is yours. Until then you cannot send messages, make calls or read older messages.";
+    confirm_alone: "Your password confirms it, because you have no other device and no recovery key. Older messages stay locked for good, and people you chat with are told that your identity has changed.";
+    by_key: "Enter recovery key";
+    by_key_help: "Also opens your older messages";
+    by_device: "Compare with another device";
+    by_device_help: "Open Spjallapp there too. Both show the same pictures.";
+    by_password: "Start over";
+    by_password_help: "Only if you have nothing else. Older messages stay locked for good.";
     recovery_key: "Recovery key";
     backup_on: "You have a recovery key. It opens your messages on a new device.";
     backup_off: "You have no recovery key. If you lose your devices, your messages are lost too.";
@@ -190,7 +200,6 @@ words! {
     device_remove: "Remove";
     device_remove_ask: "Remove this device?";
     device_remove_help: "It is signed out, and Spjallapp’s messages and keys on it are erased the next time it is online. Do this if you have lost it, or do not know it.";
-    start_over: "I have neither";
     start_over_ask: "Start over?";
     start_over_help: "Only if you have lost every other device and your recovery key. Your older messages stay locked for good, and the people you chat with are warned that you may be somebody else.";
     start_over_yes: "Start over";
@@ -306,6 +315,10 @@ impl Words {
 
     pub fn short_date(&self, day: u32, month: u32, year: i32) -> String {
         format!("{day}/{month}/{:02}", year % 100)
+    }
+
+    pub fn locked(&self, n: usize) -> String {
+        format!("{n} locked messages")
     }
 
     pub fn members(&self, n: usize) -> String {

@@ -42,6 +42,8 @@ pub struct Window {
     pub(crate) needs: Vec<(Need, May)>,
     /// They are to be shown as soon as there is a moment for it.
     greet: bool,
+    /// Whether it was asked by itself that this device be confirmed.
+    asked_to_confirm: bool,
     pub(crate) theme: KitTheme,
     /// For pictures: whatever this is, it looks as it does on a phone.
     pub(crate) as_phone: bool,
@@ -156,6 +158,10 @@ pub enum Sheet {
     Settings,
     /// What the system lets us use.
     Welcome,
+    /// The ways to say that this device is mine.
+    Confirm,
+    /// Who they are now has to be accepted before they can be called.
+    Changed(Person),
     EnterKey,
     /// With my password: what cannot be done by whoever finds the window open.
     RemoveDevice(MyDevice),
@@ -188,6 +194,7 @@ impl Sheet {
                 | Self::Rename
                 | Self::Leave
                 | Self::Remove(_)
+                | Self::Changed(_)
                 | Self::Delete(_)
                 | Self::Picture { .. }
         )
@@ -233,6 +240,10 @@ fn member_faces(open: &OpenChat) -> impl Iterator<Item = &MediaId> {
     open.members.iter().take(60).filter_map(|member| member.person.picture.as_ref())
 }
 
+fn locked(what: &What) -> bool {
+    matches!(what, What::Message(message) if matches!(message.body, Body::Locked(_)))
+}
+
 fn first_line(open: &OpenChat) -> Option<&LineId> {
     open.lines.first().map(|row| &row.id)
 }
@@ -259,6 +270,7 @@ impl Window {
             look_for_update: None,
             needs: Vec::new(),
             greet: false,
+            asked_to_confirm: false,
             theme: style::theme(),
             as_phone: false,
             calls: Calls::default(),
@@ -410,6 +422,19 @@ impl Window {
         if enters && self.leaving == Leaving::Waiting {
             return;
         }
+        // It would fail without saying why.
+        if self.view.safety.device == Device::Unconfirmed
+            && matches!(ask, Start { .. } | Join(_) | Answer { .. })
+        {
+            return self.show(Sheet::Confirm);
+        }
+        if let Start { chat, .. } = &ask
+            && let Some(open) = self.open().filter(|open| open.id == *chat)
+            && let Some(who) = open.members.iter().find(|who| who.trust == Trust::Changed)
+        {
+            let who = who.person.clone();
+            return self.show(Sheet::Changed(who));
+        }
         (self.send_call)(ask);
     }
 
@@ -429,7 +454,14 @@ impl Window {
         let free = self.sheet.is_none() && self.calls.current.is_none();
         if self.greet && free && matches!(self.view.stage, Stage::Ready { .. }) {
             self.greet = false;
-            self.show(Sheet::Welcome);
+            return self.show(Sheet::Welcome);
+        }
+        let safety = &self.view.safety;
+        let asks = safety.device == Device::Unconfirmed && safety.backup != Backup::Unknown;
+        if asks && free && !self.asked_to_confirm && matches!(self.view.stage, Stage::Ready { .. })
+        {
+            self.asked_to_confirm = true;
+            self.show(Sheet::Confirm);
         }
     }
 
@@ -509,6 +541,17 @@ impl Window {
             && self.view.safety.backup != Backup::On
         {
             self.leaving = Leaving::No;
+        }
+        if self.view.safety.device != Device::Unconfirmed {
+            self.asked_to_confirm = false;
+            if self.sheet == Some(Sheet::Confirm) {
+                self.back();
+            }
+        } else if self.sheet == Some(Sheet::Confirm)
+            && (before.line, self.view.line) != (Line::Online, Line::Online)
+            && self.view.line == Line::Online
+        {
+            self.ask(Ask::MyDevices);
         }
         self.greet_now();
         self.name_draft();
@@ -879,6 +922,8 @@ impl Window {
         // A screenful early, so that the older lines are there before they are needed.
         if self.lines.start < 12
             && open.older == Older::More
+            // Locked ones take no room, so that would go on to the beginning of the chat.
+            && !open.lines.first().is_some_and(|row| locked(&row.what))
             && let Some(first) = first_line(&open)
             && self.asked_older.as_ref() != Some(first)
         {
@@ -1238,6 +1283,10 @@ impl Window {
                 if let Stage::Ready { me, .. } = &self.view.stage {
                     self.form.name = TextEdit::new(&*me.name);
                 }
+                self.ask(Ask::MyDevices);
+            }
+            Sheet::Confirm => {
+                self.form.name = field("");
                 self.ask(Ask::MyDevices);
             }
             Sheet::EnterKey | Sheet::RemoveDevice(_) | Sheet::StartOver | Sheet::ChangePassword => {

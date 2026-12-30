@@ -129,20 +129,16 @@ fn device(s: &Window, look: &Look) -> El {
         Device::Unconfirmed => (w.device_unconfirmed, Some(false)),
         Device::Unknown => (w.device_unknown, None),
     };
-    let compare = (
-        "check-device",
-        look.button(w.check_device).on_press(|s: &mut Window| s.ask(Ask::CheckMyDevice)),
-    );
-    let over = (
-        "start-over",
-        look.quiet_danger(w.start_over).on_press(|s: &mut Window| s.show(Sheet::StartOver)),
+    let confirm = (
+        "confirm-device",
+        look.button(w.confirm_device).on_press(|s: &mut Window| s.show(Sheet::Confirm)),
     );
     state(
         look,
         w.this_device,
         words,
         well,
-        if well == Some(false) { vec![compare, over] } else { vec![] },
+        if well == Some(false) { vec![confirm] } else { vec![] },
     )
 }
 

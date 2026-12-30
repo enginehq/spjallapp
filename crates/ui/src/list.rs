@@ -6,7 +6,7 @@ use rune::{El, ScrollSpec, col, el, row, spacer};
 use rune_kit::TextInput;
 use spjallapp_model::{Ask, Chat, Hit, Kind, Line, Person, Standing};
 
-use crate::chat::{to_call, unsent};
+use crate::chat::{to_call, unconfirmed, unsent};
 use crate::icons;
 use crate::style::Look;
 use crate::view::{Edges, connection};
@@ -126,6 +126,7 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .fill(k.c.bg_deep)
         .child(top)
         .children(connection(s, look))
+        .children(unconfirmed(s, look, edges, 12.0))
         // In a chat, it is above the lines.
         .children(s.picked.is_none().then(|| to_call(s, look)).flatten())
         .child(
@@ -301,6 +302,8 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
         },
     };
     let unsent = s.view.unsent.iter().any(|(_, what)| what.chat == chat.id);
+    // Without a second line the name stands beside the middle of the face.
+    let more = unsent || chat.call || !words.is_empty() || chat.unread > 0;
     let mut second = row().w_full().h(20.0).gap(6.0).items_center();
     if unsent {
         second = second
@@ -352,7 +355,15 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
         .items_center()
         .radius(k.radius.lg)
         .child(look.face(s, &chat.name, chat.picture.as_ref(), 42.0))
-        .child(col().grow(1.0).shrink().min_w(0.0).gap(1.0).child(first).child(second));
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(1.0)
+                .child(first)
+                .children(more.then_some(second)),
+        );
     if !invited {
         let row = if open { row.fill(c.pressed) } else { row.hover(c.hover) };
         return el().pl(8.0 + left).pr(8.0 + right).py(1.0).child(

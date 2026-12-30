@@ -44,8 +44,18 @@ pub fn view(
                 look.small(&**text).wrap().align(rune::Align::Center).help(look.now.clock(*at)),
             )
         }
+        // Many of them say the same: they are one line, where the last of them is.
+        What::Message(_) if same_lock(open, i, i + 1).is_some() => el(),
+        What::Message(_)
+            if let Some(why) = i.checked_sub(1).and_then(|b| same_lock(open, i, b)) =>
+        {
+            let before = (0..i).rev().take_while(|b| same_lock(open, i, *b).is_some()).count();
+            locked(look, before + 1, why)
+        }
         What::Message(m) => {
             let near = |other: Option<&Row>| match other.map(|row| &row.what) {
+                // Whose that was is not said there.
+                Some(What::Message(o)) if matches!(o.body, Body::Locked(_)) => false,
                 Some(What::Message(o)) => o.from.id == m.from.id && o.at.abs_diff(m.at) < TOGETHER,
                 _ => false,
             };
@@ -53,6 +63,35 @@ pub fn view(
             Shown { s, look, open, id: &line.id, m, first, width }.view()
         }
     })
+}
+
+/// Why both of these lines are locked, if it is the same.
+fn same_lock(open: &OpenChat, a: usize, b: usize) -> Option<&str> {
+    let why = |i: usize| match &open.lines.get(i)?.what {
+        What::Message(m) => match &m.body {
+            Body::Locked(why) => Some(&**why),
+            _ => None,
+        },
+        _ => None,
+    };
+    why(a).filter(|a| why(b) == Some(a))
+}
+
+fn locked(look: &Look, n: usize, why: &str) -> El {
+    let title = row()
+        .gap(6.0)
+        .items_center()
+        .child(look.icon(&icons::LOCK, 16.0, look.k.c.icon_muted).a11y_hidden())
+        .child(look.strong(look.w.locked(n)));
+    col()
+        .key("locked")
+        .w_full()
+        .px(24.0)
+        .py(12.0)
+        .gap(2.0)
+        .items_center()
+        .child(title)
+        .child(look.small(why).wrap().align(rune::Align::Center))
 }
 
 fn divider(look: &Look, words: String, new: bool) -> El {
@@ -511,25 +550,31 @@ impl Shown<'_> {
                 let small = |label| {
                     look.button(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Mini)
                 };
+                // Trying again would do nothing before that, and it goes by itself after it.
+                let first = self.s.view.safety.device == Device::Unconfirmed;
+                // What stands above the lines says why.
+                let words = match first {
+                    true => w.not_sent.into(),
+                    false => format!("{}. {why}", w.not_sent),
+                };
+                let again = if first {
+                    small(w.confirm)
+                        .on_press(|s: &mut Window| s.show(Sheet::Confirm))
+                        .build(k)
+                        .key("confirm-first")
+                } else {
+                    small(w.again)
+                        .on_press(move |s: &mut Window| s.ask_here(Ask::Again(again.clone())))
+                        .build(k)
+                        .key("again")
+                };
                 Some(
                     line()
                         .flex_wrap()
                         .justify_end()
                         .child(look.icon(&icons::WARNING, 16.0, c.danger.icon).a11y_hidden())
-                        .child(
-                            look.small(format!("{}. {why}", w.not_sent))
-                                .color(c.danger.fg)
-                                .wrap()
-                                .shrink(),
-                        )
-                        .child(
-                            small(w.again)
-                                .on_press(move |s: &mut Window| {
-                                    s.ask_here(Ask::Again(again.clone()))
-                                })
-                                .build(k)
-                                .key("again"),
-                        )
+                        .child(look.small(words).color(c.danger.fg).wrap().shrink())
+                        .child(again)
                         .child(
                             small(w.cancel)
                                 .on_press(move |s: &mut Window| {

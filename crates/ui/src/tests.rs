@@ -1555,3 +1555,97 @@ fn a_window_of_its_own_shows_the_video() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.surfaces().len(), 1);
 }
+
+#[test]
+fn a_new_device_is_asked_about_once_and_calls_ask_again() {
+    let mut app = App::new(scenes::unconfirmed(false), (402.0, 874.0));
+    assert!(app.rt.state.sheet == Some(Sheet::Confirm));
+    assert!(app.asked().contains(&Ask::MyDevices));
+    // The ways that there are.
+    for key in ["by-key", "by-device", "by-password"] {
+        app.at(key);
+    }
+    app.press("sheet-close");
+    app.change(|view| view.trouble = Some("Something else".into()));
+    assert!(app.rt.state.sheet.is_none());
+
+    let bjorn = ChatId::from("!bjorn:example.org");
+    for ask in [
+        CallAsk::Start { chat: bjorn.clone(), video: true },
+        CallAsk::Join(bjorn.clone()),
+        CallAsk::Answer { chat: bjorn.clone(), event: "$call".into() },
+    ] {
+        app.rt.update(|s, _| s.ask_call(ask));
+        assert!(app.rt.state.sheet == Some(Sheet::Confirm));
+        app.rt.update(|s, _| s.hide());
+    }
+    assert!(app.calls.borrow().is_empty());
+
+    app.press("confirm");
+    app.press("by-device");
+    assert!(app.asked().contains(&Ask::CheckMyDevice));
+    app.press("confirm");
+    app.press("by-key");
+    assert!(app.rt.state.sheet == Some(Sheet::EnterKey));
+    app.press("cancel");
+
+    // What was done elsewhere needs nothing here.
+    app.press("confirm");
+    app.change(|view| view.safety.device = spjallapp_model::Device::Trusted);
+    assert!(app.rt.state.sheet.is_none());
+    assert!(app.rt.find("unconfirmed").is_none());
+    app.rt.update(|s, _| s.ask_call(CallAsk::Join(bjorn.clone())));
+    assert_eq!(app.calls.take(), [CallAsk::Join(bjorn)]);
+}
+
+#[test]
+fn an_only_device_is_confirmed_with_the_password() {
+    let mut app = App::new(scenes::unconfirmed(true), (402.0, 874.0));
+    app.press("yes");
+    assert!(app.rt.state.sheet == Some(Sheet::Confirm));
+    app.press("password");
+    app.key(Key::Text("secret".into()));
+    app.press("yes");
+    assert!(app.asked().contains(&Ask::StartOver { password: "secret".into() }));
+    assert!(app.rt.state.sheet.is_none() && app.rt.state.form.name.text.is_empty());
+
+    // Until the devices are known, nobody is led to starting over.
+    let mut view = scenes::unconfirmed(true);
+    view.safety.devices = Arc::default();
+    let app = App::new(view, (402.0, 874.0));
+    assert!(app.rt.find("password").is_none() && app.rt.find("by-password").is_none());
+}
+
+#[test]
+fn whoever_has_changed_is_accepted_before_they_are_called() {
+    let mut app = App::wide();
+    app.change(|view| {
+        let open = Arc::make_mut(view.open.as_mut().unwrap());
+        open.members[1].trust = Trust::Changed;
+    });
+    let open = app.rt.state.view.open.clone().unwrap();
+    app.rt.update(|s, _| s.ask_call(CallAsk::Start { chat: open.id.clone(), video: false }));
+    app.wait(0.4);
+    assert!(app.calls.borrow().is_empty());
+    app.press("yes");
+    assert!(app.asked().contains(&Ask::AcceptChange(open.members[1].person.id.clone())));
+}
+
+#[test]
+fn locked_messages_that_say_the_same_are_one_line() {
+    let mut view = scenes::long(200);
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    for row in &mut Arc::make_mut(&mut open.lines)[..199] {
+        if let What::Message(message) = &mut row.what {
+            Arc::make_mut(message).body = Body::Locked("No key".into());
+        }
+    }
+    let mut app = App::new(view, (1080.0, 760.0));
+    app.wait(0.5);
+    app.at("locked");
+    app.at("bubble");
+    // They take no room, and that is no reason to fetch all there is.
+    assert!(
+        !app.asks.borrow().iter().any(|ask| matches!(ask, Ask::In(_, ask) if **ask == Ask::Older))
+    );
+}

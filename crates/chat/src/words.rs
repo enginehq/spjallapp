@@ -145,10 +145,10 @@ pub fn too_big() -> Arc<str> {
     "The server does not take files this big".into()
 }
 pub fn changed_people(names: &str) -> Arc<str> {
-    format!("Not sent: the identity of {names} is not the one it was").into()
+    format!("The identity of {names} is not the one it was").into()
 }
 pub fn unconfirmed_sender() -> Arc<str> {
-    "Not sent: confirm this device first".into()
+    "Confirm this device first".into()
 }
 
 /// Why somebody did not get in.

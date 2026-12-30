@@ -22,8 +22,10 @@ use matrix_sdk::ruma::events::key::verification::VerificationMethod;
 use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, UserId};
+use matrix_sdk::send_queue::LocalEchoContent;
 use matrix_sdk_base::crypto::secret_storage::SecretStorageKey;
 use matrix_sdk_base::crypto::store::CryptoStore;
+use matrix_sdk_base::store::QueueWedgeError;
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use serde::{Deserialize, Serialize};
 use spjallapp_model::{Backup, CheckStep, Checking, Device, Person, PersonId};
@@ -70,6 +72,8 @@ impl Check {
     }
 }
 
+const QUARTER: Duration = Duration::from_millis(250);
+
 /// Where the recovery key is until somebody has written it down.
 const NEW_KEY: &str = "spjallapp.recovery-key";
 
@@ -113,9 +117,33 @@ async fn watch_device(house: Arc<House>) {
                 house.see_my_signature().await;
                 Device::Trusted
             }
-            VerificationState::Unverified => Device::Unconfirmed,
+            VerificationState::Unverified => {
+                // Every account is like that for a moment, until its first device has made its
+                // identity. Nobody is to be asked to do anything about that.
+                let mut waited = 0;
+                let next = loop {
+                    if let Ok(next) = tokio::time::timeout(QUARTER, state.next()).await {
+                        break Some(next);
+                    }
+                    waited += 1;
+                    if waited >= 40 || waited >= 4 && house.has_identity().await {
+                        break None;
+                    }
+                };
+                match next {
+                    Some(Some(next)) => {
+                        now = next;
+                        continue;
+                    }
+                    Some(None) => return,
+                    None => Device::Unconfirmed,
+                }
+            }
         };
         house.desk.change(|view| view.safety.device = device);
+        if device == Device::Trusted {
+            house.send_held_back().await;
+        }
         match state.next().await {
             Some(next) => now = next,
             None => return,
@@ -234,6 +262,32 @@ async fn fetch_keys(house: Arc<House>) {
 }
 
 impl House {
+    async fn has_identity(&self) -> bool {
+        let Some(me) = self.client.user_id() else {
+            return false;
+        };
+        matches!(self.client.encryption().get_user_identity(me).await, Ok(Some(_)))
+    }
+
+    /// Messages that could not go because it was not certain who somebody is, or who I am. The ones
+    /// that still cannot go come back.
+    async fn send_held_back(&self) {
+        let waiting = match self.client.send_queue().local_echoes().await {
+            Ok(waiting) => waiting,
+            Err(error) => return log::warn!("what was held back: {error}"),
+        };
+        for echo in waiting.into_values().flatten() {
+            if let LocalEchoContent::Event { send_handle, send_error: Some(why), .. } = echo.content
+                && let QueueWedgeError::InsecureDevices { .. }
+                | QueueWedgeError::IdentityViolations { .. }
+                | QueueWedgeError::CrossVerificationRequired = why
+                && let Err(error) = send_handle.unwedge().await
+            {
+                log::warn!("sending what was held back: {error}");
+            }
+        }
+    }
+
     /// Waits until this device has seen for itself that it is signed. Just
     /// after signing it may still hold an older answer from the server, and
     /// then it refuses to send anything.
@@ -486,7 +540,7 @@ impl House {
             identity.withdraw_verification().await?;
         }
         identity.pin().await?;
-        // What was held back because of it can go now.
+        self.send_held_back().await;
         self.client.send_queue().set_enabled(true).await;
         Ok(())
     }

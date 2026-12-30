@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{ControlSize, Spinner};
-use spjallapp_model::{Ask, ChatId, Kind, Member, Older, OpenChat, Trust};
+use spjallapp_model::{Ask, ChatId, Device, Kind, Member, Older, OpenChat, Trust};
 
 use crate::call::{self, CallAsk, Current};
 use crate::style::Look;
 use crate::view::Edges;
-use crate::window::Window;
+use crate::window::{Sheet, Window};
 use crate::{composer, icons, line};
 
 pub fn view(
@@ -31,6 +31,8 @@ pub fn view(
         let panel = call::panel(s, look, call, (width, room), edges.bottom);
         return pane.child(link_top(look, call, edges, narrow)).child(panel);
     }
+    // The list has it when both are on the screen.
+    let confirm = || narrow.then(|| unconfirmed(s, look, edges, 16.0)).flatten();
     let Some(open) = s.open() else {
         let opening = row()
             .gap(10.0)
@@ -39,6 +41,7 @@ pub fn view(
             .child(look.quiet(look.w.opening));
         return pane
             .child(top(s, look, picked, None, edges, narrow))
+            .children(confirm())
             .children(to_call(s, look))
             .child(el().w_full().grow(1.0).center().pb(look.top).child(opening));
     };
@@ -50,7 +53,8 @@ pub fn view(
             tx.focus("write", false);
         })
         .on_drop_hover(|s: &mut Window, on, _| s.dropping = on)
-        .child(top(s, look, picked, Some(open), edges, narrow));
+        .child(top(s, look, picked, Some(open), edges, narrow))
+        .children(confirm());
     let here = s.calls.current.as_ref().filter(|call| call.chat == open.id);
     if let Some(call) = here {
         let room = height - look.top - edges.top;
@@ -242,6 +246,33 @@ pub(crate) fn to_call(s: &Window, look: &Look) -> Option<El> {
         },
     );
     Some(bar(look, &call.title, back.build(&look.k).key("to-call")))
+}
+
+/// Nothing can be sent from this device yet, and what to do about it.
+pub(crate) fn unconfirmed(s: &Window, look: &Look, edges: Edges, side: f32) -> Option<El> {
+    if s.view.safety.device != Device::Unconfirmed {
+        return None;
+    }
+    let confirm = look
+        .primary(look.w.confirm)
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut Window| s.show(Sheet::Confirm))
+        .build(&look.k)
+        .key("confirm");
+    let c = &look.k.c.warning;
+    let note = row()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(10.0)
+        .items_center()
+        .radius(look.k.radius.md)
+        .fill(c.bg)
+        .child(look.icon(&icons::SHIELD, look.k.text_size(20.0), c.icon).a11y_hidden())
+        .child(look.body(look.w.confirm_first).color(c.fg).wrap().grow(1.0).shrink().min_w(0.0))
+        .child(confirm);
+    let place = el().key("unconfirmed").role("status").live_region(LiveRegion::Polite).w_full();
+    Some(place.pl(side + edges.left).pr(side + edges.right).py(8.0).child(note))
 }
 
 fn bar(look: &Look, words: &str, button: El) -> El {

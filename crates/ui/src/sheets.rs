@@ -69,6 +69,12 @@ pub fn view(
             }
         }
         Some(Sheet::Welcome) => welcome::view(s, look, wide, over),
+        Some(Sheet::Confirm) => confirm_device(s, look, wide, over),
+        Some(Sheet::Changed(person)) => {
+            let title = format!("{}: {}", person.name, w.changed);
+            let ask = Ask::AcceptChange(person.id.clone());
+            confirm(look, &title, w.changed_help, w.accept_change, ask, wide, over);
+        }
         Some(Sheet::EnterKey) => enter_key(s, look, wide, over),
         Some(Sheet::RemoveDevice(device)) => {
             let id = device.id.to_string();
@@ -441,6 +447,81 @@ fn secret(label: &str, edit: &TextEdit, lens: fn(&mut Window) -> &mut TextEdit) 
 }
 
 /// Asks for something that cannot be taken back, with the password to it.
+/// The ways to say that this device is mine, only those that there are.
+fn confirm_device(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    let w = look.w;
+    let safety = &s.view.safety;
+    let known = safety.devices.iter().any(|device| device.this);
+    let by_key = safety.backup != Backup::Off;
+    let by_device = safety.devices.iter().any(|device| !device.this && device.confirmed);
+    if known && !by_key && safety.devices.len() == 1 {
+        let words = (w.confirm_device, w.confirm_alone, w.confirm);
+        return with_password(s, look, words, wide, over, |password| Ask::StartOver { password });
+    }
+    let mut ways = Vec::new();
+    if by_key {
+        ways.push(way(look, "by-key", &icons::LOCK_OPEN, (w.by_key, w.by_key_help), |s| {
+            s.show(Sheet::EnterKey)
+        }));
+    }
+    if by_device {
+        ways.push(way(look, "by-device", &icons::SMILE, (w.by_device, w.by_device_help), |s| {
+            s.ask(Ask::CheckMyDevice);
+            s.back();
+        }));
+    }
+    if known {
+        let words = (w.by_password, w.by_password_help);
+        ways.push(way(look, "by-password", &icons::WARNING, words, |s| s.show(Sheet::StartOver)));
+    } else {
+        ways.push(
+            look.row()
+                .child(Spinner::new().size(16.0).build(&look.k))
+                .child(look.quiet(w.device_unknown)),
+        );
+    }
+    look.sheet("confirm-sheet", w.confirm_device, wide.min(460.0), Some(Window::back))
+        .child(
+            col()
+                .w_full()
+                .gap(16.0)
+                .child(look.quiet(w.confirm_help).wrap())
+                .child(look.group(ways)),
+        )
+        .build(&look.k, over);
+}
+
+/// Something to choose, and what it means.
+fn way(
+    look: &Look,
+    key: &'static str,
+    icon: &'static rune::Icon,
+    (title, help): (&str, &str),
+    to: impl Fn(&mut Window) + 'static,
+) -> El {
+    let c = &look.k.c;
+    look.row()
+        .key(key)
+        .role("button")
+        .label(format!("{title}. {help}"))
+        .focusable(true)
+        .press_on_return()
+        .hover(c.hover)
+        .press(c.pressed)
+        .on_press(to)
+        .child(look.icon(icon, look.k.text_size(20.0), c.icon_muted).a11y_hidden())
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(look.body(title))
+                .child(look.small(help).wrap()),
+        )
+        .child(look.icon(&icons::FORWARD, look.k.text_size(16.0), c.icon_faint).a11y_hidden())
+}
+
 fn with_password(
     s: &Window,
     look: &Look,
@@ -455,7 +536,7 @@ fn with_password(
         let password = s.form.name.text.to_string();
         if !password.is_empty() {
             s.ask(ask(password));
-            s.show(Sheet::Settings);
+            s.back();
         }
     });
     let field = secret(w.password_needed, &s.form.name, |s| &mut s.form.name)
