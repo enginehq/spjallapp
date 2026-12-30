@@ -85,7 +85,7 @@ words! {
     you: "You", "Þú";
 
     // Signing in
-    tagline: "Private chat and calls. Nobody else can listen in.", "Spjall og símtöl sem enginn annar kemst í.";
+    tagline: "Private chat and calls", "Einkaspjall og símtöl";
     sign_in: "Sign in", "Skrá mig inn";
     create_account: "Create account", "Stofna aðgang";
     server: "Server", "Netþjónn";

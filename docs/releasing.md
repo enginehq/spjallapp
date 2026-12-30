@@ -35,8 +35,8 @@ trust only those.
 ## The source goes along
 
 `matrix-rust-rtc`, which finds out who is in a call, is under the AGPL. Whoever gets the app has a
-right to the source of all of it, so every release is published with its source, and the site links to
-it. `scripts/licences.py` writes the licences of everything else into the app, and stops when a new
+right to the source of all of it: the site links to the repository, and https://spjall.app/mac/source
+leads to exactly what the newest release was made of. `scripts/licences.py` writes the licences of everything else into the app, and stops when a new
 dependency has one that nobody has looked at.
 
 ## The site
