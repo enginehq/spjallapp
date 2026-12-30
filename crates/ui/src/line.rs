@@ -11,7 +11,7 @@ use rune_kit::{
 use spjallapp_model::*;
 
 use crate::emoji::{often, react_button};
-use crate::style::Look;
+use crate::style::{Look, READ_ON_DARK};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};
 use crate::{icons, time};
 
@@ -19,7 +19,9 @@ use crate::{icons, time};
 const TOGETHER: Millis = 5 * 60 * 1000;
 const FACE: f32 = 32.0;
 const SIDE: f32 = 18.0;
-const TICK: f32 = 18.0;
+/// How wide the tick is, and how much of a line it takes. Both grow with the text.
+const TICK: f32 = 24.0;
+const TICK_LINE: f32 = 18.0;
 /// Three small buttons.
 const TOOLS: f32 = 76.0;
 const IPHONE: bool = cfg!(target_os = "ios");
@@ -660,8 +662,8 @@ impl Shown<'_> {
         if !self.m.mine {
             return content;
         }
-        let size = self.look.k.text_size(TICK);
-        let place = el().size(size, size).min_w(size).children(self.tick(false));
+        let (wide, high) = (self.look.k.text_size(TICK), self.look.k.text_size(TICK_LINE));
+        let place = el().size(wide, high).min_w(wide).children(self.tick(false));
         // The words want all of the width that they are given.
         let content = el().shrink().min_w(0.0).child(content);
         row().gap(8.0).items_end().child(content).child(place)
@@ -676,22 +678,23 @@ impl Shown<'_> {
         let (look, c) = (self.look, &self.look.k.c);
         let came = came(self.open, self.m);
         let (icon, words) = match came {
-            Came::Sent => (&icons::CHECK, look.w.sent),
-            Came::Received => (&icons::CHECKS, look.w.received),
-            Came::Read => (&icons::CHECKS, look.w.read),
+            Came::Sent => (&icons::TICK, look.w.sent),
+            Came::Received => (&icons::TICKS, look.w.received),
+            Came::Read => (&icons::TICKS, look.w.read),
         };
         let color = match (on_picture, came == Came::Read) {
-            (false, true) => c.text_accent,
+            (false, true) => look.read(),
             (false, false) => c.text_muted,
-            (true, true) => Color::srgb(0xFFB3D6),
+            (true, true) => Color::srgb(READ_ON_DARK),
             (true, false) => Color::WHITE,
         };
-        let tick = el()
+        let (wide, high) = (look.k.text_size(TICK), look.k.text_size(TICK_LINE));
+        let tick = row()
             .key("tick")
             .role("img")
             .label(words)
             .help(sent_and_read(self.s, look, self.m).join("\n"))
-            .child(look.icon(icon, TICK, color));
+            .child(look.icon(icon, wide, color).my((high - wide) / 2.0));
         Some(if on_picture {
             tick.pin(None, None, Some(8.0), Some(8.0))
                 .px(6.0)

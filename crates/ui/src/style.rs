@@ -26,6 +26,8 @@ pub const LIST: f32 = 304.0;
 pub const DETAILS: f32 = 304.0;
 /// The room at the sides of a row in a group.
 const ROW: f32 = 14.0;
+/// Also on pictures, which have something dark under it.
+pub const READ_ON_DARK: u32 = 0x6CC4FF;
 
 pub fn theme() -> KitTheme {
     KitTheme::new(kit)
@@ -217,6 +219,11 @@ impl Look {
             (false, false) => c(0xE9EDEC),
             (false, true) => c(0xF5E1EA),
         }
+    }
+
+    /// The ticks of what everybody has read. Not the pink of the bubble that they are on.
+    pub fn read(&self) -> Color {
+        Color::srgb(if self.k.dark { READ_ON_DARK } else { 0x0B63C5 })
     }
 
     pub fn icon(&self, i: &'static Icon, size: f32, color: Color) -> El {
@@ -470,6 +477,7 @@ mod tests {
                 assert!(c.text_muted.contrast(under) > 4.5, "muted, dark {dark}");
                 assert!(c.text_accent.contrast(under) > 4.5, "accent, dark {dark}");
                 assert!(c.danger.fg.contrast(under) > 4.5, "danger, dark {dark}");
+                assert!(look.read().contrast(under) > 4.5, "read, dark {dark}");
                 for id in 0..12 {
                     assert!(look.name_color(&format!("@{id}:x")).contrast(under) > 4.5);
                 }

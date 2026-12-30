@@ -45,7 +45,8 @@ icons! {
     BELL "bell" r#"<path d="M10 4.1A3.7 3.7 0 0 0 6.3 7.8C6.2 10.6 5.6 11.8 4.7 13.2H15.3C14.4 11.8 13.8 10.6 13.7 7.8A3.7 3.7 0 0 0 10 4.1ZM8.6 15.6C9.4 16.3 10.6 16.3 11.4 15.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     BELL_OFF "bell-off" r#"<path d="M6.3 7.6C6.1 10.6 5.6 11.8 4.7 13.2H13.2M14.6 11.6C14 10.4 13.8 9 13.7 7.8A3.7 3.7 0 0 0 8 4.8M8.6 15.6C9.4 16.3 10.6 16.3 11.4 15.6M4 4L16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     CHECK "check" r#"<path d="M4.8 10.4L8.3 13.9L15.2 6.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#;
-    CHECKS "checks" r#"<path d="M2 10.4L5.4 13.8L12 6.4M9.4 13.2L10 13.8L16.8 6.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    TICK "tick" r#"<path d="M7.6 10.7L11.4 14.5L18.7 5.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    TICKS "ticks" r#"<path d="M1.2 10.7L5 14.5L12.3 5.7M10.2 13.3L11.4 14.5L18.7 5.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     FILE "file" r#"<path d="M6 3.5H11.5L15 7V15A1.5 1.5 0 0 1 13.5 16.5H6.5A1.5 1.5 0 0 1 5 15V4.5A1 1 0 0 1 6 3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.3 3.8V7.2H14.7" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#;
     PLAY "play" r#"<path d="M7 5.2L14.8 10L7 14.8V5.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>"#;
     SETTINGS "settings" r#"<path d="M4 6.5H9.2M13.8 6.5H16M4 13.5H6.2M10.8 13.5H16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="11.5" cy="6.5" r="2.1" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="13.5" r="2.1" stroke="currentColor" stroke-width="1.5"/>"#;

@@ -662,6 +662,30 @@ fn what_i_wrote_and_its_ticks_stay_in_the_bubble() {
 }
 
 #[test]
+fn the_ticks_grow_with_the_words() {
+    let wide = |scale: f32| {
+        let mut app = App::new(scenes::mine(), (402.0, 874.0));
+        app.rt.set_touch_controls(true);
+        app.rt.set_system_text_scale(scale);
+        app.wait(0.5);
+        let all = app.rt.elements();
+        let [left, top, w, h] = all.iter().find(|e| e.key.as_deref() == Some("tick")).unwrap().rect;
+        // What is drawn, and not only the room for it.
+        let drawn = all.iter().map(|e| e.rect).filter(|[x, y, wide, high]| {
+            wide == high
+                && *wide > h
+                && *x >= left - 1.0
+                && x + wide <= left + w + 1.0
+                && *y < top
+                && y + high > top + h
+        });
+        drawn.map(|[_, _, wide, _]| wide).fold(0.0, f32::max)
+    };
+    let (normal, large) = (wide(1.0), wide(1.65));
+    assert!(normal >= 24.0 && large > normal * 1.2, "{normal} and {large}");
+}
+
+#[test]
 fn a_finger_that_stays_on_a_message_opens_its_menu() {
     for line in ["m12", "m10"] {
         for choose in [&["menu-reply"][..], &["👍"], &["menu-react", "🥳"]] {
