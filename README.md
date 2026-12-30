@@ -1,12 +1,13 @@
 # Spjallapp
 
 Private chat, group chat and calls in one app, all end-to-end encrypted, with a server you run
-yourself. Early: it works on a Mac, has been tried in an iPhone simulator and an Android emulator,
-and is not for messages that matter yet.
+yourself. Early: it works on a Mac and an iPhone, has been tried in an Android emulator, and is not for
+messages that matter yet.
 
 Chats are [Matrix](https://matrix.org), so the encryption is Matrix's own and not something made up
-here. Calls are MatrixRTC, with [LiveKit](https://livekit.io)'s client and a server of our own. The
-windows are drawn with [Rune](https://github.com/anomalyco/rune).
+here. Calls are MatrixRTC. The app sends and receives them with [LiveKit](https://livekit.io)'s Rust
+SDK, which has some fixes of ours, through a call server that we wrote ourselves. The windows are drawn
+with [Rune](https://github.com/anomalyco/rune).
 
 - `crates/app`: the app, all of the below put together, with the system's notices. The library
   `spjalla_app` is the same for all systems; `crates/android` is what Android starts it with.
