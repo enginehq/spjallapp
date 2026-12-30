@@ -19,6 +19,9 @@ use crate::{icons, time};
 const TOGETHER: Millis = 5 * 60 * 1000;
 const FACE: f32 = 32.0;
 const SIDE: f32 = 18.0;
+const TICK: f32 = 18.0;
+/// Three small buttons.
+const TOOLS: f32 = 76.0;
 const IPHONE: bool = cfg!(target_os = "ios");
 
 pub fn view(
@@ -145,21 +148,17 @@ impl Shown<'_> {
         let (look, m) = (self.look, self.m);
         let group = self.open.kind == Kind::Group && !m.mine;
         let gutter = if group { FACE + 10.0 } else { 0.0 };
-        let wide = (self.width - 2.0 * SIDE - gutter - 36.0).clamp(120.0, 580.0);
+        // The buttons beside it, for a mouse.
+        let tools = if look.touch { 0.0 } else { TOOLS + 4.0 };
+        let wide = (self.width - 2.0 * SIDE - gutter - tools.max(36.0)).clamp(120.0, 580.0);
 
-        let mut column = col().max_w(wide).gap(3.0);
+        let mut column = col().max_w(wide + tools).gap(3.0);
         column = if m.mine { column.items_end() } else { column.items_start() };
         if self.first {
             column = column.child(self.header(group));
         }
         // The bubble's own row, so that its buttons can stand beside it.
         let bubble = el().key("bubble").max_w(wide).child(self.body(wide));
-        let bubble = if m.mine {
-            // In the room at the side, so that the bubbles stand where the others' would.
-            el().child(bubble).children(self.tick())
-        } else {
-            bubble
-        };
         let bubble = match (look.touch, m.mine) {
             (true, _) => bubble,
             (false, true) => {
@@ -268,7 +267,7 @@ impl Shown<'_> {
             _ => false,
         };
         let rest = if open { 1.0 } else { 0.0 };
-        let tools = row().key("tools").w(76.0).items_center().group_opacity(rest, 1.0);
+        let tools = row().key("tools").w(TOOLS).items_center().group_opacity(rest, 1.0);
         let tools = if m.mine { tools.justify_end() } else { tools };
         if !can_answer(m) {
             return tools;
@@ -300,33 +299,29 @@ impl Shown<'_> {
         let (look, m) = (self.look, self.m);
         let (k, c) = (&look.k, &look.k.c);
         let quote = self.quote();
-        // A picture has a shape of its own, and so do a few emoji.
-        let bare = |content: El| match &quote {
-            None => content,
-            Some(_) => el(),
-        };
         let content = match &m.body {
             Body::Text(words) if emoji_alone(words) => {
                 let size = k.text_size(34.0);
                 let big = text(&**words).font(TextStyle::new(size, 400.0).lh(size * 1.25));
                 match quote {
-                    None => return big,
-                    Some(_) => big,
+                    None => return self.with_tick(big),
+                    Some(_) => self.with_tick(big),
                 }
             }
             Body::Text(words) => self.words(words, wide),
-            Body::Emote(words) => {
-                look.body(format!("{} {words}", m.from.name)).wrap().color(c.text_muted)
-            }
+            Body::Emote(words) => self.with_tick(
+                look.body(format!("{} {words}", m.from.name)).wrap().shrink().color(c.text_muted),
+            ),
             Body::Picture(file) => {
                 let picture = self.picture(file, wide);
-                if quote.is_none() && file.caption.is_none() {
-                    return bare(picture);
-                }
-                col()
-                    .gap(6.0)
-                    .child(picture)
-                    .children(file.caption.as_ref().map(|words| self.words(words, wide)))
+                let Some(words) = &file.caption else {
+                    let picture = el().child(picture).children(self.tick(true));
+                    return match quote {
+                        None => picture,
+                        Some(quote) => self.bubble(wide).child(quote).child(picture),
+                    };
+                };
+                col().gap(6.0).child(picture).child(self.words(words, wide))
             }
             Body::Video(file) | Body::Sound(file) | Body::File(file) => {
                 let sort = match m.body {
@@ -334,29 +329,32 @@ impl Shown<'_> {
                     Body::Sound(_) => Some(look.w.sound),
                     _ => None,
                 };
-                col()
-                    .gap(6.0)
-                    .child(self.file(file, sort, wide))
-                    .children(file.caption.as_ref().map(|words| self.words(words, wide)))
+                let shown = self.file(file, sort, wide);
+                match &file.caption {
+                    Some(words) => col().gap(6.0).child(shown).child(self.words(words, wide)),
+                    None => self.with_tick(shown),
+                }
             }
             Body::Deleted => self.aside(&icons::BIN, look.w.deleted),
             Body::Locked(why) => self.aside(&icons::LOCK, why),
             Body::Unknown(words) => self.aside(&icons::INFO, words),
         };
         let gone = matches!(m.body, Body::Deleted | Body::Locked(_) | Body::Unknown(_));
-        let mut bubble = col()
+        let bubble = self.bubble(wide).children(quote).child(content);
+        if gone { bubble.fill(Color::TRANSPARENT).border(1.0, c.border_base) } else { bubble }
+    }
+
+    fn bubble(&self, wide: f32) -> El {
+        // Paler until it is sent. Not see-through as a whole: that is slow to scroll.
+        let pale = matches!(self.m.sent, Sent::Sending(_));
+        let fill = self.look.bubble(self.m.mine).alpha(if pale { 0.55 } else { 1.0 });
+        col()
             .max_w(wide)
             .px(12.0)
             .py(8.0)
             .gap(6.0)
-            .corners(self.corners(k.radius.lg))
-            .children(quote)
-            .child(content);
-        // Paler until it is sent. Not see-through as a whole: that is slow to scroll.
-        let fill =
-            look.bubble(m.mine).alpha(if matches!(m.sent, Sent::Sending(_)) { 0.55 } else { 1.0 });
-        bubble = if gone { bubble.border(1.0, c.border_base) } else { bubble.fill(fill) };
-        bubble
+            .corners(self.corners(self.look.k.radius.lg))
+            .fill(fill)
     }
 
     /// Round, but for the corner that points at who is speaking.
@@ -383,7 +381,7 @@ impl Shown<'_> {
             .selectable(!self.look.touch)
             .on_link_tx(|s: &mut Window, to, tx| s.follow(to, tx))
             .build(k);
-        shown.max_w(wide - 24.0)
+        self.with_tick(shown.max_w(wide - 24.0 - self.tick_room()))
     }
 
     fn aside(&self, icon: &'static rune::Icon, words: &str) -> El {
@@ -512,7 +510,7 @@ impl Shown<'_> {
         };
         let (media, name) = (file.media.clone(), file.name.clone());
         let mut shown = row()
-            .w((wide - 24.0).min(320.0))
+            .w((wide - 24.0 - self.tick_room()).min(320.0))
             .gap(10.0)
             .items_center()
             .child(sign.a11y_hidden())
@@ -651,24 +649,54 @@ impl Shown<'_> {
         }
     }
 
-    /// Whether it has been sent and read.
-    fn tick(&self) -> Option<El> {
-        if self.m.sent != Sent::Yes || matches!(self.m.body, Body::Deleted) {
+    /// What the tick takes beside the words, also before there is one, so that nothing moves when
+    /// it comes.
+    fn tick_room(&self) -> f32 {
+        if self.m.mine { self.look.k.text_size(TICK) + 8.0 } else { 0.0 }
+    }
+
+    /// The end of the bubble, with the tick after the last line.
+    fn with_tick(&self, content: El) -> El {
+        if !self.m.mine {
+            return content;
+        }
+        let size = self.look.k.text_size(TICK);
+        let place = el().size(size, size).min_w(size).children(self.tick(false));
+        // The words want all of the width that they are given.
+        let content = el().shrink().min_w(0.0).child(content);
+        row().gap(8.0).items_end().child(content).child(place)
+    }
+
+    /// Whether it has been sent and read. On a picture it stands in its corner.
+    fn tick(&self, on_picture: bool) -> Option<El> {
+        if !self.m.mine || self.m.sent != Sent::Yes {
             return None;
         }
         let (look, c) = (self.look, &self.look.k.c);
-        let (icon, words, color) = match read(self.open, self.m) {
-            Read::All => (&icons::CHECKS, look.w.read, c.text_accent),
-            _ => (&icons::CHECK, look.w.sent, c.icon_muted),
+        let all = read(self.open, self.m) == Read::All;
+        let (icon, words) =
+            if all { (&icons::CHECKS, look.w.read) } else { (&icons::CHECK, look.w.sent) };
+        let color = match (on_picture, all) {
+            (false, true) => c.text_accent,
+            (false, false) => c.text_muted,
+            (true, true) => Color::srgb(0xFFB3D6),
+            (true, false) => Color::WHITE,
         };
-        Some(
-            el().key("tick")
-                .role("img")
-                .label(words)
-                .help(sent_and_read(self.s, look, self.m).join("\n"))
-                .pin(None, None, Some(-15.0), Some(1.0))
-                .child(look.icon(icon, 14.0, color)),
-        )
+        let tick = el()
+            .key("tick")
+            .role("img")
+            .label(words)
+            .help(sent_and_read(self.s, look, self.m).join("\n"))
+            .child(look.icon(icon, TICK, color));
+        Some(if on_picture {
+            tick.pin(None, None, Some(8.0), Some(8.0))
+                .px(6.0)
+                .py(2.0)
+                .radius(look.k.radius.md)
+                .fill(Color::BLACK.alpha(0.55))
+        } else {
+            tick
+        })
     }
 
     fn seen(&self) -> Option<El> {

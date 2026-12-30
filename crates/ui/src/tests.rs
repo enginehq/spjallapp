@@ -636,6 +636,32 @@ fn answers(app: &App) -> Option<LineId> {
 }
 
 #[test]
+fn what_i_wrote_and_its_ticks_stay_in_the_bubble() {
+    for (size, touch) in
+        [((1080.0, 1000.0), false), ((560.0, 900.0), false), ((402.0, 874.0), true)]
+    {
+        let mut app = App::new(scenes::mine(), size);
+        app.rt.set_touch_controls(touch);
+        app.wait(0.5);
+        let all = app.rt.elements();
+        let of = |key: &str| {
+            all.iter().filter(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).collect::<Vec<_>>()
+        };
+        let (bubbles, ticks) = (of("bubble"), of("tick"));
+        assert!(ticks.len() > 4);
+        for [x, _, w, _] in &bubbles {
+            assert!(*x >= 0.0 && x + w <= size.0, "{x} and {w} of {size:?}");
+        }
+        for [x, y, w, h] in ticks {
+            let inside = |[left, top, wide, high]: &[f32; 4]| {
+                x >= *left && x + w <= left + wide && y >= *top && y + h <= top + high + 0.5
+            };
+            assert!(bubbles.iter().any(inside), "a tick at {x}, {y} of {size:?}");
+        }
+    }
+}
+
+#[test]
 fn a_finger_that_stays_on_a_message_opens_its_menu() {
     for line in ["m12", "m10"] {
         for choose in [&["menu-reply"][..], &["👍"], &["menu-react", "🥳"]] {

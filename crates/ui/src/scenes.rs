@@ -49,6 +49,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("new", |s| s.set_view(read())),
     ("private", |s| s.set_view(private())),
+    ("ticks", |s| s.set_view(mine())),
     ("private-menu", |s| {
         s.set_view(private());
         s.menu = Some(LineMenu { line: "p1".into(), at: None });
@@ -392,6 +393,30 @@ pub fn read() -> View {
 }
 
 /// Two people, and all that can be between a message and its being read.
+pub fn mine() -> View {
+    let mut view = private();
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    let (me, bjorn) = (open.members[0].person.clone(), open.members[1].person.clone());
+    let mut i = 0;
+    let mut emoji = open.lines[open.lines.len() - 1].clone();
+    emoji.id = "big".into();
+    if let What::Message(message) = &mut emoji.what {
+        Arc::make_mut(message).body = Body::Text("🎉🎉".into());
+    }
+    let mut lines = open.lines.to_vec();
+    lines.push(emoji);
+    for row in &mut lines {
+        let What::Message(message) = &mut row.what else { continue };
+        let message = Arc::make_mut(message);
+        (message.mine, message.from, message.sent) = (true, me.clone(), Sent::Yes);
+        i += 1;
+        message.read = Arc::new(if i % 2 == 0 { vec![bjorn.clone()] } else { vec![] });
+    }
+    open.lines = Arc::new(lines);
+    view
+}
+
+/// The chat with one person, who has read all but the last line.
 pub fn private() -> View {
     let mut view = view();
     let (chats, open) = (&view.chats, Arc::make_mut(view.open.as_mut().unwrap()));

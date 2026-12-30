@@ -125,7 +125,18 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
         .icon(&icons::LEAVE)
         .on_press(|s: &mut Window| s.show(Sheet::Leave))
         .build(k)
-        .key("leave");
+        .key("leave")
+        .w((width - edges.left - edges.right - 36.0).min(460.0))
+        .fill(k.c.danger.fg.alpha(0.1));
+    // Always there, however many members there are.
+    let foot = row()
+        .w_full()
+        .justify_center()
+        .pl(edges.left)
+        .pr(edges.right)
+        .pt(10.0)
+        .pb(18.0 + edges.bottom)
+        .child(leave);
 
     let pane = col()
         .key("details")
@@ -137,33 +148,34 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
     let inside = width - edges.left - edges.right - 36.0;
     // In a call, its panel is under this.
     let to_call = alone.then(|| crate::chat::to_call(s, look)).flatten();
-    pane.child(top).children(to_call).child(
-        col()
-            .key("details-page")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec::default())
-            .child(
-                // Wide enough to read when it has the whole pane.
-                col()
-                    .w_full()
-                    .items_center()
-                    .pl(edges.left)
-                    .pr(edges.right)
-                    .pt(8.0)
-                    .pb(24.0 + edges.bottom)
-                    .child(
-                        col()
-                            .w(inside.min(460.0))
-                            .child(head)
-                            .child(look.line())
-                            .child(quiet)
-                            .child(look.line())
-                            .child(members)
-                            .child(look.line().my(10.0))
-                            .child(row().child(leave)),
-                    ),
-            ),
-    )
+    pane.child(top)
+        .children(to_call)
+        .child(
+            col()
+                .key("details-page")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    // Wide enough to read when it has the whole pane.
+                    col()
+                        .w_full()
+                        .items_center()
+                        .pl(edges.left)
+                        .pr(edges.right)
+                        .pt(8.0)
+                        .pb(16.0)
+                        .child(
+                            col()
+                                .w(inside.min(460.0))
+                                .child(head)
+                                .child(look.line())
+                                .child(quiet)
+                                .child(look.line())
+                                .child(members),
+                        ),
+                ),
+        )
+        .child(foot)
 }
