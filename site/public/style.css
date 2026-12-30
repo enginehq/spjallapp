@@ -65,7 +65,8 @@ p { text-wrap: pretty }
 .start ol { list-style: none; counter-reset: step; padding: 0; margin: 2.6em 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px clamp(28px, 4vw, 64px) }
 .start li { counter-increment: step }
 .start li::before { content: counter(step); display: block; font: italic 800 4.4rem/.9 Schibsted, sans-serif; letter-spacing: -.05em; color: var(--link); margin-bottom: .22em }
-.start > p { max-width: 38em; margin-top: 1em }
+.start > p { max-width: 38em }
+.start > p + p { margin-top: .3em }
 
 footer { display: flex; flex-wrap: wrap; gap: 10px 28px; padding: 26px var(--side) 40px; color: var(--quiet); font-size: 1rem }
 footer span { margin-right: auto }
