@@ -2,8 +2,9 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::Popover;
-use spjallapp_model::LineId;
+use spjallapp_model::{Ask, LineId};
 
+use crate::icons;
 use crate::style::Look;
 use crate::window::{EmojiFor, Window};
 
@@ -49,7 +50,10 @@ pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
         ));
     let popover = match target {
         EmojiFor::Draft => popover.anchor_key("emoji-button").focus_return_key("write"),
-        EmojiFor::Line(_, Some((x, y))) => popover.at(*x, *y).focus_return_key("write"),
+        // On a phone the keyboard would come up after it.
+        EmojiFor::Line(_, Some((x, y))) => {
+            popover.at(*x, *y).focus_return_key("write").focus_return(!look.touch)
+        }
         EmojiFor::Line(line, None) => {
             popover.anchor_key(react_button(line)).focus_return_key("write")
         }
@@ -57,10 +61,39 @@ pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
     popover.build_overlay(&look.k, over);
 }
 
+/// On top of a message's menu: what people answer with most, and a way to the rest.
+pub fn often(look: &Look, line: &LineId, at: Option<(f32, f32)>) -> El {
+    let size = if look.touch { 44.0 } else { 34.0 };
+    let some = OFTEN.iter().take(6).map(|emoji| {
+        let line = line.clone();
+        face(look, emoji, size).on_press(move |s: &mut Window| {
+            s.menu = None;
+            s.ask_here(Ask::React { line: line.clone(), key: (*emoji).into() });
+        })
+    });
+    let line = line.clone();
+    let rest = button(look, look.w.react, size)
+        .key("menu-react")
+        .on_press(move |s: &mut Window| {
+            s.menu = None;
+            s.emoji = Some(EmojiFor::Line(line.clone(), at));
+        })
+        .child(look.icon(&icons::PLUS, 20.0, look.k.c.text_muted));
+    row().key("often").focus_group().children(some).child(rest)
+}
+
 fn one(look: &Look, emoji: &'static str, size: f32) -> El {
-    el().key(emoji)
-        .role("button")
-        .label(emoji)
+    face(look, emoji, size).on_press(move |s: &mut Window, tx: &mut Tx| s.put_emoji(emoji, tx))
+}
+
+fn face(look: &Look, emoji: &'static str, size: f32) -> El {
+    let emoji_text = text(emoji).font(rune::TextStyle::new(size * 0.6, 400.0));
+    button(look, emoji, size).key(emoji).child(emoji_text)
+}
+
+fn button(look: &Look, label: &str, size: f32) -> El {
+    el().role("button")
+        .label(label)
         .focusable(true)
         .press_on_return()
         .size(size, size)
@@ -68,6 +101,4 @@ fn one(look: &Look, emoji: &'static str, size: f32) -> El {
         .radius(look.k.radius.sm)
         .hover(look.k.c.hover)
         .press(look.k.c.pressed)
-        .on_press(move |s: &mut Window, tx: &mut Tx| s.put_emoji(emoji, tx))
-        .child(text(emoji).font(rune::TextStyle::new(size * 0.6, 400.0)))
 }

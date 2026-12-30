@@ -1,8 +1,8 @@
 //! One line in a chat, and what can be done with it.
 
 use rune::{
-    Color, Cursor, El, PointerEvent, PointerKind, PointerPress, SurfaceFit, TextStyle, Tx, col, el,
-    row, text,
+    Anim, Color, Cursor, Drag, El, Haptic, ImpactStrength, Live, Phase, PointerEvent, PointerKind,
+    PointerPress, SurfaceFit, TextStyle, Tx, col, el, row, text,
 };
 use rune_kit::markdown::Dialect;
 use rune_kit::{
@@ -10,7 +10,7 @@ use rune_kit::{
 };
 use spjallapp_model::*;
 
-use crate::emoji::react_button;
+use crate::emoji::{often, react_button};
 use crate::style::Look;
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};
 use crate::{icons, time};
@@ -153,19 +153,7 @@ impl Shown<'_> {
             column = column.child(self.header(group));
         }
         // The bubble's own row, so that its buttons can stand beside it.
-        let (menu, held) = (self.id.clone(), self.id.clone());
-        let bubble = el()
-            .key("bubble")
-            .max_w(wide)
-            .on_secondary_press(move |s: &mut Window, at: PointerPress, _: &mut Tx| {
-                s.menu = Some(LineMenu { line: menu.clone(), at: Some((at.x, at.y)) });
-            })
-            .long_press_pointer_kinds([PointerKind::Touch])
-            .on_long_press(move |s: &mut Window, at: PointerEvent, _: &mut Tx| {
-                let at = Some((at.window_x, at.window_y));
-                s.menu = Some(LineMenu { line: held.clone(), at });
-            })
-            .child(self.body(wide));
+        let bubble = el().key("bubble").max_w(wide).child(self.body(wide));
         let bubble = if m.mine {
             // In the room at the side, so that the bubbles stand where the others' would.
             el().child(bubble).children(self.tick())
@@ -186,6 +174,18 @@ impl Shown<'_> {
             column = column.child(self.reactions());
         }
         column = column.children(self.doubt()).children(self.state()).children(self.seen());
+        // Anywhere on it, so that a finger does not have to hit the words.
+        let (menu, held) = (self.id.clone(), self.id.clone());
+        column = column
+            .on_secondary_press(move |s: &mut Window, at: PointerPress, _: &mut Tx| {
+                s.menu = Some(LineMenu { line: menu.clone(), at: Some((at.x, at.y)) });
+            })
+            .long_press_pointer_kinds([PointerKind::Touch])
+            .on_long_press(move |s: &mut Window, at: PointerEvent, tx: &mut Tx| {
+                let at = Some((at.window_x, at.window_y));
+                s.menu = Some(LineMenu { line: held.clone(), at });
+                tx.haptic(Haptic::Impact(ImpactStrength::Medium));
+            });
 
         let mut line = row()
             .role(if IPHONE { "group" } else { "article" })
@@ -205,7 +205,39 @@ impl Shown<'_> {
                 face
             });
         }
-        line.child(column)
+        let line = line.child(column);
+        if look.touch && can_answer(m) { self.pulled(line) } else { line }
+    }
+
+    /// A finger that pulls it to the right answers it, as in other apps for chats.
+    fn pulled(&self, line: El) -> El {
+        let look = self.look;
+        let id = self.id.clone();
+        let line = match self.s.pull.as_ref().filter(|pull| pull.line == id) {
+            Some(pull) => {
+                let back = if look.calm { Anim::INSTANT } else { look.k.motion.control.into() };
+                let arrow = el()
+                    .absolute(14.0, 0.0)
+                    .h_full()
+                    .center()
+                    .a11y_hidden()
+                    .live_opacity(&pull.shown)
+                    .child(look.icon(&icons::REPLY, 20.0, look.k.c.text_accent));
+                let line = line.live_offset(pull.by.smooth_with(back));
+                el().w_full().child(arrow).child(line)
+            }
+            None => el().w_full().child(line),
+        };
+        line.key("pull")
+            .touch_drag_axis(true)
+            .claims_drag_axis(true)
+            // Not for a mouse, which selects words.
+            .drag_threshold(f32::INFINITY)
+            .on_drag(move |s: &mut Window, drag: &mut Drag, tx: &mut Tx| {
+                if drag.touch() {
+                    s.pull(&id, drag, tx);
+                }
+            })
     }
 
     fn spoken(&self) -> String {
@@ -347,7 +379,8 @@ impl Shown<'_> {
             .style(style)
             .dialect(Dialect::default().hard_breaks(true).html_as_text(true))
             .wrap_anywhere(true)
-            .selectable(true)
+            // Not with a finger, which opens the menu or pulls instead. They can be copied there.
+            .selectable(!self.look.touch)
             .on_link_tx(|s: &mut Window, to, tx| s.follow(to, tx))
             .build(k);
         shown.max_w(wide - 24.0)
@@ -755,6 +788,52 @@ fn emoji_alone(words: &str) -> bool {
     (1..=3).contains(&count)
 }
 
+/// A message that a finger pulls aside.
+pub struct Pull {
+    pub line: LineId,
+    by: Live<[f32; 2]>,
+    /// The arrow behind it.
+    shown: Live<f32>,
+    /// Far enough to answer it when the finger is lifted.
+    far: bool,
+}
+
+const FAR: f32 = 56.0;
+
+impl Pull {
+    fn new(line: &LineId) -> Self {
+        Self { line: line.clone(), by: Live::new([0.0; 2]), shown: Live::new(0.0), far: false }
+    }
+}
+
+impl Window {
+    fn pull(&mut self, line: &LineId, drag: &Drag, tx: &mut Tx) {
+        if drag.phase == Phase::Down || self.pull.as_ref().is_none_or(|pull| pull.line != *line) {
+            self.pull = Some(Pull::new(line));
+        }
+        let Some(pull) = &mut self.pull else { return };
+        if drag.phase != Phase::Up {
+            // Harder to pull the further it is.
+            let by = drag.dx.max(0.0);
+            let by = by.min(FAR) + (by - FAR).max(0.0) * 0.2;
+            let far = by >= FAR;
+            if far && !pull.far {
+                tx.haptic(Haptic::Impact(ImpactStrength::Medium));
+            }
+            pull.far = far;
+            pull.by.snap([by, 0.0]);
+            pull.shown.snap((by / FAR).min(1.0));
+            return;
+        }
+        pull.by.set([0.0; 2]);
+        pull.shown.set(0.0);
+        if std::mem::take(&mut pull.far) && !drag.cancelled() {
+            self.start_reply(line);
+            tx.focus("write", false);
+        }
+    }
+}
+
 /// What can be done with a message, where it was pressed.
 pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
     let Some(LineMenu { line, at }) = &s.menu else {
@@ -771,27 +850,23 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
     if let Some((x, y)) = *at {
         menu = menu.at(x, y);
     }
+    if can_answer(m) {
+        menu = menu.custom(often(look, line, *at)).separator();
+    }
     if m.mine && m.sent == Sent::Yes {
         for words in sent_and_read(s, look, m) {
             menu = menu.group_label(words);
         }
     }
     if can_answer(m) {
-        let (reply, react, at) = (line.clone(), line.clone(), *at);
-        menu = menu
-            .item(item(w.reply, &icons::REPLY).key("menu-reply").on_select_tx(
-                move |s: &mut Window, tx| {
-                    s.menu = None;
-                    s.start_reply(&reply);
-                    tx.focus("write", false);
-                },
-            ))
-            .item(item(w.react, &icons::SMILE).key("menu-react").on_select(
-                move |s: &mut Window| {
-                    s.menu = None;
-                    s.emoji = Some(EmojiFor::Line(react.clone(), at));
-                },
-            ));
+        let reply = line.clone();
+        menu = menu.item(item(w.reply, &icons::REPLY).key("menu-reply").on_select_tx(
+            move |s: &mut Window, tx| {
+                s.menu = None;
+                s.start_reply(&reply);
+                tx.focus("write", false);
+            },
+        ));
     }
     let words =
         written(&m.body).or_else(|| file_of(&m.body)?.caption.as_ref().map(|c| c.to_string()));

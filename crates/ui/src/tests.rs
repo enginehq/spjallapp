@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime, TouchPhase};
 use spjallapp_model::*;
 
 use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
@@ -90,6 +90,24 @@ impl App {
     fn tap(&mut self, key: &str) {
         self.press(key);
         self.rt.set_touch_controls(true);
+        self.wait(0.4);
+    }
+
+    fn touch(&mut self, key: &str) {
+        let at = self.at(key);
+        self.finger(at, at, 0.05);
+    }
+
+    /// A finger that comes down at one place and is lifted at another.
+    fn finger(&mut self, from: (f32, f32), to: (f32, f32), seconds: f64) {
+        self.rt.touch(1, TouchPhase::Started, from.0, from.1, 0.0);
+        for step in 1..=10 {
+            self.wait(seconds / 10.0);
+            let part = step as f32 / 10.0;
+            let (x, y) = (from.0 + (to.0 - from.0) * part, from.1 + (to.1 - from.1) * part);
+            self.rt.touch(1, TouchPhase::Moved, x, y, seconds * part as f64);
+        }
+        self.rt.touch(1, TouchPhase::Ended, to.0, to.1, seconds);
         self.wait(0.4);
     }
 
@@ -594,6 +612,68 @@ fn a_right_click_opens_the_menu_of_that_message() {
     assert_eq!(app.rt.state.draft().reply.as_ref().unwrap().line, Some("m12".into()));
     app.write("ok");
     assert_eq!(app.text(), "ok", "the keyboard is in the field");
+}
+
+/// On a phone, and where the words of a message are.
+fn on_phone(line: &str) -> (App, (f32, f32)) {
+    let mut app = App::new(scenes::view(), (402.0, 874.0));
+    app.rt.set_touch_controls(true);
+    app.wait(0.5);
+    let [_, top, _, h] = rect(&app, line);
+    let at = app
+        .rt
+        .elements()
+        .iter()
+        .filter(|e| e.key.as_deref() == Some("words"))
+        .map(|e| (e.rect[0] + 20.0, e.rect[1] + 10.0))
+        .find(|(_, y)| (top..top + h).contains(y))
+        .expect("words in it");
+    (app, at)
+}
+
+fn answers(app: &App) -> Option<LineId> {
+    app.rt.state.draft().reply.as_ref()?.line.clone()
+}
+
+#[test]
+fn a_finger_that_stays_on_a_message_opens_its_menu() {
+    for line in ["m12", "m10"] {
+        for choose in [&["menu-reply"][..], &["👍"], &["menu-react", "🥳"]] {
+            let (mut app, at) = on_phone(line);
+            app.asked();
+            app.finger(at, at, 1.0);
+            let menu = app.rt.state.menu.as_ref().map(|m| m.line.clone());
+            assert_eq!(menu, Some(line.into()));
+            for key in choose {
+                app.touch(key);
+            }
+            assert!(app.rt.state.menu.is_none() && app.rt.state.emoji.is_none());
+            let key = choose.last().unwrap();
+            if *key == "menu-reply" {
+                assert_eq!(answers(&app), Some(line.into()));
+            } else {
+                assert_eq!(app.asked(), [Ask::React { line: line.into(), key: (*key).into() }]);
+                assert!(!app.rt.state.draft().text.focused, "no keyboard comes up");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_message_is_answered_by_pulling_it() {
+    for line in ["m12", "m10"] {
+        for (by, answered) in [((90.0, 6.0), true), ((30.0, 2.0), false), ((-90.0, 6.0), false)] {
+            let (mut app, at) = on_phone(line);
+            app.finger(at, (at.0 + by.0, at.1 + by.1), 0.25);
+            assert_eq!(answers(&app), answered.then(|| line.into()), "{line} by {by:?}");
+            assert!(app.rt.state.menu.is_none());
+        }
+        let (mut app, at) = on_phone(line);
+        let before = rect(&app, line)[1];
+        app.finger(at, (at.0 + 20.0, at.1 + 120.0), 0.25);
+        assert_eq!(answers(&app), None, "that is scrolling");
+        assert!(rect(&app, line)[1] > before + 50.0);
+    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ use spjallapp_model::*;
 
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::full::{Around, Full, Out};
+use crate::line::Pull;
 use crate::pictures::Pictures;
 use crate::style;
 use crate::welcome::{AllowAsk, May, Need};
@@ -79,6 +80,8 @@ pub struct Window {
     pub(crate) form: Form,
     pub(crate) sign: Sign,
     pub(crate) menu: Option<LineMenu>,
+    /// The message that a finger pulls aside, or did last.
+    pub(crate) pull: Option<Pull>,
     pub(crate) emoji: Option<EmojiFor>,
     pub(crate) zoom: ImageZoom,
     /// The list and the chat take turns. Set while drawing, read by the keyboard.
@@ -319,6 +322,7 @@ impl Window {
             form: Form::default(),
             sign: Sign::default(),
             menu: None,
+            pull: None,
             emoji: None,
             zoom: ImageZoom::new(),
             narrow: Cell::new(false),
@@ -670,6 +674,7 @@ impl Window {
     /// Another chat is on the screen than before.
     fn opened(&mut self) {
         (self.menu, self.emoji, self.flash) = (None, None, None);
+        self.pull = None;
         (self.seen, self.asked_older) = (None, None);
         (self.far_up, self.at_end, self.dropping) = (false, false, false);
         self.lines = 0..0;
