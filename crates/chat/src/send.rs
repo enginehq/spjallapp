@@ -3,9 +3,11 @@
 use crate::account::House;
 use crate::open::{Here, named};
 use crate::unsent::{NAME, PICTURE, name, went};
-use crate::words;
+use crate::{movie, words};
 use anyhow::{Context, Result, ensure};
-use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo};
+use matrix_sdk::attachment::{
+    AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
+};
 use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::room::reply::{EnforceThread, Reply};
 use matrix_sdk::ruma::events::Mentions;
@@ -20,6 +22,7 @@ use matrix_sdk_ui::timeline::{
 };
 use spjallapp_model::{ChatId, LineId, Member, Unsent};
 use std::path::Path;
+use std::time::Duration;
 
 impl House {
     /// In the SDK's store, which is encrypted.
@@ -130,6 +133,13 @@ impl Here {
     ) -> Result<()> {
         self.fits(bytes.len() as u64)?;
         let kind = mime_guess::from_path(&name).first_or_octet_stream();
+        let mut bytes = if kind == mime_guess::mime::IMAGE_JPEG {
+            crate::jpeg::without_whereabouts(bytes)
+        } else {
+            bytes
+        };
+        let film = matches!(kind.type_().as_str(), "video" | "audio");
+        let about = if film { movie::without_whereabouts(&mut bytes) } else { Default::default() };
         let size = UInt::try_from(bytes.len()).ok();
         let info = if kind.type_() == "image" {
             let pixels = imagesize::blob_size(&bytes).ok();
@@ -140,13 +150,22 @@ impl Here {
                 size,
                 ..Default::default()
             })
+        } else if kind.type_() == "video" {
+            AttachmentInfo::Video(BaseVideoInfo {
+                duration: about.millis.map(Duration::from_millis),
+                width: about.size.map(|(width, _)| width.into()),
+                height: about.size.map(|(_, height)| height.into()),
+                size,
+                ..Default::default()
+            })
+        } else if kind.type_() == "audio" {
+            AttachmentInfo::Audio(BaseAudioInfo {
+                duration: about.millis.map(Duration::from_millis),
+                size,
+                ..Default::default()
+            })
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
-        };
-        let bytes = if kind == mime_guess::mime::IMAGE_JPEG {
-            crate::jpeg::without_whereabouts(bytes)
-        } else {
-            bytes
         };
         let caption = caption.filter(|text| !text.trim().is_empty());
         let config = AttachmentConfig {
@@ -182,6 +201,27 @@ impl Here {
         Ok(())
     }
 
+    /// Sends a message on to other chats. A file goes with it as it is: the server has it already, and
+    /// the key to it is in the message.
+    pub async fn forward(&self, line: &LineId, to: &[ChatId]) -> Result<()> {
+        let event = self.find(line).await?;
+        let said = event.content().as_message().context("this cannot be forwarded")?;
+        // Whoever was named in it, or answered, need not be where it goes.
+        let content = RoomMessageEventContent::new(said.msgtype().clone());
+        for chat in to {
+            ensure!(
+                !self.house().leaving.lock().unwrap().contains(chat),
+                "{}",
+                words::leaving_it()
+            );
+            let room = self.house().client.get_room(&RoomId::parse(&*chat.0)?);
+            let room = room.context("no such chat")?;
+            let mark = serde_json::Map::from_iter([(FORWARDED.to_owned(), true.into())]);
+            room.send_queue().send(content.clone().into()).with_extra_content(mark).await?;
+        }
+        Ok(())
+    }
+
     pub async fn react(&self, line: &LineId, key: &str) -> Result<()> {
         let event = self.find(line).await?;
         self.timeline().toggle_reaction(&event.identifier(), key).await?;
@@ -212,6 +252,9 @@ impl Here {
         Ok(())
     }
 }
+
+/// In a message that somebody else wrote somewhere else.
+pub const FORWARDED: &str = "app.spjall.forwarded";
 
 /// What of mine was refused on this line, and will not go by itself.
 fn refused(event: &EventTimelineItem, me: &UserId) -> Vec<SendTarget> {

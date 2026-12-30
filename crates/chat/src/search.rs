@@ -79,7 +79,7 @@ impl House {
         Ok(())
     }
 
-    async fn hit(&self, room: &matrix_sdk::ruma::RoomId, event: &TimelineEvent) -> Option<Hit> {
+    pub async fn hit(&self, room: &matrix_sdk::ruma::RoomId, event: &TimelineEvent) -> Option<Hit> {
         let room = self.client.get_room(room)?;
         let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(said)) =
             event.raw().deserialize().ok()?
@@ -126,7 +126,7 @@ impl House {
     }
 }
 
-async fn name(room: &Room, who: &matrix_sdk::ruma::UserId) -> Arc<str> {
+pub async fn name(room: &Room, who: &matrix_sdk::ruma::UserId) -> Arc<str> {
     match room.get_member_no_sync(who).await {
         Ok(Some(member)) => member.name().into(),
         _ => who.localpart().into(),

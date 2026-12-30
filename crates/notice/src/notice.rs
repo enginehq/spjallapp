@@ -13,7 +13,7 @@ use objc2_core_foundation::{CFData, CFDictionary, CFRetained, CFString, CFType, 
 use objc2_foundation::{NSDictionary, NSFileManager, NSString};
 use objc2_security::*;
 use spjallapp_chat::{Key, Said, Secrets, peek};
-use spjallapp_push::{SEALED, SHARED, SPARE};
+use spjallapp_push::{SEALED, SHARED, SPARE, TELLING, Telling};
 
 /// As in the app.
 const ID: &str = "app.spjall";
@@ -46,11 +46,15 @@ define_class!(
             };
             let sealed = sealed.and_then(|sealed| sealed.downcast::<NSString>().ok());
             let answer = Answer { show: show.copy(), content };
+            let telling = telling();
+            if !telling.sound {
+                answer.is_quiet();
+            }
             let Some(sealed) = sealed.map(|sealed| sealed.to_string()) else { return };
             // Whatever goes wrong, the answer is given when it is dropped.
             std::thread::spawn(move || {
                 let mut answer = answer;
-                match said(&sealed) {
+                match said(&sealed, telling.words) {
                     Ok(said) => answer.says(&said),
                     Err(error) => eprintln!("a notice stays as it came: {error:#}"),
                 }
@@ -79,6 +83,14 @@ struct Answer {
 unsafe impl Send for Answer {}
 
 impl Answer {
+    fn is_quiet(&self) {
+        let none: Option<&AnyObject> = None;
+        // SAFETY: as in `says`. The sound may be nothing.
+        unsafe {
+            let () = msg_send![&*self.content, setSound: none];
+        }
+    }
+
     fn says(&mut self, said: &Said) {
         let (title, text) = (NSString::from_str(&said.title), NSString::from_str(&said.text));
         // SAFETY: a `UNMutableNotificationContent`, whose properties these are.
@@ -95,18 +107,28 @@ impl Drop for Answer {
     }
 }
 
-fn said(sealed: &str) -> Result<Said> {
+/// The folder that the app shares with this.
+fn shared() -> Option<PathBuf> {
+    let shared = NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(SHARED))?;
+    Some(PathBuf::from(shared.path()?.to_string()))
+}
+
+/// What somebody chose in the app's settings.
+fn telling() -> Telling {
+    let chosen = shared().and_then(|shared| std::fs::read_to_string(shared.join(TELLING)).ok());
+    chosen.map_or(Telling::default(), |chosen| Telling::read(&chosen))
+}
+
+fn said(sealed: &str, words: bool) -> Result<Said> {
     let key = Item(format!("{ACCOUNT} push")).read()?.context("there is no key for notices")?;
     let key = Key::read(std::str::from_utf8(&key)?).context("the key for notices is damaged")?;
     let news = key.open(sealed).context("it is not from our server")?;
-    let shared = NSFileManager::defaultManager()
-        .containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(SHARED))
-        .and_then(|shared| shared.path())
-        .context("there is no folder to share with the app")?;
-    let spare = PathBuf::from(shared.to_string()).join(SPARE).join(ACCOUNT);
+    let shared = shared().context("there is no folder to share with the app")?;
+    let spare = shared.join(SPARE).join(ACCOUNT);
     let desk = desk();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let said = runtime.block_on(peek(&news, &Item(ACCOUNT.into()), &spare, &desk));
+    let said = runtime.block_on(peek(&news, words, &Item(ACCOUNT.into()), &spare, &desk));
     // It closes what it has open there.
     drop(runtime);
     let _ = std::fs::remove_dir_all(&desk);

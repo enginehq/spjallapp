@@ -102,11 +102,56 @@ pub enum Ask {
     Accept(ChatId),
     Decline(ChatId),
     Leave(ChatId),
-    Mute(ChatId, bool),
+    Mute(ChatId, Mute),
+    /// Keeps the chat at the top, on all my devices.
+    Pin(ChatId, bool),
+    /// Puts it in a list of its own, or back.
+    Archive(ChatId, bool),
     /// In the open chat.
     Invite(PersonId),
     Remove(PersonId),
     Rename(String),
+    /// What the open chat is about.
+    Describe(String),
+    /// The picture of the open chat: a PNG or JPEG.
+    Picture(PathBuf),
+    /// Makes somebody in the open chat an admin, or takes that back.
+    Admin(PersonId, bool),
+
+    /// Sends the message on to these chats, as it is.
+    Forward {
+        line: LineId,
+        to: Vec<ChatId>,
+    },
+    /// Marks a message for myself. By [`Message::event`](crate::Message).
+    Star {
+        chat: ChatId,
+        message: Arc<str>,
+        on: bool,
+    },
+    /// Fill `View::starred`.
+    Starred,
+    /// Shows a message at the top of the open chat, for everybody.
+    PinMessage {
+        message: Arc<str>,
+        on: bool,
+    },
+    /// Fill `View::shared` for the open chat, and with `more` look further back first.
+    Shared {
+        more: bool,
+    },
+    /// The list of calls was looked at.
+    CallsSeen,
+
+    /// Hear no more from somebody, or again.
+    Block(PersonId, bool),
+    /// Tells whoever runs the server about somebody in the open chat. The server cannot read
+    /// messages, so what is in the message goes with it.
+    Report {
+        who: PersonId,
+        message: Option<Arc<str>>,
+        why: String,
+    },
 
     /// What others see me as.
     CallMe(String),
@@ -150,7 +195,20 @@ pub enum Ask {
         new: String,
     },
 
+    /// Closes my account for good, and removes everything this device keeps.
+    DeleteAccount {
+        password: String,
+    },
+
     Dismiss,
+}
+
+/// How long a chat is not to disturb.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mute {
+    No,
+    Until(crate::Millis),
+    Always,
 }
 
 #[derive(Clone, PartialEq)]
@@ -219,6 +277,20 @@ impl std::fmt::Debug for Ask {
             Self::RemoveDevice { .. } => "RemoveDevice",
             Self::StartOver { .. } => "StartOver",
             Self::ChangePassword { .. } => "ChangePassword",
+            Self::Pin(..) => "Pin",
+            Self::Archive(..) => "Archive",
+            Self::Describe(_) => "Describe",
+            Self::Picture(_) => "Picture",
+            Self::Admin(..) => "Admin",
+            Self::Forward { .. } => "Forward",
+            Self::Star { .. } => "Star",
+            Self::Starred => "Starred",
+            Self::PinMessage { .. } => "PinMessage",
+            Self::Shared { .. } => "Shared",
+            Self::CallsSeen => "CallsSeen",
+            Self::Block(..) => "Block",
+            Self::Report { .. } => "Report",
+            Self::DeleteAccount { .. } => "DeleteAccount",
             Self::Dismiss => "Dismiss",
         };
         f.write_str(name)

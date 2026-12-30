@@ -39,7 +39,7 @@ async fn news(from: &Device, chat: &ChatId, group: Option<&str>) -> News {
 
 async fn said(news: &News, home: &Path) -> Said {
     let desk = tempfile::tempdir().unwrap();
-    peek(news, &InFile(home.join("session")), &home.join("spare"), desk.path()).await
+    peek(news, true, &InFile(home.join("session")), &home.join("spare"), desk.path()).await
 }
 
 fn says(title: &str, text: &str) -> Said {

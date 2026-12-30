@@ -44,9 +44,9 @@ pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Te
 }
 
 impl Tell {
-    pub fn tell(&self, told: Told, handle: &AppHandle<Window>) {
+    pub fn tell(&self, told: Told, heard: bool, handle: &AppHandle<Window>) {
         let name = |about: &About| format!("{}{}", self.0, about.name());
-        tell(told, handle, name, |name| self.group(name));
+        tell(told, heard, handle, name, |name| self.group(name));
     }
 
     /// What belongs together. Linux would show only the newest of each group.
@@ -57,6 +57,7 @@ impl Tell {
 
 fn tell(
     told: Told,
+    heard: bool,
     handle: &AppHandle<Window>,
     name: impl Fn(&About) -> String,
     group: impl Fn(&str) -> String,
@@ -83,7 +84,7 @@ fn tell(
                 .group(group)
                 .urgency(urgency)
                 // A call rings by itself.
-                .sound(!call),
+                .sound(!call && heard),
         );
     }
     let read: Vec<_> = told.read.iter().map(name).collect();

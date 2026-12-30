@@ -17,7 +17,11 @@ use spjallapp_model::*;
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::full::{Around, Full, Out};
 use crate::line::Pull;
+use crate::lock::Lock;
+use crate::mention;
+use crate::photos::{For, Photos};
 use crate::pictures::Pictures;
+use crate::player::Playing;
 use crate::style;
 use crate::welcome::{AllowAsk, May, Need};
 use crate::words::WORDS;
@@ -50,6 +54,16 @@ pub struct Window {
     pub(crate) theme: KitTheme,
     pub(crate) scheme: ColorScheme,
     on_scheme: Box<dyn Fn(ColorScheme)>,
+    /// What a notice may say and whether it is heard, on this device.
+    pub(crate) notices: Notices,
+    on_notices: Box<dyn Fn(Notices)>,
+    pub(crate) lock: Lock,
+    pub(crate) waker: Option<Waker>,
+    pub(crate) on_sound: Box<dyn Fn(bool)>,
+    /// A few words about something small that did not go well.
+    said: Option<&'static str>,
+    /// What this copy of the app is called, on the page about it.
+    pub(crate) version: String,
     /// Which part of the settings is shown where they do not all fit.
     pub(crate) part: Part,
     /// For pictures: whatever this is, it looks as it does on a phone.
@@ -74,14 +88,30 @@ pub struct Window {
     pub(crate) drafts: HashMap<ChatId, Draft>,
     pub(crate) nothing: Draft,
     pub(crate) filter: TextEdit,
+    /// The list shows the chats that were put away.
+    pub(crate) archived: bool,
     pub(crate) details: bool,
     pub(crate) sheet: Option<Sheet>,
     over_settings: bool,
+    over_shared: bool,
     /// Where every part is a page: `part` is open, and not only the list of them.
     pub(crate) in_part: bool,
     pub(crate) form: Form,
     pub(crate) sign: Sign,
     pub(crate) menu: Option<LineMenu>,
+    /// The menu of a chat in the list, and where it was asked for.
+    pub(crate) chat_menu: Option<(ChatId, (f32, f32))>,
+    pub(crate) member_menu: Option<PersonId>,
+    /// What to attach is being chosen, on a phone.
+    pub(crate) attaching: bool,
+    pub(crate) photos: Photos,
+    pub(crate) playing: Option<Playing>,
+    /// Which of the pinned messages stands above the lines.
+    pub(crate) pin: usize,
+    /// Which of the names that are suggested is chosen, and the @ for which none are wanted.
+    pub(crate) mention: (usize, Option<usize>),
+    /// Who was reported, until the server has it.
+    reporting: Option<Person>,
     /// The message that a finger pulls aside, or did last.
     pub(crate) pull: Option<Pull>,
     pub(crate) emoji: Option<EmojiFor>,
@@ -186,6 +216,25 @@ pub enum Sheet {
     SignOut,
     Leave,
     Remove(Person),
+    /// For how long a chat is not to disturb.
+    Mute(ChatId),
+    /// The calls there were.
+    Calls,
+    /// The messages I starred, in one chat or in all of them.
+    Starred(Option<ChatId>),
+    /// To which chats a message goes on.
+    Forward(LineId),
+    /// The photos, files and links of the open chat.
+    Shared,
+    Block(Person),
+    Blocked,
+    Report {
+        who: Person,
+        message: Option<Arc<str>>,
+    },
+    /// The server has it.
+    Reported(Person),
+    DeleteAccount,
     Delete(LineId),
     /// Calls that anybody can join who has their link.
     CallLink,
@@ -199,6 +248,24 @@ pub enum Sheet {
         media: MediaId,
         name: Arc<str>,
     },
+    /// Fills the window with what is playing.
+    Video {
+        media: MediaId,
+        name: Arc<str>,
+    },
+}
+
+/// What a notice may say, and whether it is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Notices {
+    pub words: bool,
+    pub sound: bool,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        Self { words: true, sound: true }
+    }
 }
 
 /// What the settings are divided into: beside each other in a window that is wide enough, and else a
@@ -207,10 +274,12 @@ pub enum Sheet {
 pub enum Part {
     #[default]
     Account,
-    General,
     Privacy,
-    Devices,
+    Notices,
+    Chats,
     Calls,
+    Devices,
+    About,
 }
 
 impl Sheet {
@@ -225,6 +294,10 @@ impl Sheet {
                 | Self::Changed(_)
                 | Self::Delete(_)
                 | Self::Picture { .. }
+                | Self::Video { .. }
+                | Self::Forward(_)
+                | Self::Shared
+                | Self::Report { .. }
         )
     }
 }
@@ -238,6 +311,11 @@ pub struct Form {
     /// What I am called.
     pub me: TextEdit,
     pub who: Vec<Person>,
+    /// Where a message is to go.
+    pub chats: Vec<ChatId>,
+    pub about: TextEdit,
+    /// Which of the lists on a page is shown.
+    pub tab: usize,
     /// The lists of microphones, speakers and cameras.
     pub lists: [SelectState; 3],
 }
@@ -307,6 +385,13 @@ impl Window {
             theme: style::theme(),
             scheme: ColorScheme::System,
             on_scheme: Box::new(|_| ()),
+            notices: Notices::default(),
+            on_notices: Box::new(|_| ()),
+            lock: Lock::default(),
+            waker: None,
+            on_sound: Box::new(|_| ()),
+            said: None,
+            version: env!("CARGO_PKG_VERSION").into(),
             part: Part::default(),
             as_phone: false,
             calls: Calls::default(),
@@ -322,13 +407,23 @@ impl Window {
             drafts: HashMap::new(),
             nothing: Draft::default(),
             filter: TextEdit::default(),
+            archived: false,
             details: false,
             sheet: None,
             over_settings: false,
+            over_shared: false,
             in_part: false,
             form: Form::default(),
             sign: Sign::default(),
             menu: None,
+            chat_menu: None,
+            member_menu: None,
+            attaching: false,
+            photos: Photos::default(),
+            playing: None,
+            pin: 0,
+            mention: (0, None),
+            reporting: None,
             pull: None,
             emoji: None,
             zoom: ImageZoom::new(),
@@ -414,6 +509,22 @@ impl Window {
         (self.on_scheme)(scheme);
     }
 
+    /// What a notice may say and whether it is heard, and what is to be done when that is changed.
+    pub fn on_notices(mut self, now: Notices, tell: impl Fn(Notices) + 'static) -> Self {
+        (self.notices, self.on_notices) = (now, Box::new(tell));
+        self
+    }
+
+    pub(crate) fn choose_notices(&mut self, notices: Notices) {
+        self.notices = notices;
+        (self.on_notices)(notices);
+    }
+
+    pub fn version(mut self, version: &str) -> Self {
+        self.version = version.into();
+        self
+    }
+
     /// Tells which addresses are links to calls, and on which server. Those are joined here instead
     /// of in a browser.
     pub fn reads_link(mut self, server: impl Fn(&str) -> Option<String> + 'static) -> Self {
@@ -455,6 +566,8 @@ impl Window {
 
     /// For `AppSpec::setup`: pictures are decoded on other threads, which wake the window.
     pub fn start(&mut self, waker: Waker) {
+        self.waker = Some(waker.clone());
+        self.photos.start(waker.clone());
         self.pictures.start(waker, &self.view.media);
         self.want_faces();
     }
@@ -530,6 +643,10 @@ impl Window {
         let (was, is) = (by_link(&self.calls), by_link(&calls));
         let before = self.calls.current.is_some();
         self.calls = calls;
+        // Nothing is played over a call, or over one that rings.
+        if self.calls.current.is_some() || self.calls.ringing.is_some() {
+            self.pause();
+        }
         match (before, self.calls.current.is_some()) {
             // The buttons need to know what there is to choose from.
             (false, true) if self.touch.get() => {
@@ -620,6 +737,15 @@ impl Window {
         self.name_draft();
         self.pictures.refresh(&self.view.media);
         self.want_faces();
+        self.play_when_there();
+        if self.view.reported != before.reported
+            && let Some(who) = self.reporting.take()
+        {
+            self.show(Sheet::Reported(who));
+        }
+        if self.sheet == Some(Sheet::Calls) && self.view.calls.missed > 0 {
+            self.ask(Ask::CallsSeen);
+        }
         // It was read on another device.
         let waits = |view: &View| {
             let open = view.open.as_ref()?;
@@ -650,6 +776,10 @@ impl Window {
         self.secret = old.secret;
         (self.theme, self.as_phone) = (old.theme, old.as_phone);
         (self.scheme, self.on_scheme) = (old.scheme, old.on_scheme);
+        (self.notices, self.on_notices) = (old.notices, old.on_notices);
+        (self.lock, self.version) = (old.lock.signed_out(), old.version);
+        (self.waker, self.on_sound) = (old.waker, old.on_sound);
+        self.photos = old.photos.empty();
         self.active = old.active;
         self.looking_at = old.looking_at;
         self.sign = old.sign;
@@ -681,7 +811,9 @@ impl Window {
     /// Another chat is on the screen than before.
     fn opened(&mut self) {
         (self.menu, self.emoji, self.flash) = (None, None, None);
-        self.pull = None;
+        (self.member_menu, self.attaching, self.pull) = (None, false, None);
+        (self.pin, self.mention) = (0, (0, None));
+        self.stop_playing();
         (self.seen, self.asked_older) = (None, None);
         (self.far_up, self.at_end, self.dropping) = (false, false, false);
         self.lines = 0..0;
@@ -741,6 +873,24 @@ impl Window {
             faces.extend(open.picture.clone());
         }
         faces.extend(self.view.found.people.iter().filter_map(|p| p.picture.clone()));
+        // These have the faces of chats that may be far down in the list.
+        let calls = self.view.calls.calls.iter().take(40).map(|call| &call.chat);
+        let marked = self.view.starred.iter().take(40).map(|hit| &hit.chat);
+        let of: HashSet<_> = match &self.sheet {
+            Some(Sheet::Calls) => calls.collect(),
+            Some(Sheet::Starred(_)) => marked.collect(),
+            Some(Sheet::Blocked) => {
+                faces.extend(self.view.blocked.iter().filter_map(|p| p.picture.clone()));
+                HashSet::new()
+            }
+            Some(Sheet::Forward(_)) => self.view.chats.iter().take(60).map(|c| &c.id).collect(),
+            _ => HashSet::new(),
+        };
+        let chats = self.view.chats.iter().filter(|chat| of.contains(&chat.id));
+        faces.extend(chats.filter_map(|chat| chat.picture.clone()));
+        if self.sheet == Some(Sheet::Shared) || self.over_shared() {
+            faces.extend(self.shared_pictures().cloned());
+        }
         faces
     }
 
@@ -966,6 +1116,7 @@ impl Window {
         if !active {
             self.keep_drafts();
         }
+        self.lock.became_active(active);
         // Perhaps they were in the system's settings.
         self.ask_allow(AllowAsk::Look);
         self.look_at_lines();
@@ -980,6 +1131,7 @@ impl Window {
             && calls.any(|call| call.chat == open.id))
             || (self.details && !self.roomy.get())
             || self.sheet.is_some()
+            || self.is_locked()
             || self.view.safety.checking.is_some()
             || self.view.safety.other_backup.is_some()
             || self.view.safety.new_key.is_some();
@@ -1132,6 +1284,7 @@ impl Window {
     }
 
     pub(crate) fn typed(&mut self, tx: &mut Tx) {
+        self.mention.0 = 0;
         if self.keep.is_none() {
             self.keep = Some(tx.clock() + KEEP_AFTER);
             tx.wake_after_key(KEEP, std::time::Duration::from_secs_f64(KEEP_AFTER));
@@ -1220,7 +1373,10 @@ impl Window {
     }
 
     /// Keys in the field where messages are written.
-    pub(crate) fn write_key(&mut self, key: &KeyEvent, _: &mut Tx) -> bool {
+    pub(crate) fn write_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        if mention::key(self, key, tx) {
+            return true;
+        }
         let draft = self.draft();
         let plain = key.mods == rune::Mods::default();
         match key.key {
@@ -1318,6 +1474,34 @@ impl Window {
         draft.text.focused = true;
     }
 
+    /// The same for a chat that may not be open any more.
+    pub(crate) fn attach_in(&mut self, chat: &ChatId, path: PathBuf) {
+        if self.open().is_some_and(|open| open.id == *chat) {
+            // Without the keyboard, which would cover what was chosen.
+            let focused = self.draft().text.focused;
+            self.attach(&[path]);
+            self.draft_mut().text.focused = focused;
+        } else {
+            self.drafts.entry(chat.clone()).or_default().files.push(path);
+        }
+    }
+
+    /// Says it until it is put away.
+    pub(crate) fn note(&mut self, words: &'static str) {
+        self.said = Some(words);
+    }
+
+    /// Something went wrong that belongs to no message.
+    pub(crate) fn trouble(&self) -> Option<&str> {
+        self.said.or(self.view.trouble.as_deref())
+    }
+
+    pub(crate) fn dismiss(&mut self) {
+        if self.said.take().is_none() {
+            self.ask(Ask::Dismiss);
+        }
+    }
+
     pub(crate) fn choose_files(&mut self, tx: &mut Tx) {
         // The chat may be another one by the time the dialog closes.
         let chat = self.picked.clone();
@@ -1362,23 +1546,21 @@ impl Window {
     }
 
     pub(crate) fn choose_my_picture(&mut self, title: &str, tx: &mut Tx) {
-        let kinds = ["png", "jpg", "jpeg"].map(String::from).to_vec();
-        let options = FileDialogOptions {
-            filters: vec![(title.into(), kinds)],
-            ..FileDialogOptions::default()
-        };
-        tx.open_file(options, |s: &mut Window, answer, _| {
-            if let Ok(Some(path)) = answer {
-                s.ask(Ask::MyPicture(path));
-            }
-        });
+        self.choose_picture(title, For::Me, tx);
+    }
+
+    /// For the open chat, also when another one is open by the time it was chosen.
+    pub(crate) fn choose_chat_picture(&mut self, title: &str, tx: &mut Tx) {
+        if let Some(chat) = self.picked.clone() {
+            self.choose_picture(title, For::Chat(chat), tx);
+        }
     }
 
     // ---- What stands over the window
 
     /// The settings, whatever else is shown. Nothing before somebody has signed in.
     pub fn open_settings(&mut self) {
-        if matches!(self.view.stage, Stage::Ready { .. }) {
+        if matches!(self.view.stage, Stage::Ready { .. }) && !self.is_locked() {
             // What needs something done comes first.
             let waits = self.waits().is_some();
             self.show_part(if waits { Part::Privacy } else { Part::Account });
@@ -1427,15 +1609,27 @@ impl Window {
         if self.leaving == Leaving::Waiting {
             return;
         }
-        self.menu = None;
-        self.emoji = None;
+        (self.menu, self.emoji) = (None, None);
+        (self.chat_menu, self.member_menu, self.attaching) = (None, None, false);
         self.form = Form::default();
         self.leaving = Leaving::No;
         match &sheet {
             Sheet::NewChat { .. } | Sheet::AddPeople => self.form.find = field(""),
             Sheet::Rename => {
-                self.form.name = field(self.open().map_or("", |open| &open.name));
+                let open = self.open().cloned();
+                let (name, about) =
+                    open.as_ref().map_or(("", ""), |open| (&*open.name, &*open.about));
+                (self.form.name, self.form.about) = (field(name), TextEdit::new(about));
+                self.form.name.focused = !self.touch.get();
             }
+            Sheet::Forward(_) => {
+                self.form.find = field("");
+                self.form.find.focused = !self.touch.get();
+            }
+            Sheet::Calls => self.ask(Ask::CallsSeen),
+            Sheet::Starred(_) => self.ask(Ask::Starred),
+            Sheet::Shared => self.ask_here(Ask::Shared { more: false }),
+            Sheet::Report { .. } => self.form.about = field(""),
             Sheet::Settings => {
                 self.ask(Ask::MyDevices);
                 if self.part == Part::Calls && !self.touch.get() {
@@ -1446,9 +1640,11 @@ impl Window {
                 self.form.name = field("");
                 self.ask(Ask::MyDevices);
             }
-            Sheet::EnterKey | Sheet::RemoveDevice(_) | Sheet::StartOver | Sheet::ChangePassword => {
-                self.form.name = field("")
-            }
+            Sheet::EnterKey
+            | Sheet::RemoveDevice(_)
+            | Sheet::StartOver
+            | Sheet::ChangePassword
+            | Sheet::DeleteAccount => self.form.name = field(""),
             Sheet::CallDevices => self.ask_call(CallAsk::FindDevices),
             Sheet::Welcome => self.ask_allow(AllowAsk::Look),
             Sheet::Picture { media, .. } => {
@@ -1462,12 +1658,50 @@ impl Window {
         let settings = self.sheet == Some(Sheet::Settings) || self.over_settings();
         self.over_settings = settings && sheet != Sheet::Settings;
         self.in_part &= settings;
+        // The photos of a chat are there again after one of them.
+        self.over_shared = matches!(sheet, Sheet::Picture { .. } | Sheet::Video { .. })
+            && (self.sheet == Some(Sheet::Shared) || self.over_shared());
         if settings || sheet == Sheet::Settings {
             self.fill_in_me();
         }
         self.sheet = Some(sheet);
         self.tell_secret();
+        self.want_faces();
         self.look_at_lines();
+    }
+
+    pub(crate) fn over_shared(&self) -> bool {
+        self.over_shared && self.sheet.is_some()
+    }
+
+    /// The pictures on the page of the open chat, as many as fit on a few screens.
+    fn shared_pictures(&self) -> impl Iterator<Item = &MediaId> {
+        let open = self.open().map(|open| &open.id);
+        let shared = self.view.shared.iter().filter(move |shared| Some(&shared.chat) == open);
+        shared.flat_map(|shared| &shared.pictures).take(120).filter_map(|sent| match &sent.body {
+            Body::Picture(file) => Some(&file.media),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn report(&mut self, who: &Person, message: Option<Arc<str>>) {
+        let why = self.form.about.text.trim().to_string();
+        self.reporting = Some(who.clone());
+        self.ask_here(Ask::Report { who: who.id.clone(), message, why });
+        self.hide();
+    }
+
+    /// They are among those I do not want to hear from.
+    pub(crate) fn has_blocked(&self, who: &PersonId) -> bool {
+        self.view.blocked.iter().any(|person| person.id == *who)
+    }
+
+    /// The other one in a private chat.
+    pub(crate) fn other(&self) -> Option<&Person> {
+        let open = self.open().filter(|open| open.kind == Kind::Private)?;
+        let Stage::Ready { me, .. } = &self.view.stage else { return None };
+        let mut others = open.members.iter().filter(|member| member.person.id != me.id);
+        others.next().map(|member| &member.person)
     }
 
     /// Whether the settings are to be there again after what is shown now.
@@ -1477,6 +1711,9 @@ impl Window {
 
     /// Puts away what is shown, for what it was opened from.
     pub(crate) fn back(&mut self) {
+        if self.over_shared() {
+            return self.show(Sheet::Shared);
+        }
         if !self.over_settings() {
             return self.hide();
         }
@@ -1484,6 +1721,12 @@ impl Window {
             self.ask_allow(AllowAsk::Seen);
         }
         self.show(Sheet::Settings);
+    }
+
+    /// Everything that was opened from another is put away with it.
+    pub(crate) fn over_nothing(&mut self) {
+        (self.over_settings, self.over_shared) = (false, false);
+        self.hide();
     }
 
     pub(crate) fn hide(&mut self) {
@@ -1497,6 +1740,10 @@ impl Window {
         self.find = None;
         self.form = Form::default();
         self.pictures.shrink();
+        // A video goes with its window, and a voice message is heard on.
+        if self.playing.as_ref().is_some_and(|playing| playing.video) {
+            self.stop_playing();
+        }
         self.look_at_lines();
     }
 
@@ -1561,6 +1808,19 @@ impl Window {
         at.is_none()
     }
 
+    pub(crate) fn show_archived(&mut self, on: bool) {
+        self.archived = on;
+        self.filter = TextEdit::default();
+        self.search = None;
+    }
+
+    pub(crate) fn toggle_chat(&mut self, chat: &ChatId) {
+        match self.form.chats.iter().position(|one| one == chat) {
+            Some(at) => drop(self.form.chats.remove(at)),
+            None => self.form.chats.push(chat.clone()),
+        }
+    }
+
     pub(crate) fn put_emoji(&mut self, emoji: &str, tx: &mut Tx) {
         match self.emoji.take() {
             Some(EmojiFor::Line(line, _)) => self.ask_here(Ask::React { line, key: emoji.into() }),
@@ -1594,7 +1854,8 @@ impl Window {
 
     /// For `AppSpec::on_key`: what no field or button wanted.
     pub fn key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
-        if !matches!(self.view.stage, Stage::Ready { .. }) || self.sheet.is_some() {
+        let hidden = self.sheet.is_some() || self.is_locked();
+        if !matches!(self.view.stage, Stage::Ready { .. }) || hidden {
             return false;
         }
         if key.is_command('k') {
@@ -1625,6 +1886,8 @@ impl Window {
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         self.tell_around(tx);
+        let ready = matches!(self.view.stage, Stage::Ready { .. });
+        changed |= self.lock.poll(ready, tx) | self.look_at_player(now, tx) | self.take_photos();
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();

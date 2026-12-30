@@ -1,8 +1,8 @@
 //! What there is to know about the open chat, beside it or in its place.
 
 use rune::{El, ScrollSpec, col, el, row, spacer};
-use rune_kit::{ButtonVariant, Switch};
-use spjallapp_model::{Ask, Kind, Stage};
+use rune_kit::ButtonVariant;
+use spjallapp_model::{Kind, Stage};
 
 use crate::style::Look;
 use crate::view::Edges;
@@ -69,7 +69,11 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
                         .max_w(width - 64.0),
                 ),
         );
-    if group && open.may.rename {
+    if !open.about.is_empty() {
+        let about = look.body(&*open.about).wrap().align(rune::Align::Center);
+        head = head.child(about.key("about").pt(6.0));
+    }
+    if group && (open.may.rename || open.may.describe || open.may.picture) {
         head = head.child(
             action(&icons::PEN, w.rename)
                 .on_press(|s: &mut Window| s.show(Sheet::Rename))
@@ -79,20 +83,37 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
     }
 
     let id = open.id.clone();
-    let muted = s.view.chats.iter().any(|chat| chat.id == open.id && chat.muted);
-    let quiet = row()
-        .w_full()
-        .h(44.0)
-        .gap(10.0)
-        .items_center()
-        .child(look.body(w.notifications).grow(1.0).a11y_hidden())
-        .child(
-            Switch::new(!muted)
-                .on_toggle(move |s: &mut Window| s.ask(Ask::Mute(id.clone(), !muted)))
-                .build(k)
-                .label(w.notifications)
-                .key("notifications"),
-        );
+    let known = s.view.chats.iter().find(|chat| chat.id == open.id);
+    let quiet = known.map(|chat| {
+        let how = look.quiet(crate::list::how_quiet(look, chat)).truncate();
+        let icon = if chat.muted { &icons::BELL_OFF } else { &icons::BELL };
+        let to = move |s: &mut Window| s.show(Sheet::Mute(id.clone()));
+        look.leads_and_says(icon, w.notifications, false, Some(how), to).key("notifications")
+    });
+    let shared =
+        look.leads(&icons::PICTURE, w.shared, false, |s| s.show(Sheet::Shared)).key("shared");
+    let id = open.id.clone();
+    let starred = look
+        .leads(&icons::STAR, w.starred, false, move |s| s.show(Sheet::Starred(Some(id.clone()))))
+        .key("starred");
+    let rows = look.group(quiet.into_iter().chain([shared, starred]));
+
+    // What can be done about the others of a group is in the list of them.
+    let about_them = s.other().map(|other| {
+        let (who, reported) = (other.clone(), other.clone());
+        let on = s.has_blocked(&other.id);
+        let block = look
+            .leads(&icons::BLOCK, if on { w.unblock } else { w.block }, !on, move |s| {
+                s.show(Sheet::Block(who.clone()))
+            })
+            .key("block");
+        let report = look
+            .leads(&icons::FLAG, w.report, true, move |s| {
+                s.show(Sheet::Report { who: reported.clone(), message: None })
+            })
+            .key("report");
+        look.group([block, report]).mt(16.0)
+    });
 
     let mut members = col()
         .w_full()
@@ -170,10 +191,9 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
                             col()
                                 .w(inside.min(460.0))
                                 .child(head)
-                                .child(look.line())
-                                .child(quiet)
-                                .child(look.line())
-                                .child(members),
+                                .child(rows)
+                                .child(members)
+                                .children(about_them),
                         ),
                 ),
         )

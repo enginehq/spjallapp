@@ -90,6 +90,16 @@ pub fn length(millis: u64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// How long a call was.
+pub fn spoken(millis: u64, w: &Words) -> String {
+    let s = millis / 1000;
+    match (s / 3600, s / 60 % 60, s % 60) {
+        (0, 0, s) => format!("{s} {}", w.seconds),
+        (0, m, _) => format!("{m} {}", w.minutes),
+        (h, m, _) => format!("{h} {} {m} {}", w.hours, w.minutes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +117,8 @@ mod tests {
         assert_eq!(now.short(monday - 4 * DAY as u64, en), "Thu");
         assert_eq!(now.day(monday - 362 * DAY as u64, en), "Wednesday 31 December 2025");
         assert_eq!(length(14_000), "0:14");
+        assert_eq!(spoken(41_900, en), "41 sec");
+        assert_eq!(spoken(725_000, en), "12 min");
+        assert_eq!(spoken(3_725_000, en), "1 h 2 min");
     }
 }

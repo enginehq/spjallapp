@@ -123,7 +123,9 @@ impl Calls {
         }
 
         let mut invited = Vec::new();
-        for invite in calls.invites.iter() {
+        // The server passes on nothing more of theirs, but it may have been on its way.
+        let blocked = |id: &PersonId| view.blocked.iter().any(|person| person.id == *id);
+        for invite in calls.invites.iter().filter(|invite| !blocked(&invite.from)) {
             let chat = view.chats.iter().find(|chat| chat.id == invite.chat);
             invited.push(Invited {
                 chat: invite.chat.clone(),

@@ -69,6 +69,13 @@ words! {
     in_call: "Call in progress";
     names_you: "Mentions you";
     settings: "Settings";
+    pin_chat: "Pin";
+    unpin: "Unpin";
+    pinned: "Pinned";
+    archive: "Archive";
+    unarchive: "Unarchive";
+    archived: "Archived";
+    no_archived: "No archived chats";
     choose_chat: "Choose a chat to read it here.";
 
     // Connection
@@ -106,7 +113,12 @@ words! {
     sound: "Voice message";
     video: "Video";
     picture: "Picture";
-    play_later: "Cannot be played here yet. Save it to play it.";
+    play: "Play";
+    pause: "Pause";
+    play_at: "Position";
+    loading: "Loading…";
+    cannot_play: "This cannot be played here. Save it to open it in another app.";
+    not_in_call: "Not during a call";
     zoom_in: "Zoom in";
     zoom_out: "Zoom out";
     zoom_fit: "Fit";
@@ -116,6 +128,10 @@ words! {
     caption: "Add a caption…";
     send: "Send";
     attach: "Attach files";
+    photo_library: "Photos";
+    take_photo: "Camera";
+    from_files: "Files";
+    no_photo: "The photo could not be read.";
     remove_file: "Remove";
     drop_here: "Drop to attach";
     pasted: "Pasted picture";
@@ -130,6 +146,17 @@ words! {
     edit: "Edit";
     save_as: "Save as…";
     more: "More";
+    forward: "Forward";
+    forward_to: "Forward to";
+    forwarded: "Forwarded";
+    star: "Star";
+    starred_one: "Starred";
+    unstar: "Remove star";
+    starred: "Starred messages";
+    no_starred: "No starred messages";
+    no_starred_help: "Open the menu of a message and choose Star. Only you see it.";
+    pin_message: "Pin for everybody";
+    pinned_message: "Pinned message";
     delete_message: "Delete this message?";
     delete_message_help: "It disappears for everyone in the chat.";
 
@@ -159,16 +186,71 @@ words! {
     remove_ask: "Remove from the group?";
     remove_yes: "Remove";
     remove_help: "New messages can no longer be read by this person.";
-    rename: "Rename";
+    rename: "Edit group";
+    about: "Description";
+    make_admin: "Make admin";
+    no_admin: "Remove as admin";
+    shared: "Photos, files and links";
+    photos: "Photos";
+    files: "Files";
+    links: "Links";
+    no_photos: "No photos or videos yet";
+    no_files: "No files yet";
+    no_links: "No links yet";
+    older: "Look further back";
+    show_in_chat: "Show in chat";
     notifications: "Notifications";
+    on: "On";
+    off: "Off";
+    mute_no: "On";
+    mute_hour: "Off for 1 hour";
+    mute_day: "Off for 8 hours";
+    mute_week: "Off for a week";
+    mute_always: "Always off";
     leave: "Leave chat";
     leave_ask: "Leave this chat?";
     leave_help: "You need a new invitation to come back.";
     leave_yes: "Leave";
 
+    // Blocking and reporting
+    block: "Block";
+    block_ask: "Block";
+    block_help: "You no longer see what they write, and their calls do not ring. They are not told.";
+    unblock: "Unblock";
+    unblock_ask: "Unblock";
+    unblock_help: "You see what they write again, and they can call you.";
+    blocked: "Blocked people";
+    blocked_here: "You have blocked this person.";
+    nobody_blocked: "Nobody is blocked";
+    report: "Report";
+    report_this: "Report this message?";
+    report_help: "This goes to whoever runs the server. They cannot read your messages, so say what happened.";
+    report_message_help: "This message goes to whoever runs the server, who cannot read it otherwise.";
+    report_why: "What is wrong?";
+    reported: "Report sent";
+    reported_help: "Whoever runs the server has it now.";
+
     // Settings
+    message_words: "Show message text";
+    message_words_help: "Turn it off and a notification only says who a message is from.";
+    message_sound: "Sound";
+    app_lock: "App lock";
+    app_lock_help: "Open Spjallapp with your face, your finger or the code of this device.";
+    lock_after: "Lock after";
+    lock_now: "Now";
+    lock_minute: "1 min";
+    lock_quarter: "15 min";
+    lock_hour: "1 h";
+    app_locked: "Spjallapp is locked";
+    unlock: "Unlock";
+    about_app: "About";
+    version: "Version";
+    privacy_policy: "Privacy policy";
+    licences: "Licences";
+    delete_account: "Delete account";
+    delete_account_ask: "Delete your account?";
+    delete_account_help: "Your account is closed for good, and Spjallapp’s messages and keys are removed from all your devices. Others keep the messages you have sent them.";
     account: "Account";
-    general: "General";
     privacy: "Privacy";
     my_devices: "Devices";
     calls: "Calls";
@@ -286,6 +368,19 @@ words! {
     take_in: "Bring back";
     to_call: "Back to the call";
 
+    // The calls there were
+    call_rings: "Ringing";
+    call_out: "Outgoing call";
+    call_in: "Incoming call";
+    call_missed: "Missed call";
+    call_declined: "Declined";
+    call_unanswered: "No answer";
+    call_again: "Call again";
+    no_calls: "No calls yet";
+    seconds: "sec";
+    minutes: "min";
+    hours: "h";
+
     // What calls use
     call_devices: "Sound and camera";
     microphone: "Microphone";
@@ -347,6 +442,14 @@ impl Words {
     /// For a screen reader: the badge itself is only a number.
     pub fn unread(&self, n: u32) -> String {
         format!("{n} unread")
+    }
+
+    pub fn missed(&self, n: u32) -> String {
+        if n == 1 { "1 missed".into() } else { format!("{n} missed") }
+    }
+
+    pub fn off_until(&self, when: &str) -> String {
+        format!("Off until {when}")
     }
 
     pub fn typing(&self, who: &[Arc<str>]) -> String {

@@ -1,7 +1,7 @@
 //! The list of chats.
 
 use crate::account::House;
-use crate::{lines, words};
+use crate::{lines, past, quiet, words};
 use futures_util::{StreamExt, future::join_all, pin_mut};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::OwnedRoomId;
@@ -9,7 +9,7 @@ use matrix_sdk::{Room, RoomDisplayName, RoomState};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
 use matrix_sdk_ui::timeline::{LatestEventValue, RoomExt};
-use spjallapp_model::{Chat, Kind, Last, Person, Standing};
+use spjallapp_model::{Chat, Kind, Last, Millis, Person, Standing};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
@@ -31,6 +31,7 @@ pub async fn watch(house: Arc<House>) {
     let mut made = HashMap::<OwnedRoomId, Chat>::new();
     let settings = house.client.notification_settings().await;
     let mut quiet = settings.subscribe_to_changes();
+    let mut for_a_while = quiet::quiet(&house).await;
     loop {
         let mut stale = HashSet::new();
         let changes = tokio::select! {
@@ -41,6 +42,11 @@ pub async fn watch(house: Arc<House>) {
             // One is muted or not any more: it does not say which.
             Ok(()) | Err(RecvError::Lagged(_)) = quiet.recv() => {
                 stale.extend(rooms.iter().map(|room| room.room_id().to_owned()));
+                for_a_while = quiet::quiet(&house).await;
+                vec![]
+            }
+            () = house.new_calls.notified() => {
+                stale.extend(house.calls.lock().unwrap().keys().cloned());
                 vec![]
             }
         };
@@ -63,7 +69,7 @@ pub async fn watch(house: Arc<House>) {
             rooms
                 .iter()
                 .filter(|room| stale.contains(room.room_id()))
-                .map(|room| chat(&house, room)),
+                .map(|room| chat(&house, room, for_a_while.get(room.room_id()).copied())),
         )
         .await;
         let mut joined = false;
@@ -85,7 +91,7 @@ pub async fn watch(house: Arc<House>) {
     }
 }
 
-async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
+async fn chat(house: &House, room: &Room, muted_until: Option<Millis>) -> (OwnedRoomId, Chat) {
     let person = |id: &matrix_sdk::ruma::UserId, name: Option<String>, picture| Person {
         id: id.as_str().into(),
         name: name.map_or_else(|| id.localpart().into(), Into::into),
@@ -124,6 +130,17 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
         }
         LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
     };
+    let call = house.last_call(room);
+    let last = match call.filter(|call| last.as_ref().is_none_or(|last| last.at < call.at)) {
+        Some(call) => Some(Last {
+            at: call.at,
+            text: past::in_short(&call),
+            // It says so itself.
+            from: None,
+            mine: call.mine,
+        }),
+        None => last,
+    };
     let name = match (&standing, name(room).await) {
         // Who else is in it is not told before I am in it.
         (Standing::Invited { by: Some(by) }, (_, true)) => by.name.clone(),
@@ -135,11 +152,19 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
         name,
         picture: picture(house, room).await,
         kind,
+        with: (kind == Kind::Private)
+            .then(|| room.direct_targets().into_iter().next())
+            .flatten()
+            .map(|who| who.as_str().into()),
         standing,
         unread: room.num_unread_messages().try_into().unwrap_or(u32::MAX),
         // Everything is for me where there is nobody else, and a call is for everybody in the chat.
         named: kind == Kind::Group && room.num_unread_mentions() > 0,
-        muted: room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute),
+        muted: muted_until.is_some()
+            || room.user_defined_notification_mode().await == Some(RoomNotificationMode::Mute),
+        muted_until,
+        pinned: room.is_favourite(),
+        archived: room.is_low_priority(),
         last,
         call: room.has_active_room_call(),
     };

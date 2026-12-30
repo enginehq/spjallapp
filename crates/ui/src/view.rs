@@ -4,12 +4,14 @@ use std::rc::Rc;
 
 use rune::{Cx, El, LiveRegion, col, el, row};
 use rune_kit::KitCx;
-use spjallapp_model::{Ask, Line, Stage};
+use spjallapp_model::{Line, Stage};
 
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
 use crate::words::WORDS;
-use crate::{call, chat, details, emoji, full, icons, line, list, sheets, sign_in};
+use crate::{
+    call, chat, composer, details, emoji, full, icons, line, list, lock, people, sheets, sign_in,
+};
 
 /// Space that the system needs at the edges: rounded corners, a camera, the keyboard.
 #[derive(Clone, Copy, Default)]
@@ -61,6 +63,11 @@ fn whole(
         return root.child(sign_in::view(s, look, edges, width));
     };
 
+    if s.is_locked() {
+        let mut over = Vec::new();
+        call::ringing(s, look, edges.top + chrome.height.max(0.0), width, &mut over);
+        return root.child(lock::view(s, look, edges, (width, height))).children(over);
+    }
     let narrow = width < NARROW;
     s.narrow.set(narrow);
     s.roomy.set(width >= ROOMY);
@@ -104,6 +111,9 @@ fn whole(
         }
     }
     line::menu(s, look, &mut over);
+    list::menu(s, look, &mut over);
+    people::menu(s, look, &mut over);
+    composer::menu(s, look, &mut over);
     emoji::picker(s, look, &mut over);
     let sheet = over.len() + 1;
     sheets::view(s, cx, look, (width, height), &mut over);
@@ -119,7 +129,7 @@ fn whole(
 
 /// Something went wrong that belongs to no message.
 fn trouble(s: &Window, look: &Look, edges: Edges) -> Option<El> {
-    let words = s.view.trouble.as_ref()?;
+    let words = s.trouble()?;
     let k = &look.k;
     let toast = row()
         .key("trouble")
@@ -137,10 +147,10 @@ fn trouble(s: &Window, look: &Look, edges: Edges) -> Option<El> {
         .border(1.0, k.c.danger.border)
         .shadow(6.0, 24.0, rune::Color::BLACK.alpha(0.22))
         .child(look.icon(&icons::WARNING, 20.0, k.c.danger.icon).a11y_hidden())
-        .child(look.body(&**words).wrap().shrink())
+        .child(look.body(words).wrap().shrink())
         .child(
             look.icon_button(&icons::CLOSE, look.w.close)
-                .on_press(|s: &mut Window| s.ask(Ask::Dismiss))
+                .on_press(Window::dismiss)
                 .build(k)
                 .key("dismiss"),
         );

@@ -14,7 +14,7 @@ use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use rcgen::{CertificateParams, KeyPair, PublicKeyData};
 use serde_json::{Value, json};
 use spjallapp_host::{Apple, Authority, Host, Settings};
-use spjallapp_push::{Key, PATH, RING};
+use spjallapp_push::{Key, PATH, QUIET_UNTIL, RING};
 use tempfile::TempDir;
 
 const DOMAIN: &str = "chat.example.com";
@@ -222,6 +222,28 @@ async fn a_call_rings_only_where_it_is_to() {
     // The chat server was away for a while, and the caller has given up since.
     assert_eq!(running.post(PATH, call(true, now() - 5000, phones())).await.0, 200);
     assert!(running.asked().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_is_quiet_for_a_while_wakes_nobody() {
+    let running = Running::new(true).await;
+    let key = Key::new().unwrap();
+    let quiet = |until: u64| {
+        let mut phones =
+            [device("app.spjall", PHONE, &key), device("app.spjall.voip", PHONE, &key)];
+        for phone in &mut phones {
+            phone["tweaks"] = json!({ QUIET_UNTIL: until });
+        }
+        json!(phones)
+    };
+    let later = quiet(now() + 60_000);
+    let ok = (200, json!({ "rejected": [] }));
+    assert_eq!(running.post(PATH, message(later.clone())).await, ok);
+    assert_eq!(running.post(PATH, call(true, now() + 60_000, later)).await, ok);
+    assert!(running.asked().is_empty());
+    // Nobody has taken the rule away yet, but it is over.
+    assert_eq!(running.post(PATH, message(quiet(now() - 1_000))).await, ok);
+    assert_eq!(running.asked().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

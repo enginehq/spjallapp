@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use rune::{El, ScrollSpec, Tx, col, row};
-use rune_kit::{ButtonVariant, ControlSize, Spinner, TextInput};
-use spjallapp_model::{Ask, Member, OpenChat, Person, PersonId, Trust};
+use rune_kit::{ButtonVariant, ControlSize, Menu, MenuItem, Spinner, TextInput};
+use spjallapp_model::{Ask, Kind, Member, OpenChat, Person, PersonId, Trust};
 
 use crate::icons;
 use crate::style::Look;
@@ -52,17 +52,64 @@ pub fn member(s: &Window, look: &Look, open: &OpenChat, m: &Member, me: Option<&
                 .key("check"),
         );
     }
-    if open.may.remove {
-        let person = m.person.clone();
+    if open.kind == Kind::Group {
+        let id = m.person.id.clone();
         row = row.child(
-            look.icon_button(&icons::CLOSE, w.remove)
+            look.icon_button(&icons::MORE, w.more)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut Window| s.show(Sheet::Remove(person.clone())))
+                .on_press(move |s: &mut Window| s.member_menu = Some(id.clone()))
                 .build(k)
-                .key("remove"),
+                .key(format!("{}-trigger", menu_name(&m.person.id))),
         );
     }
     row
+}
+
+fn menu_name(who: &PersonId) -> String {
+    format!("member-{who}")
+}
+
+/// What can be done about a member of a group.
+pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
+    let (Some(who), Some(open)) = (&s.member_menu, s.open()) else { return };
+    let Some(m) = open.members.iter().find(|m| m.person.id == *who) else { return };
+    let w = look.w;
+    let sheet = |label: &str, icon, key: &str, sheet: Sheet| {
+        MenuItem::new(label)
+            .icon(icon)
+            .key(key)
+            .on_select(move |s: &mut Window| s.show(sheet.clone()))
+    };
+    let mut menu = Menu::new(menu_name(who))
+        .label(&*m.person.name)
+        .open(true)
+        .min_width(190.0)
+        .on_close(|s: &mut Window| s.member_menu = None);
+    let mut above = false;
+    if m.may_admin {
+        let (id, on) = (who.clone(), !m.admin);
+        let label = if on { w.make_admin } else { w.no_admin };
+        menu = menu.item(MenuItem::new(label).icon(&icons::SHIELD).key("member-admin").on_select(
+            move |s: &mut Window| {
+                s.member_menu = None;
+                s.ask_here(Ask::Admin(id.clone(), on));
+            },
+        ));
+        above = true;
+    }
+    if open.may.remove {
+        let remove = Sheet::Remove(m.person.clone());
+        menu = menu.item(sheet(w.remove, &icons::CLOSE, "member-remove", remove));
+        above = true;
+    }
+    if above {
+        menu = menu.separator();
+    }
+    let block = if s.has_blocked(who) { w.unblock } else { w.block };
+    let report = Sheet::Report { who: m.person.clone(), message: None };
+    menu.item(sheet(block, &icons::BLOCK, "member-block", Sheet::Block(m.person.clone())))
+        .item(sheet(w.report, &icons::FLAG, "member-report", report))
+        .build_overlay(&look.k, over);
 }
 
 fn row_of(first: Option<El>) -> El {

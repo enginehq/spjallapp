@@ -10,7 +10,7 @@ use std::time::Duration;
 use spjallapp_meet::call::{Call, Seat, VideoKind, now_us};
 use spjallapp_meet::link::*;
 use spjallapp_meet::*;
-use spjallapp_model::Ask;
+use spjallapp_model::{Ask, ChatId, Went};
 use together::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -58,7 +58,22 @@ async fn ring_answer_talk_and_hang_up() {
     for person in [&anna, &bjorn] {
         person.sees("no call in the chat", |view| view.chats.is_empty().then_some(())).await;
         assert!(person.meet.view().invites.is_empty());
+        remembers(person, &chat, &[|how| matches!(how, Went::Talked(Some(long)) if long > 0)])
+            .await;
     }
+}
+
+/// The calls in the list of them, newest first, and which of them were missed.
+async fn remembers(person: &Person, chat: &ChatId, calls: &[fn(Went) -> bool]) {
+    person
+        .until("the calls there were", |view| {
+            let past = &view.calls.calls;
+            let same = past.len() == calls.len()
+                && past.iter().zip(calls).all(|(call, is)| call.chat == *chat && is(call.how));
+            let missed = past.iter().filter(|call| call.how == Went::Missed).count();
+            (same && view.calls.missed == missed as u32).then_some(())
+        })
+        .await;
 }
 
 /// Not in `spjallapp-call`: only together with Matrix are there two libraries that encrypt. All other
@@ -124,6 +139,11 @@ async fn declined_and_given_up() {
     anna.answers(&chat);
     tokio::join!(anna.is_on(), bjorn.is_on());
     tokio::join!(anna.hears(&bjorn), bjorn.hears(&anna));
+    let talks = |how| how == Went::Talked(None);
+    let unanswered = |how| how == Went::Unanswered;
+    remembers(&anna, &chat, &[talks, unanswered, unanswered]).await;
+    let (declined, missed) = (|how| how == Went::Declined, |how| how == Went::Missed);
+    remembers(&bjorn, &chat, &[talks, missed, declined]).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -134,10 +154,14 @@ async fn nobody_answers() {
         Person::new("bjorn", &servers)
     );
     let chat = private(&anna, &bjorn).await;
-    anna.meet.ask(CallAsk::Start { chat, video: false });
+    anna.meet.ask(CallAsk::Start { chat: chat.clone(), video: false });
     bjorn.is_called().await;
     assert_eq!(anna.ended().await, Why::NoAnswer);
     bjorn.stops_ringing().await;
+    remembers(&anna, &chat, &[|how| how == Went::Unanswered]).await;
+    remembers(&bjorn, &chat, &[|how| how == Went::Missed]).await;
+    bjorn.chat.ask(Ask::CallsSeen);
+    bjorn.until("that it was seen", |view| (view.calls.missed == 0).then_some(())).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

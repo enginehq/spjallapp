@@ -3,6 +3,7 @@
 use matrix_sdk::HttpError;
 use matrix_sdk::ruma::api::client::uiaa::{AuthFlow, AuthType};
 use matrix_sdk::ruma::api::error::ErrorKind;
+use spjallapp_model::Went;
 use std::sync::Arc;
 
 /// Something that happened in a chat. The names are who did it and to whom.
@@ -21,6 +22,8 @@ pub enum Event<'a> {
     NewName(&'a str, &'a str),
     NewPicture(&'a str),
     CallStarted(&'a str),
+    Described(&'a str),
+    PinnedMessage(&'a str),
 }
 
 pub fn nobody_in_it() -> Arc<str> {
@@ -45,6 +48,8 @@ pub fn event(event: &Event) -> Arc<str> {
         Event::NewName(old, new) => format!("{old} is now called {new}").into(),
         Event::NewPicture(who) => format!("{who} has a new picture").into(),
         Event::CallStarted(who) => format!("{who} called").into(),
+        Event::Described(who) => format!("{who} changed the description").into(),
+        Event::PinnedMessage(who) => format!("{who} pinned a message").into(),
     }
 }
 
@@ -84,6 +89,21 @@ pub fn video() -> Arc<str> {
 }
 pub fn sound() -> Arc<str> {
     "Recording".into()
+}
+pub fn file() -> Arc<str> {
+    "File".into()
+}
+/// A call, in the list of chats.
+pub fn call(how: Went, mine: bool) -> Arc<str> {
+    match how {
+        Went::Missed => "Missed call",
+        Went::Declined => "Declined call",
+        Went::Unanswered => "No answer",
+        Went::Rings | Went::Others => "Call",
+        Went::Talked(_) if mine => "Outgoing call",
+        Went::Talked(_) => "Incoming call",
+    }
+    .into()
 }
 pub fn deleted() -> Arc<str> {
     "Deleted message".into()

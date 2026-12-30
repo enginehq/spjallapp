@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextInput,
+    Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextArea, TextInput,
 };
 use spjallapp_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
 
@@ -14,7 +14,7 @@ use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{icons, settings, welcome};
+use crate::{icons, marks, past, player, report, settings, welcome};
 
 pub fn view(
     s: &Window,
@@ -49,8 +49,28 @@ pub fn view(
     // A page scrolls as a whole, a dialog only the people in it.
     let list = (!look.phone).then(|| (height - 300.0).clamp(120.0, 320.0));
     let here = s.open().map(|open| open.id.clone());
+    // The page that a photo was opened from is there behind it.
+    if look.phone && s.over_shared() {
+        marks::shared(s, look, wide, over);
+    }
     match &s.sheet {
         None => (),
+        Some(Sheet::Mute(chat)) => report::mute(s, look, chat, wide, over),
+        Some(Sheet::Calls) => past::view(s, look, wide, over),
+        Some(Sheet::Starred(chat)) => marks::starred(s, look, chat.as_ref(), wide, over),
+        Some(Sheet::Forward(line)) => marks::forward(s, look, line, wide, list, over),
+        Some(Sheet::Shared) => marks::shared(s, look, wide, over),
+        Some(Sheet::Block(who)) => report::block(s, look, who, wide, over),
+        Some(Sheet::Blocked) => report::blocked(s, look, wide, over),
+        Some(Sheet::Report { who, message }) => {
+            report::report(s, look, who, message.as_ref(), wide, over)
+        }
+        Some(Sheet::Reported(who)) => report::reported(s, look, who, wide, over),
+        Some(Sheet::DeleteAccount) => {
+            let words = (w.delete_account_ask, w.delete_account_help, w.delete_account);
+            with_password(s, look, words, wide, over, |password| Ask::DeleteAccount { password });
+        }
+        Some(Sheet::Video { media, name }) => player::viewer(s, look, media, name, over),
         Some(Sheet::NewChat { group }) => new_chat(s, look, *group, wide, list, over),
         Some(Sheet::AddPeople) => dialog("add-people-sheet", w.add_people, wide, look)
             .page()
@@ -232,32 +252,69 @@ fn new_chat(
         .build(k, over);
 }
 
+/// The name, the picture and the description of a group, as far as I may change them.
 fn rename(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
     let (k, w) = (&look.k, look.w);
-    let go = |s: &mut Window| {
+    let Some(open) = s.open() else { return };
+    let may = open.may;
+    let go = move |s: &mut Window| {
         let name = s.form.name.text.trim().to_string();
-        if name.is_empty() {
+        let about = s.form.about.text.trim().to_string();
+        let Some(open) = s.open().cloned() else { return };
+        if may.rename && name.is_empty() {
             return;
         }
-        if s.open().is_some_and(|open| *open.name != *name) {
+        if may.rename && *open.name != *name {
             s.ask_here(Ask::Rename(name));
+        }
+        if may.describe && *open.about != *about {
+            s.ask_here(Ask::Describe(about));
         }
         s.hide();
     };
-    let name = TextInput::new(&s.form.name)
-        .label(w.group_name)
-        .on_edit(|s: &mut Window| &mut s.form.name)
-        .on_submit(move |s: &mut Window, _| go(s))
-        .build(k)
-        .key("new-name");
+    let picture = may.picture.then(|| {
+        let title = w.change_picture;
+        col()
+            .w_full()
+            .items_center()
+            .gap(4.0)
+            .child(look.face(s, &open.name, open.picture.as_ref(), 72.0))
+            .child(
+                look.button(title)
+                    .variant(rune_kit::ButtonVariant::Ghost)
+                    .control_size(rune_kit::ControlSize::Small)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_chat_picture(title, tx))
+                    .build(k)
+                    .key("chat-picture"),
+            )
+    });
+    let name = may.rename.then(|| {
+        let name = TextInput::new(&s.form.name)
+            .label(w.group_name)
+            .on_edit(|s: &mut Window| &mut s.form.name)
+            .on_submit(move |s: &mut Window, _| go(s))
+            .build(k)
+            .key("new-name");
+        look.labelled(w.group_name, name.w_full())
+    });
+    let about = may.describe.then(|| {
+        let about = TextArea::new(&s.form.about)
+            .auto_grow(2, 6)
+            .width(None)
+            .label(w.about)
+            .on_edit(|s: &mut Window| &mut s.form.about)
+            .build(k)
+            .key("new-about");
+        look.labelled(w.about, about.w_full())
+    });
     let save = look
         .primary(w.save)
-        .disabled(s.form.name.text.trim().is_empty())
+        .disabled(may.rename && s.form.name.text.trim().is_empty())
         .on_press(go)
         .build(k)
         .key("yes");
     dialog("rename-sheet", w.rename, wide, look)
-        .child(name.w_full())
+        .child(col().w_full().gap(16.0).children(picture).children(name).children(about))
         .buttons([cancel(look), save])
         .build(k, over);
 }
@@ -847,7 +904,7 @@ fn picture(
         .label(name)
         .labels(w.zoom_out, w.zoom_fit, w.zoom_in, w.close)
         .trailing(save)
-        .on_close(|s: &mut Window, _| s.hide())
+        .on_close(|s: &mut Window, _| s.back())
         .build(&s.zoom, k, [window.0, window.1], cx.is_reduced_motion());
     let behind = el()
         .key("picture-viewer")

@@ -17,6 +17,10 @@ pub const PATH: &str = "/_matrix/push/v1/notify";
 /// and looks for the call.
 pub const RING: &str = "app.spjall.ring";
 
+/// In the rule of a chat that is quiet for a while: until when, in milliseconds since 1970. Nobody is
+/// woken for it before that.
+pub const QUIET_UNTIL: &str = "app.spjall.quiet_until";
+
 /// What is added to an app's name for the phone's other address, the one that makes it ring.
 pub const CALLS: &str = ".voip";
 
@@ -28,6 +32,38 @@ pub const TAG: &str = "tag";
 /// Apple knows, and in that the one with a copy of each account's keys.
 pub const SHARED: &str = "group.app.spjall";
 pub const SPARE: &str = "keys";
+
+/// In that folder too: what somebody chose of notices, as [`Telling`] writes it.
+pub const TELLING: &str = "notices";
+
+/// Whether a notice says what a message says, and whether it is heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Telling {
+    pub words: bool,
+    pub sound: bool,
+}
+
+impl Default for Telling {
+    fn default() -> Self {
+        Self { words: true, sound: true }
+    }
+}
+
+impl Telling {
+    pub fn read(text: &str) -> Self {
+        let says = |word| text.lines().any(|line| line.trim() == word);
+        Self { words: !says("no words"), sound: !says("no sound") }
+    }
+
+    pub fn write(self) -> &'static str {
+        match (self.words, self.sound) {
+            (true, true) => "",
+            (true, false) => "no sound\n",
+            (false, true) => "no words\n",
+            (false, false) => "no words\nno sound\n",
+        }
+    }
+}
 
 const NONCE: usize = 12;
 
@@ -127,6 +163,14 @@ impl std::fmt::Debug for Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_chosen_of_notices_is_read_as_it_was_written() {
+        for (words, sound) in [(true, true), (true, false), (false, true), (false, false)] {
+            let telling = Telling { words, sound };
+            assert_eq!(Telling::read(telling.write()), telling);
+        }
+    }
 
     #[test]
     fn only_who_has_the_key_can_open_it() {

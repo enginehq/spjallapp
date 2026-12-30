@@ -6,7 +6,10 @@ use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
 use crate::words;
-use crate::{Desk, files::Files, list, peek, people, reading, received, safety, search, woken};
+use crate::{
+    Desk, block, files::Files, list, marks, past, peek, people, quiet, reading, received, safety,
+    search, woken,
+};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -67,6 +70,13 @@ pub struct House {
     pub quiet: AtomicBool,
     /// See `received.rs`.
     pub received: std::sync::Mutex<received::Heard>,
+    /// The calls in each chat, see `past.rs`.
+    pub calls: std::sync::Mutex<past::Calls>,
+    /// There is another one, for the list of chats.
+    pub new_calls: tokio::sync::Notify,
+    /// See `marks.rs`.
+    pub stars: std::sync::Mutex<marks::Stars>,
+    pub starred: marks::Starred,
     /// Which chats I am leaving: nothing is written there any more.
     pub leaving: std::sync::Mutex<HashSet<ChatId>>,
     /// The most bytes that the server takes in one file, once it has said so.
@@ -299,9 +309,7 @@ async fn enter(
 /// After signing out: this device keeps nothing. `folder` is where it kept it.
 pub async fn forget(desk: &Arc<Desk>, why: Option<Arc<str>>, folder: &Path) {
     let mut left = desk.options.secrets.remove().err();
-    if let Err(error) = tokio::fs::remove_dir_all(folder).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
+    if let Err(error) = remove(folder).await {
         left.get_or_insert(error.into());
     }
     if let Some(spare) = &desk.options.spare
@@ -320,6 +328,19 @@ pub async fn forget(desk: &Arc<Desk>, why: Option<Arc<str>>, folder: &Path) {
             (why, left) => why.or(left),
         },
     );
+}
+
+/// Whoever was copying the keys when everything was stopped writes one more file, see `peek.rs`.
+async fn remove(folder: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match tokio::fs::remove_dir_all(folder).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries < 10 => tokio::time::sleep(Duration::from_millis(200)).await,
+            done => return done,
+        }
+        tries += 1;
+    }
 }
 
 /// Waits a while until all that this device can read is in the backup, where there is one.
@@ -463,6 +484,10 @@ impl House {
             coming: std::sync::Mutex::default(),
             quiet: AtomicBool::default(),
             received: std::sync::Mutex::default(),
+            calls: std::sync::Mutex::default(),
+            new_calls: tokio::sync::Notify::new(),
+            stars: std::sync::Mutex::default(),
+            starred: marks::Starred::default(),
             leaving: std::sync::Mutex::default(),
             largest: OnceLock::new(),
             folder,
@@ -490,6 +515,10 @@ impl House {
         safety::watch(&house).await;
         reading::watch(&house).await;
         received::watch(&house).await;
+        block::watch(&house).await;
+        marks::watch(&house).await;
+        house.run(quiet::watch(house.clone()));
+        house.run(past::watch(house.clone()));
         house.sync.start().await;
         house.run(search::look_back(house.clone()));
         *desk.house.lock().unwrap() = Arc::downgrade(&house);
@@ -808,6 +837,22 @@ impl House {
             Ask::Invite(who) => here?.invite(&who).await,
             Ask::Remove(who) => here?.remove(&who).await,
             Ask::Rename(name) => here?.rename(name).await,
+            Ask::Describe(about) => here?.describe(&about).await,
+            Ask::Picture(path) => here?.picture(path).await,
+            Ask::Admin(who, on) => here?.admin(&who, on).await,
+            Ask::Pin(id, on) => self.pin(&id, on).await,
+            Ask::Archive(id, on) => self.archive(&id, on).await,
+            Ask::Forward { line, to } => here?.forward(&line, &to).await,
+            Ask::Star { chat, message, on } => self.star(&chat, &message, on).await,
+            Ask::Starred => {
+                self.show_starred().await;
+                Ok(())
+            }
+            Ask::PinMessage { message, on } => here?.pin_message(&message, on).await,
+            Ask::Shared { more } => here?.shared(more).await,
+            Ask::CallsSeen => self.calls_seen().await,
+            Ask::Block(who, on) => self.block(&who, on).await,
+            Ask::Report { who, message, why } => here?.report(&who, message.as_deref(), &why).await,
             Ask::CallMe(name) => self.call_me(name).await,
             Ask::MyPicture(path) => self.my_picture(path).await,
             Ask::UseRecoveryKey(key) => self.use_recovery_key(&key).await,
@@ -839,6 +884,7 @@ impl House {
             | Ask::Dismiss
             | Ask::SignIn { .. }
             | Ask::SignUp(_)
+            | Ask::DeleteAccount { .. }
             | Ask::SignOut { .. } => Ok(()),
         }
     }

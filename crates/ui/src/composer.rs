@@ -1,7 +1,7 @@
 //! Where messages are written.
 
 use rune::{El, Tx, col, el, row};
-use rune_kit::{ControlSize, IconButtonVariant, TextArea};
+use rune_kit::{ControlSize, IconButtonVariant, Menu, MenuItem, TextArea};
 
 use crate::icons;
 use crate::style::Look;
@@ -52,9 +52,13 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
         .items_end()
         .child(bottom(
             look.icon_button(&icons::CLIP, w.attach)
-                .on_press(|s: &mut Window, tx: &mut Tx| s.choose_files(tx))
+                .on_press(
+                    |s: &mut Window, tx: &mut Tx| {
+                        if s.photos.here { s.attaching = true } else { s.choose_files(tx) }
+                    },
+                )
                 .build(k)
-                .key("attach"),
+                .key("attach-trigger"),
         ))
         .child(el().grow(1.0).shrink().min_w(0.0).min_h(side).child(field.w_full()))
         .child(bottom(
@@ -94,6 +98,34 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32) -> El {
         .pt(2.0)
         .pb(12.0 + edges.bottom)
         .child(frame.child(line))
+}
+
+/// Where a phone has what one can attach.
+pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
+    if !s.attaching || s.open().is_none() {
+        return;
+    }
+    let w = look.w;
+    let item = |label: &str, icon, key: &str, to: fn(&mut Window, &mut Tx)| {
+        MenuItem::new(label).icon(icon).key(key).on_select_tx(move |s: &mut Window, tx| {
+            s.attaching = false;
+            to(s, tx);
+        })
+    };
+    // A call has it for itself.
+    let camera = s.photos.camera.is_some() && s.may_play();
+    let mut menu = Menu::new("attach")
+        .label(w.attach)
+        .open(true)
+        .min_width(180.0)
+        .on_close(|s: &mut Window| s.attaching = false)
+        .item(item(w.photo_library, &icons::PICTURE, "attach-photos", |s, tx| s.choose_photos(tx)));
+    if camera {
+        menu =
+            menu.item(item(w.take_photo, &icons::PHOTO, "attach-camera", |s, _| s.open_camera()));
+    }
+    menu.item(item(w.from_files, &icons::FILE, "attach-files", |s, tx| s.choose_files(tx)))
+        .build_overlay(&look.k, over);
 }
 
 /// What the message is about: the one it answers, or the one it replaces.

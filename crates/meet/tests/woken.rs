@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use spjallapp_chat::{Key, Phone};
 use spjallapp_meet::*;
-use spjallapp_model::Ask;
+use spjallapp_model::{Ask, Mute};
 use spjallapp_push::{RING, Ring};
 use together::*;
 
@@ -131,7 +131,7 @@ async fn a_call_and_a_message_wake_the_phone_and_nothing_else_does() {
     assert_eq!(kinds(&apple.told().await), [RING, RING]);
 
     // Not from a chat that is muted.
-    bjorn.chat.ask(Ask::Mute(chat.clone(), true));
+    bjorn.chat.ask(Ask::Mute(chat.clone(), Mute::Always));
     bjorn
         .until("a muted chat", |view| view.chats.iter().any(|chat| chat.muted).then_some(()))
         .await;

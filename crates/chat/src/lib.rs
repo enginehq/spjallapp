@@ -3,20 +3,26 @@
 //! about windows.
 
 mod account;
+mod block;
 mod devices;
 mod files;
 mod jpeg;
 mod keep;
 mod lines;
 mod list;
+mod marks;
+mod movie;
 mod open;
+mod past;
 mod peek;
 mod people;
+mod quiet;
 mod reading;
 mod received;
 mod safety;
 mod search;
 mod send;
+mod shared;
 mod shelf;
 mod unsent;
 mod woken;
@@ -29,7 +35,7 @@ pub use matrix_sdk;
 pub use peek::{Said, peek};
 pub use spjallapp_push::Key;
 pub use woken::Phone;
-pub use words::{invited, started};
+pub use words::{invited, new_from, new_message, started};
 
 use account::House;
 use futures_util::future::BoxFuture;
@@ -246,6 +252,18 @@ async fn work(desk: Arc<Desk>, mut asks: mpsc::UnboundedReceiver<Option<Ask>>) {
                     log::warn!("signing out does not wait any longer");
                 }
                 home.sign_out().await;
+                let folder = home.folder.clone();
+                house = None;
+                account::forget(&desk, None, &folder).await;
+            }
+            (Ask::DeleteAccount { password }, Some(home)) => {
+                // First, so that nothing is removed here with a wrong password. The server ends this
+                // session with it, and if the app ends now it finds that out the next time.
+                if desk.check(home.delete_account(&password).await).is_none() {
+                    continue;
+                }
+                account::note_leaving(&desk);
+                home.shut().await;
                 let folder = home.folder.clone();
                 house = None;
                 account::forget(&desk, None, &folder).await;

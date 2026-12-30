@@ -13,7 +13,7 @@ use spjallapp_model::*;
 use crate::emoji::{often, react_button};
 use crate::style::{Look, READ_ON_DARK};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};
-use crate::{icons, time};
+use crate::{icons, past, player, time};
 
 /// Messages of one person stand together while no more than this lies between them.
 const TOGETHER: Millis = 5 * 60 * 1000;
@@ -66,6 +66,7 @@ fn one(
             )
         }
         // Many of them say the same: they are one line, where the last of them is.
+        What::Call(call) => past::line(s, look, call, open.kind == Kind::Group),
         What::Message(_) if same_lock(open, i, i + 1).is_some() => el(),
         What::Message(_)
             if let Some(why) = i.checked_sub(1).and_then(|b| same_lock(open, i, b)) =>
@@ -159,6 +160,7 @@ impl Shown<'_> {
         if self.first {
             column = column.child(self.header(group));
         }
+        column = column.children(self.passed_on());
         // The bubble's own row, so that its buttons can stand beside it.
         let bubble = el().key("bubble").max_w(wide).child(self.body(wide));
         let bubble = match (look.touch, m.mine) {
@@ -259,6 +261,23 @@ impl Shown<'_> {
         header.child(look.small(look.now.clock(m.at)))
     }
 
+    /// Whoever sent it did not write it.
+    fn passed_on(&self) -> Option<El> {
+        let look = self.look;
+        self.m.forwarded.then(|| {
+            row()
+                .key("forwarded")
+                .px(2.0)
+                .gap(4.0)
+                .items_center()
+                .child(
+                    look.icon(&icons::PASS_ON, look.k.text_size(14.0), look.k.c.icon_muted)
+                        .a11y_hidden(),
+                )
+                .child(look.small(look.w.forwarded))
+        })
+    }
+
     /// Reply, react and the rest, beside the bubble while the pointer is on the line.
     fn tools(&self) -> El {
         let (look, m) = (self.look, self.m);
@@ -327,8 +346,8 @@ impl Shown<'_> {
             }
             Body::Video(file) | Body::Sound(file) | Body::File(file) => {
                 let sort = match m.body {
-                    Body::Video(_) => Some(look.w.video),
-                    Body::Sound(_) => Some(look.w.sound),
+                    Body::Video(_) => Some((look.w.video, true)),
+                    Body::Sound(_) => Some((look.w.sound, false)),
                     _ => None,
                 };
                 let shown = self.file(file, sort, wide);
@@ -492,39 +511,54 @@ impl Shown<'_> {
         }
     }
 
-    /// Sounds and videos too: they are saved and played elsewhere for now.
-    fn file(&self, file: &File, sort: Option<&str>, wide: f32) -> El {
+    /// Sounds and videos too, with what they are called and whether there is something to see.
+    fn file(&self, file: &File, sort: Option<(&str, bool)>, wide: f32) -> El {
         let look = self.look;
         let (k, c) = (&look.k, &look.k.c);
+        let sending = matches!(self.m.sent, Sent::Sending(_));
+        let playing = self.s.plays(&file.media).filter(|playing| !playing.video);
         let mut facts = Vec::new();
-        facts.extend(file.millis.map(time::length));
-        facts.extend(file.bytes.map(|n| look.w.bytes(n)));
-        let sign = el()
-            .size(38.0, 38.0)
-            .center()
-            .radius(if sort.is_some() { 19.0 } else { k.radius.md })
-            .fill(c.bg_base.alpha(0.65));
-        let sign = match sort {
-            Some(_) => {
-                sign.child(look.icon(&icons::PLAY, 20.0, c.icon_faint)).help(look.w.play_later)
+        match player::so_far(self.s, &file.media).filter(|_| playing.is_some()) {
+            Some(so_far) => facts.push(so_far),
+            None => {
+                facts.extend(file.millis.map(time::length));
+                facts.extend(file.bytes.map(|n| look.w.bytes(n)));
             }
-            None => sign.child(look.icon(&icons::FILE, 20.0, c.icon_muted)),
+        }
+        let facts = match playing {
+            Some(playing) if self.s.is_spoilt(playing) => look.w.cannot_play.into(),
+            _ => facts.join(" · "),
+        };
+        let sign = match sort {
+            // Until it is sent there is nothing to fetch.
+            Some((_, video)) if !sending => player::button(self.s, look, file, video),
+            _ => el()
+                .size(38.0, 38.0)
+                .center()
+                .radius(k.radius.md)
+                .fill(c.bg_base.alpha(0.65))
+                .a11y_hidden()
+                .child(look.icon(
+                    if sort.is_some() { &icons::PLAY } else { &icons::FILE },
+                    20.0,
+                    c.icon_muted,
+                )),
         };
         let (media, name) = (file.media.clone(), file.name.clone());
-        let mut shown = row()
-            .w((wide - 24.0 - self.tick_room()).min(320.0))
-            .gap(10.0)
-            .items_center()
-            .child(sign.a11y_hidden())
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .child(look.body(sort.unwrap_or(&file.name)).truncate_middle())
-                    .child(look.small(facts.join(" · "))),
-            );
-        if !matches!(self.m.sent, Sent::Sending(_)) {
+        let whole = (wide - 24.0 - self.tick_room()).min(320.0);
+        // What is left beside the two buttons.
+        let room = (whole - if look.touch { 108.0 } else { 92.0 }).max(40.0);
+        let title = match sort {
+            Some((name, _)) => player::progress(self.s, look, k, &file.media, room)
+                .filter(|_| playing.is_some())
+                .map(|slider| el().h(k.ty.ui.size * 1.4).items_center().child(slider))
+                .unwrap_or_else(|| look.body(name).truncate()),
+            None => look.body(&*file.name).truncate_middle(),
+        };
+        let mut shown = row().w(whole).gap(10.0).items_center().child(sign).child(
+            col().grow(1.0).shrink().min_w(0.0).child(title).child(look.small(facts).wrap()),
+        );
+        if !sending {
             shown = shown.child(
                 look.icon_button(&icons::SAVE, look.w.save_as)
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&media, &name, tx))
@@ -595,7 +629,19 @@ impl Shown<'_> {
         let (k, c, w) = (&look.k, &look.k.c, look.w);
         let line = || row().key("state").role("status").px(2.0).gap(6.0).items_center();
         match &self.m.sent {
-            Sent::Yes => self.m.edited.then(|| line().child(look.small(w.edited))),
+            Sent::Yes => {
+                let m = self.m;
+                let mark = |on: bool, icon, words: &str| {
+                    let icon = look.icon(icon, k.text_size(14.0), c.icon_muted);
+                    on.then(|| icon.role("img").label(words).help(words))
+                };
+                (m.edited || m.starred || m.pinned).then(|| {
+                    line()
+                        .children(mark(m.pinned, &icons::PIN, w.pinned_message))
+                        .children(mark(m.starred, &icons::STARRED, w.starred_one))
+                        .children(m.edited.then(|| look.small(w.edited)))
+                })
+            }
             Sent::Sending(None) => {
                 Some(line().child(Spinner::new().size(12.0).build(k)).child(look.small(w.sending)))
             }
@@ -932,6 +978,35 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
             },
         ));
     }
+    if can_answer(m) && !matches!(m.body, Body::Unknown(_)) {
+        let line = line.clone();
+        menu = menu.item(
+            item(w.forward, &icons::PASS_ON)
+                .key("menu-forward")
+                .on_select(move |s: &mut Window| s.show(Sheet::Forward(line.clone()))),
+        );
+    }
+    if let (Some(open), Some(event)) = (s.open(), m.event.as_ref().filter(|_| can_answer(m))) {
+        let (label, icon) = match m.starred {
+            true => (w.unstar, &icons::STARRED),
+            false => (w.star, &icons::STAR),
+        };
+        let star = Ask::Star { chat: open.id.clone(), message: event.clone(), on: !m.starred };
+        menu = menu.item(item(label, icon).key("menu-star").on_select(move |s: &mut Window| {
+            s.menu = None;
+            s.ask(star.clone());
+        }));
+        if open.may.pin {
+            let label = if m.pinned { w.unpin } else { w.pin_message };
+            let pin = Ask::PinMessage { message: event.clone(), on: !m.pinned };
+            menu = menu.item(item(label, &icons::PIN).key("menu-pin").on_select(
+                move |s: &mut Window| {
+                    s.menu = None;
+                    s.ask_here(pin.clone());
+                },
+            ));
+        }
+    }
     if m.can_edit && m.sent == Sent::Yes && written(&m.body).is_some() {
         let line = line.clone();
         menu = menu.item(item(w.edit, &icons::PEN).key("menu-edit").on_select_tx(
@@ -951,15 +1026,26 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
             },
         ));
     }
-    if m.can_delete && m.body != Body::Deleted {
-        let line = line.clone();
-        menu = menu.separator().item(
-            item(w.delete, &icons::BIN).danger(true).key("menu-delete").on_select(
-                move |s: &mut Window| {
-                    s.show(Sheet::Delete(line.clone()));
-                },
-            ),
+    let deletes = m.can_delete && m.body != Body::Deleted;
+    let reports = m.event.as_ref().filter(|_| !m.mine && can_answer(m));
+    if deletes || reports.is_some() {
+        menu = menu.separator();
+    }
+    if let Some(event) = reports {
+        let sheet = Sheet::Report { who: m.from.clone(), message: Some(event.clone()) };
+        menu = menu.item(
+            item(w.report, &icons::FLAG)
+                .key("menu-report")
+                .on_select(move |s: &mut Window| s.show(sheet.clone())),
         );
+    }
+    if deletes {
+        let line = line.clone();
+        menu = menu.item(item(w.delete, &icons::BIN).danger(true).key("menu-delete").on_select(
+            move |s: &mut Window| {
+                s.show(Sheet::Delete(line.clone()));
+            },
+        ));
     }
     menu.build_overlay(&look.k, over);
 }

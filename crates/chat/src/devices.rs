@@ -5,11 +5,12 @@ use crate::words;
 use anyhow::{Context, Result};
 use matrix_sdk::encryption::CrossSigningResetAuthType;
 use matrix_sdk::ruma::OwnedDeviceId;
-use matrix_sdk::ruma::api::client::account::change_password;
+use matrix_sdk::ruma::api::client::account::{change_password, deactivate};
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, Password, UserIdentifier};
 use matrix_sdk::{HttpError, HttpResult};
 use spjallapp_model::MyDevice;
 use std::sync::Arc;
+use std::time::Duration;
 
 impl House {
     pub async fn my_devices(&self) -> Result<()> {
@@ -97,6 +98,31 @@ impl House {
             self.client.send(request)
         })
         .await?;
+        Ok(())
+    }
+
+    /// Closes the account for good. The server takes me out of every chat. What I wrote stays with
+    /// whoever got it.
+    pub async fn delete_account(&self, password: &str) -> Result<()> {
+        let ask = |proof| {
+            let mut request = deactivate::v3::Request::new();
+            request.auth = proof;
+            request.erase = true;
+            self.client.send(request)
+        };
+        let Err(asks) = ask(None).await else { return Ok(()) };
+        // The others would see me in a call until they are told otherwise, and nobody could any more.
+        // Only with the right password: removing no device at all is a way to ask.
+        let nothing = |proof| self.client.delete_devices(&[], proof);
+        if let Err(asks) = nothing(None).await {
+            self.answer(asks, password, nothing).await?;
+        }
+        if let Some(work) = self.desk.before_sign_out.get()
+            && tokio::time::timeout(Duration::from_secs(10), work()).await.is_err()
+        {
+            log::warn!("closing the account does not wait any longer");
+        }
+        self.answer(asks, password, ask).await?;
         Ok(())
     }
 

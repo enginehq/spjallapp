@@ -142,8 +142,14 @@ pub struct Said {
 }
 
 /// Who it is from and, if it can be read, what it says. `spare` is as in [`crate::Options`], and
-/// `desk` an empty place to work in.
-pub async fn peek(news: &News, secrets: &dyn Secrets, spare: &Path, desk: &Path) -> Said {
+/// `desk` an empty place to work in. Without `words` it does not look what a message says.
+pub async fn peek(
+    news: &News,
+    words: bool,
+    secrets: &dyn Secrets,
+    spare: &Path,
+    desk: &Path,
+) -> Said {
     let name = news.name.clone().or_else(|| {
         let id = OwnedUserId::try_from(news.sender.as_deref()?).ok()?;
         Some(id.localpart().to_owned())
@@ -153,7 +159,9 @@ pub async fn peek(news: &News, secrets: &dyn Secrets, spare: &Path, desk: &Path)
         RING => words::started(name.as_deref()),
         "m.room.member" => words::invited(name.as_deref()),
         "m.room.encrypted" => {
-            let text = tokio::time::timeout(LONGEST, read(news, secrets, spare, desk)).await;
+            let text =
+                async { if words { read(news, secrets, spare, desk).await } else { Ok(None) } };
+            let text = tokio::time::timeout(LONGEST, text).await;
             let text = match text.context("it took too long").flatten() {
                 Ok(text) => text,
                 Err(error) => {

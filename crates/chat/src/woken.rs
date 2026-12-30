@@ -86,7 +86,6 @@ async fn tell(client: &Client, phone: &Phone) -> Result<bool> {
     }
     // First, so that the phone is not woken for nothing.
     for (name, rule) in rules() {
-        let rule = NewPushRule::Underride(rule);
         let asked = client.send(set_pushrule::v3::Request::new(rule)).await;
         asked.with_context(|| format!("the rule {name}"))?;
     }
@@ -121,10 +120,14 @@ fn is_refused(error: &matrix_sdk::Error) -> bool {
     error.as_client_api_error().is_some_and(|error| error.status_code.as_u16() == 403)
 }
 
-/// They come after a chat that was muted, and before those that everybody has.
-fn rules() -> Vec<(String, NewConditionalPushRule)> {
-    let rule = |name: String, conditions, actions| {
-        (name.clone(), NewConditionalPushRule::new(name, conditions, actions))
+/// What is quiet comes before everything that is said of one chat, and what is loud comes after a chat
+/// that was muted. Both come before the rules that everybody has.
+fn rules() -> Vec<(String, NewPushRule)> {
+    let rule = |name: String, conditions, actions: Vec<Action>| {
+        let loud = !actions.is_empty();
+        let rule = NewConditionalPushRule::new(name.clone(), conditions, actions);
+        let rule = if loud { NewPushRule::Underride(rule) } else { NewPushRule::Override(rule) };
+        (name, rule)
     };
     let is = |key: &str, what: &str| {
         PushCondition::EventMatch(EventMatchConditionData::new(key.into(), what.into()))

@@ -181,13 +181,15 @@ cat > "$app/Info.plist" <<PLIST
   </array>
   <!-- A call goes on when somebody looks at another app, and wakes this one. -->
   <key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>
-  <key>NSCameraUsageDescription</key><string>So that the others in the call see you.</string>
-  <key>NSMicrophoneUsageDescription</key><string>So that the others in the call hear you.</string>
+  <key>NSCameraUsageDescription</key><string>So that the others in a call see you, and to send photos and videos.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So that the others in a call hear you, and for the sound of videos that you send.</string>
+  <key>NSFaceIDUsageDescription</key><string>So that only you can open your chats.</string>
 </dict></plist>
 PLIST
 cat > "$app/en.lproj/InfoPlist.strings" <<'STRINGS'
-"NSCameraUsageDescription" = "So that the others in the call see you.";
-"NSMicrophoneUsageDescription" = "So that the others in the call hear you.";
+"NSCameraUsageDescription" = "So that the others in a call see you, and to send photos and videos.";
+"NSMicrophoneUsageDescription" = "So that the others in a call hear you, and for the sound of videos that you send.";
+"NSFaceIDUsageDescription" = "So that only you can open your chats.";
 STRINGS
 # Apple asks why an app looks at the times of files and at how long the phone has run. Nobody is
 # followed.
@@ -217,7 +219,7 @@ if [ -n "$notice" ]; then
   for key in LSRequiresIPhoneOS CADisableMinimumFrameDurationOnPhone \
     UIApplicationSupportsIndirectInputEvents UILaunchScreen UIApplicationSceneManifest \
     UISupportedInterfaceOrientations UISupportedInterfaceOrientations~ipad UIBackgroundModes \
-    NSCameraUsageDescription NSMicrophoneUsageDescription; do
+    NSCameraUsageDescription NSMicrophoneUsageDescription NSFaceIDUsageDescription; do
     plutil -remove "$key" "$notice/Info.plist"
   done
   plutil -replace CFBundleIdentifier -string "$id.notice" "$notice/Info.plist"

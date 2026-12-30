@@ -19,9 +19,16 @@ mod full;
 mod icons;
 mod line;
 mod list;
+mod lock;
+mod marks;
+mod mention;
 mod panel;
+mod past;
 mod people;
+mod photos;
 mod pictures;
+mod player;
+mod report;
 #[cfg(any(test, feature = "tooling"))]
 pub mod scenes;
 mod settings;
@@ -38,8 +45,9 @@ pub mod welcome;
 mod window;
 mod words;
 
+pub use photos::place_for_photo;
 pub use view::view;
-pub use window::Window;
+pub use window::{Notices, Window};
 
 use rune::{App, AppSpec, Titlebar};
 

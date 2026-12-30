@@ -5,7 +5,6 @@ use crate::list;
 use crate::open::Here;
 use crate::words;
 use anyhow::{Context, Result, ensure};
-use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, RoomNotificationMode};
 use matrix_sdk::ruma::api::client::membership::leave_room;
 use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request, RoomPreset};
@@ -17,11 +16,11 @@ use matrix_sdk::ruma::events::room::history_visibility::{
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::{AnyInitialStateEvent, InitialStateEvent};
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedUserId, RoomId, UserId};
+use matrix_sdk::ruma::{Int, OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Room, RoomMemberships, RoomState};
 use spjallapp_model::{ChatId, Found, Kind, Person, PersonId, Stage};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::error::RecvError;
@@ -316,24 +315,6 @@ impl House {
         rooms.filter(|room| matches!(room.state(), RoomState::Left | RoomState::Banned))
     }
 
-    pub async fn mute(&self, id: &ChatId, mute: bool) -> Result<()> {
-        let room = self.room(id)?;
-        let settings = self.client.notification_settings().await;
-        if mute {
-            settings.set_room_notification_mode(room.room_id(), RoomNotificationMode::Mute).await?;
-        } else {
-            let private = list::kind(&room).await == Kind::Private;
-            settings
-                .unmute_room(
-                    room.room_id(),
-                    IsEncrypted::from(room.latest_encryption_state().await?.is_encrypted()),
-                    IsOneToOne::from(private),
-                )
-                .await?;
-        }
-        Ok(())
-    }
-
     pub async fn call_me(&self, name: String) -> Result<()> {
         let name = name.trim();
         self.client.account().set_display_name(Some(name).filter(|name| !name.is_empty())).await?;
@@ -341,11 +322,7 @@ impl House {
     }
 
     pub async fn my_picture(&self, path: PathBuf) -> Result<()> {
-        let bytes = tokio::fs::read(&path)
-            .await
-            .with_context(|| format!("{} could not be read", path.display()))?;
-        let kind = mime_guess::from_path(&path).first_or_octet_stream();
-        let bytes = crate::jpeg::without_whereabouts(bytes);
+        let (kind, bytes) = picture(&path).await?;
         self.client.account().upload_avatar(&kind, bytes).await?;
         self.show_me().await
     }
@@ -388,6 +365,40 @@ impl Here {
         self.room().set_name(name.trim().to_owned()).await?;
         Ok(())
     }
+
+    pub async fn describe(&self, about: &str) -> Result<()> {
+        self.room().set_room_topic(about.trim()).await?;
+        Ok(())
+    }
+
+    /// As the ones of people, it is not encrypted: whoever is invited sees it before they are in the
+    /// chat.
+    pub async fn picture(&self, path: PathBuf) -> Result<()> {
+        let (kind, bytes) = picture(&path).await?;
+        self.room().upload_avatar(&kind, bytes, None).await?;
+        Ok(())
+    }
+
+    pub async fn admin(&self, who: &PersonId, on: bool) -> Result<()> {
+        let who = UserId::parse(&*who.0)?;
+        let level = match on {
+            true => Int::from(ADMIN),
+            false => self.room().power_levels().await?.users_default,
+        };
+        self.room().update_power_levels(vec![(&who, level)]).await?;
+        Ok(())
+    }
+}
+
+/// From where on somebody may do everything in a chat.
+pub const ADMIN: i32 = 100;
+
+async fn picture(path: &Path) -> Result<(mime_guess::Mime, Vec<u8>)> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("{} could not be read", path.display()))?;
+    let kind = mime_guess::from_path(path).first_or_octet_stream();
+    Ok((kind, crate::jpeg::without_whereabouts(bytes)))
 }
 
 /// Somebody of whom only the id is known: `@anna:example.org` is "anna".

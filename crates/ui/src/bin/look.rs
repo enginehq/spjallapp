@@ -24,7 +24,7 @@ fn main() {
     if std::env::var_os("SPJALLAPP_PHONE").is_some() {
         window = window.as_phone();
     }
-    window.set_view(made_up::view());
+    window.set_view(made_up::all_of_it());
 
     #[cfg(feature = "tooling")]
     let spec = AppSpec { scenes: spjallapp_ui::scenes::ALL, ..spjallapp_ui::spec() };
@@ -40,7 +40,7 @@ fn main() {
         if still {
             return;
         }
-        let mut view = made_up::view();
+        let mut view = made_up::all_of_it();
         for (n, ask) in asked.iter().enumerate() {
             answer(&mut view, ask, n);
             let view = view.clone();
@@ -72,7 +72,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             as Millis;
     let Stage::Ready { me, .. } = view.stage.clone() else {
         if let Ask::SignIn { .. } | Ask::SignUp(_) = ask {
-            *view = made_up::view();
+            *view = made_up::all_of_it();
         }
         return;
     };
@@ -100,6 +100,9 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             doubt: None,
             can_edit: true,
             can_delete: true,
+            starred: false,
+            pinned: false,
+            forwarded: false,
             event: None,
         };
         let row =
@@ -108,7 +111,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
     };
     match ask {
         Ask::Open(id) => {
-            let made = made_up::view().open.unwrap();
+            let made = made_up::all_of_it().open.unwrap();
             let Some(chat) = view.chats.iter().find(|chat| chat.id == id) else {
                 return;
             };
@@ -147,13 +150,34 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             Arc::make_mut(&mut view.chats).retain(|chat| chat.id != id);
             view.open = view.open.take().filter(|open| open.id != id);
         }
-        Ask::Mute(id, muted) => {
+        Ask::Mute(id, how) => {
             for chat in Arc::make_mut(&mut view.chats).iter_mut().filter(|chat| chat.id == id) {
-                chat.muted = muted;
+                chat.muted = how != Mute::No;
+                chat.muted_until = if let Mute::Until(at) = how { Some(at) } else { None };
             }
         }
+        Ask::Pin(id, on) => {
+            for chat in Arc::make_mut(&mut view.chats).iter_mut().filter(|chat| chat.id == id) {
+                chat.pinned = on;
+            }
+        }
+        Ask::Archive(id, on) => {
+            for chat in Arc::make_mut(&mut view.chats).iter_mut().filter(|chat| chat.id == id) {
+                chat.archived = on;
+            }
+        }
+        Ask::Block(id, on) => {
+            let blocked = Arc::make_mut(&mut view.blocked);
+            blocked.retain(|person| person.id != id);
+            let open = view.open.as_ref();
+            let who = open.and_then(|open| open.members.iter().find(|m| m.person.id == id));
+            blocked.extend(who.filter(|_| on).map(|member| member.person.clone()));
+        }
+        Ask::Report { .. } => view.reported += 1,
+        Ask::CallsSeen => Arc::make_mut(&mut view.calls).missed = 0,
+        Ask::DeleteAccount { .. } => view.stage = Stage::SignedOut { busy: false, why: None },
         Ask::FindPeople(words) => {
-            let all = made_up::view().open.unwrap();
+            let all = made_up::all_of_it().open.unwrap();
             let people = all.members.iter().map(|m| m.person.clone());
             let people =
                 people.filter(|p| p.name.to_lowercase().contains(&words.to_lowercase())).collect();
@@ -255,6 +279,12 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
                     }),
                 }),
                 Ask::Rename(name) => open.name = name.into(),
+                Ask::Describe(about) => open.about = about.into(),
+                Ask::Admin(id, on) => {
+                    for member in open.members.iter_mut().filter(|m| m.person.id == id) {
+                        member.admin = on;
+                    }
+                }
                 _ => (),
             }
         }
@@ -267,7 +297,7 @@ fn answer_call(current: &mut Option<Current>, ask: CallAsk) {
             CallAsk::Start { chat, .. } | CallAsk::Join(chat) | CallAsk::Answer { chat, .. },
             current,
         ) => {
-            let people = made_up::view().open.unwrap().members.clone();
+            let people = made_up::all_of_it().open.unwrap().members.clone();
             let tiles = people.into_iter().take(3).enumerate().map(|(i, m)| Tile {
                 id: m.person.id.0.clone(),
                 person: m.person,

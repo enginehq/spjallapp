@@ -31,6 +31,9 @@ fn message(from: &str, minute: u64, body: Body) -> Message {
         doubt: None,
         can_edit: from == "Anna",
         can_delete: from == "Anna",
+        starred: false,
+        pinned: false,
+        forwarded: false,
         event: None,
     }
 }
@@ -41,10 +44,14 @@ fn chat(name: &str, kind: Kind, minute: u64, from: &str, text: &str, unread: u32
         name: name.into(),
         picture: None,
         kind,
+        with: (kind == Kind::Private).then(|| person(name).id),
         standing: Standing::In,
         unread,
         named: false,
         muted: false,
+        muted_until: None,
+        pinned: false,
+        archived: false,
         last: Some(Last {
             at: MORNING + minute * MINUTE,
             from: Some(from.into()),
@@ -158,8 +165,13 @@ pub fn view() -> View {
             what: What::Message(Arc::new(message)),
         });
     }
-    let member =
-        |name: &str, trust, admin| Member { person: person(name), invited: false, admin, trust };
+    let member = |name: &str, trust, admin| Member {
+        person: person(name),
+        invited: false,
+        admin,
+        may_admin: false,
+        trust,
+    };
     let mut members = vec![
         member("Anna", Trust::Checked, false),
         member("Bjorn", Trust::Checked, true),
@@ -187,7 +199,9 @@ pub fn view() -> View {
             reached: None,
             typing: vec!["Dora".into()],
             call: None,
-            may: May { invite: true, remove: false, rename: true },
+            may: May { invite: true, rename: true, ..May::default() },
+            about: "".into(),
+            pins: Arc::default(),
         })),
         chats: Arc::new(chats.clone()),
         safety: Safety {
@@ -213,4 +227,104 @@ pub fn view() -> View {
         },
         ..View::default()
     }
+}
+
+/// The same with what one sees less often: a pinned and an archived chat, a description, messages that
+/// are marked, calls, somebody who is blocked, and Anna is an admin.
+pub fn all_of_it() -> View {
+    let mut view = view();
+    let chats = Arc::make_mut(&mut view.chats);
+    chats[4].pinned = true;
+    chats[5].archived = true;
+    let summer = chats[1].id.clone();
+    let hit = |minute: u64, from: &str, text: &str, message: &str| Hit {
+        chat: summer.clone(),
+        message: message.into(),
+        from: from.into(),
+        mine: from == "Anna",
+        at: MORNING + minute * MINUTE,
+        text: text.into(),
+    };
+    let call = |minute: u64, from: &str, chat: usize, how| PastCall {
+        chat: chats[chat].id.clone(),
+        event: format!("$call{minute}").as_str().into(),
+        from: from.into(),
+        mine: from == "Anna",
+        at: MORNING + minute * MINUTE,
+        how,
+    };
+    let past = Past {
+        calls: vec![
+            call(70, "Bjorn", 1, Went::Missed),
+            call(65, "Bjorn", 2, Went::Talked(None)),
+            call(50, "Dora", 4, Went::Missed),
+            call(30, "Anna", 4, Went::Unanswered),
+            call(10, "Anna", 2, Went::Talked(Some(12 * MINUTE + 5_000))),
+            call(5, "Dora", 4, Went::Declined),
+        ],
+        missed: 2,
+    };
+    view.starred = Arc::new(vec![
+        hit(73, "Bjorn", "@Anna can you bring the big ladder?", "$m11"),
+        hit(5, "Anna", "I am in. What about the colour?", "$m3"),
+    ]);
+    view.blocked = Arc::new(vec![person("Hrafn")]);
+    let file = |media: &str, name: &str, bytes, millis| File {
+        media: media.into(),
+        name: name.into(),
+        caption: None,
+        bytes: Some(bytes),
+        size: Some((1600, 1067)),
+        millis,
+    };
+    let sent = |minute: u64, from: &str, message: &str, body| SharedFile {
+        message: message.into(),
+        from: from.into(),
+        at: MORNING + minute * MINUTE,
+        body,
+    };
+    view.shared = Some(Arc::new(Shared {
+        chat: summer.clone(),
+        pictures: vec![
+            sent(9, "Bjorn", "$m4", Body::Picture(file("house", "house.jpg", 2_400_000, None))),
+            sent(8, "Dora", "$v", Body::Video(file("film", "sea.mp4", 9_400_000, Some(42_000)))),
+        ],
+        files: vec![
+            sent(31, "Bjorn", "$m9", Body::Sound(file("voice", "voice.m4a", 91_000, Some(14_000)))),
+            sent(13, "Einar", "$m6", Body::File(file("list", "shopping list.pdf", 48_200, None))),
+        ],
+        links: vec![Linked {
+            message: "$m11".into(),
+            from: "Bjorn".into(),
+            at: MORNING + 73 * MINUTE,
+            link: "https://example.org/ladders?type=long".into(),
+        }],
+        older: Older::Beginning,
+    }));
+    let open = Arc::make_mut(view.open.as_mut().expect("it is open"));
+    open.about = "Painting, mending and lunch by the sea. The key is under the third stone.".into();
+    open.may =
+        May { invite: true, remove: true, rename: true, picture: true, describe: true, pin: true };
+    open.pins = Arc::new(vec![
+        hit(0, "Bjorn", "Who is coming to paint the summer house this weekend?", "$m0"),
+        hit(12, "Einar", "Red.", "$m5"),
+    ]);
+    open.members[0].admin = true;
+    for member in open.members.iter_mut() {
+        member.may_admin = true;
+    }
+    for (number, row) in Arc::make_mut(&mut open.lines).iter_mut().enumerate().skip(2) {
+        let What::Message(message) = &mut row.what else { continue };
+        let message = Arc::make_mut(message);
+        // As if the server had given it a name.
+        message.event = Some(format!("$m{}", number - 2).as_str().into());
+        message.pinned = matches!(number - 2, 0 | 5);
+        message.starred = matches!(number - 2, 3 | 11);
+        message.forwarded = number - 2 == 2;
+    }
+    let missed = Row { id: "call70".into(), what: What::Call(Arc::new(past.calls[0].clone())) };
+    let end = open.lines.len() - 4;
+    Arc::make_mut(&mut open.lines).insert(end, missed);
+    view.calls = Arc::new(past);
+    view
 }

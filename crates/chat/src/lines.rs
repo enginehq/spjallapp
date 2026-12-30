@@ -1,12 +1,12 @@
 //! Turns what the Matrix SDK keeps of a chat into the lines that are shown.
 
 use crate::files::Files;
-use crate::send::my_reactions;
+use crate::send::{FORWARDED, my_reactions};
 use crate::words::{self, Event};
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::{MessageLikeEventType, StateEventContentChange};
-use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedUserId, UserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange as State, EventSendState, EventTimelineItem, MembershipChange,
@@ -14,8 +14,9 @@ use matrix_sdk_ui::timeline::{
     TimelineEventShieldStateCode as Shield, TimelineItem, TimelineItemContent, TimelineItemKind,
     VirtualTimelineItem,
 };
+use serde_json::Value;
 use spjallapp_model::{
-    Body, File, LineId, Message, Millis, Person, Quote, Reaction, Reader, Row, Sent, What,
+    Body, File, LineId, Message, Millis, PastCall, Person, Quote, Reaction, Reader, Row, Sent, What,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,6 +28,10 @@ pub struct Maker<'a> {
     pub people: &'a HashMap<OwnedUserId, Person>,
     /// Who has read what is not shown.
     pub quiet: bool,
+    pub calls: &'a HashMap<Arc<str>, PastCall>,
+    /// What is marked, as the server calls it.
+    pub starred: &'a dyn Fn(&EventId) -> bool,
+    pub pinned: &'a [OwnedEventId],
 }
 
 /// A line, and the message it answers if it does.
@@ -46,7 +51,10 @@ pub fn name(id: &UserId, profile: &TimelineDetails<Profile>) -> Arc<str> {
 
 /// A message in a few words, for the list of chats and for quotes.
 pub fn summary(content: &TimelineItemContent) -> Option<Arc<str>> {
-    let content = content.as_msglike()?;
+    summary_of(content.as_msglike()?)
+}
+
+fn summary_of(content: &MsgLikeContent) -> Option<Arc<str>> {
     Some(match &content.kind {
         MsgLikeKind::Message(message) => return in_short(message.msgtype()),
         MsgLikeKind::Sticker(sticker) => sticker.content().body.as_str().into(),
@@ -89,10 +97,16 @@ impl Maker<'_> {
                     answers = content.in_reply_to.as_ref().map(|reply| reply.event_id.clone());
                     What::Message(Arc::new(self.message(event, content)?))
                 }
-                content => What::Event {
-                    at: event.timestamp().get().into(),
-                    text: self.event(event, content)?,
-                },
+                content => {
+                    let call = event.event_id().and_then(|id| self.calls.get(id.as_str()));
+                    match call {
+                        Some(call) => What::Call(Arc::new(call.clone())),
+                        None => What::Event {
+                            at: event.timestamp().get().into(),
+                            text: self.event(event, content)?,
+                        },
+                    }
+                }
             },
         };
         let row = Row { id: LineId::from(item.unique_id().0.as_str()), what };
@@ -120,7 +134,7 @@ impl Maker<'_> {
         let body = match &content.kind {
             MsgLikeKind::Message(message) => {
                 edited = message.is_edited();
-                self.body(message.msgtype())?
+                body(self.files, message.msgtype())?
             }
             MsgLikeKind::Sticker(sticker) => Body::Unknown(sticker.content().body.as_str().into()),
             MsgLikeKind::Poll(poll) => {
@@ -160,6 +174,7 @@ impl Maker<'_> {
             })
             .collect();
         let gone = matches!(body, Body::Deleted);
+        let is = |marked: &dyn Fn(&EventId) -> bool| event.event_id().is_some_and(marked);
         Some(Message {
             event: event.event_id().map(|id| id.as_str().into()),
             from,
@@ -175,60 +190,11 @@ impl Maker<'_> {
             doubt: self.doubt(event, &body),
             can_edit: event.is_editable(),
             can_delete: event.is_own() && !gone,
+            starred: !gone && is(self.starred),
+            pinned: !gone && is(&|id| self.pinned.iter().any(|pinned| pinned == id)),
+            forwarded: !gone && is_forwarded(event),
             body,
         })
-    }
-
-    fn body(&self, message: &MessageType) -> Option<Body> {
-        Some(match message {
-            MessageType::Text(text) => Body::Text(text.body.as_str().into()),
-            MessageType::Notice(text) => Body::Text(text.body.as_str().into()),
-            MessageType::Emote(text) => Body::Emote(text.body.as_str().into()),
-            MessageType::Image(it) => {
-                let info = it.info.as_deref();
-                Body::Picture(File {
-                    bytes: info.and_then(|info| info.size).map(Into::into),
-                    size: size(info.and_then(|info| info.width.zip(info.height))),
-                    ..self.file(&it.source, it.filename(), it.caption())
-                })
-            }
-            MessageType::Video(it) => {
-                let info = it.info.as_deref();
-                Body::Video(File {
-                    bytes: info.and_then(|info| info.size).map(Into::into),
-                    size: size(info.and_then(|info| info.width.zip(info.height))),
-                    millis: info.and_then(|info| info.duration).map(millis),
-                    ..self.file(&it.source, it.filename(), it.caption())
-                })
-            }
-            MessageType::Audio(it) => {
-                let info = it.info.as_deref();
-                Body::Sound(File {
-                    bytes: info.and_then(|info| info.size).map(Into::into),
-                    millis: info.and_then(|info| info.duration).map(millis),
-                    ..self.file(&it.source, it.filename(), it.caption())
-                })
-            }
-            MessageType::File(it) => Body::File(File {
-                bytes: it.info.as_deref().and_then(|info| info.size).map(Into::into),
-                ..self.file(&it.source, it.filename(), it.caption())
-            }),
-            MessageType::Location(_) => Body::Unknown(words::place()),
-            // Comparing pictures has its own window.
-            MessageType::VerificationRequest(_) => return None,
-            other => Body::Unknown(other.body().into()),
-        })
-    }
-
-    fn file(&self, source: &MediaSource, name: &str, caption: Option<&str>) -> File {
-        File {
-            media: self.files.note(source),
-            name: name.into(),
-            caption: caption.map(Into::into),
-            bytes: None,
-            size: None,
-            millis: None,
-        }
     }
 
     fn sent(&self, event: &EventTimelineItem) -> Sent {
@@ -359,6 +325,18 @@ impl Maker<'_> {
                     Event::Named(&who, &content.name).tell()
                 }
                 State::RoomAvatar(_) => Event::Pictured(&who).tell(),
+                State::RoomTopic(_) => Event::Described(&who).tell(),
+                State::RoomPinnedEvents(StateEventContentChange::Original {
+                    content,
+                    prev_content,
+                }) => {
+                    let before = prev_content.as_ref().and_then(|before| before.pinned.as_ref());
+                    let before = before.map_or(0, Vec::len);
+                    if content.pinned.len() <= before {
+                        return None;
+                    }
+                    Event::PinnedMessage(&who).tell()
+                }
                 _ => return None,
             },
             TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => {
@@ -385,6 +363,84 @@ impl Event<'_> {
     }
 }
 
+/// Nothing for what has its own window.
+pub fn body(files: &Files, message: &MessageType) -> Option<Body> {
+    Some(match message {
+        MessageType::Text(text) => Body::Text(text.body.as_str().into()),
+        MessageType::Notice(text) => Body::Text(text.body.as_str().into()),
+        MessageType::Emote(text) => Body::Emote(text.body.as_str().into()),
+        MessageType::Image(it) => {
+            let info = it.info.as_deref();
+            Body::Picture(File {
+                bytes: info.and_then(|info| info.size).map(Into::into),
+                size: size(info.and_then(|info| info.width.zip(info.height))),
+                ..file(files, &it.source, it.filename(), it.caption())
+            })
+        }
+        MessageType::Video(it) => {
+            let info = it.info.as_deref();
+            Body::Video(File {
+                bytes: info.and_then(|info| info.size).map(Into::into),
+                size: size(info.and_then(|info| info.width.zip(info.height))),
+                millis: info.and_then(|info| info.duration).map(millis),
+                ..file(files, &it.source, it.filename(), it.caption())
+            })
+        }
+        MessageType::Audio(it) => {
+            let info = it.info.as_deref();
+            Body::Sound(File {
+                bytes: info.and_then(|info| info.size).map(Into::into),
+                millis: info.and_then(|info| info.duration).map(millis),
+                ..file(files, &it.source, it.filename(), it.caption())
+            })
+        }
+        MessageType::File(it) => Body::File(File {
+            bytes: it.info.as_deref().and_then(|info| info.size).map(Into::into),
+            ..file(files, &it.source, it.filename(), it.caption())
+        }),
+        MessageType::Location(_) => Body::Unknown(words::place()),
+        // Comparing pictures has its own window.
+        MessageType::VerificationRequest(_) => return None,
+        other => Body::Unknown(other.body().into()),
+    })
+}
+
+fn file(files: &Files, source: &MediaSource, name: &str, caption: Option<&str>) -> File {
+    File {
+        media: files.note(source),
+        name: name.into(),
+        caption: caption.map(Into::into),
+        bytes: None,
+        size: None,
+        millis: None,
+    }
+}
+
+/// All that a message says, for somebody who cannot see it.
+pub fn told(content: &TimelineItemContent) -> Option<String> {
+    let content = content.as_msglike()?;
+    let MsgLikeKind::Message(message) = &content.kind else {
+        return summary_of(content).map(|text| text.to_string());
+    };
+    let file = |kind: Arc<str>, name: &str, caption: Option<&str>| match caption {
+        Some(caption) => format!("[{kind}: {name}] {caption}"),
+        None => format!("[{kind}: {name}]"),
+    };
+    Some(match message.msgtype() {
+        MessageType::Image(it) => file(words::picture(), it.filename(), it.caption()),
+        MessageType::Video(it) => file(words::video(), it.filename(), it.caption()),
+        MessageType::Audio(it) => file(words::sound(), it.filename(), it.caption()),
+        MessageType::File(it) => file(words::file(), it.filename(), it.caption()),
+        other => other.body().to_owned(),
+    })
+}
+
+fn is_forwarded(event: &EventTimelineItem) -> bool {
+    // What is still on its way here is mine, and says so when it is sent.
+    let content = event.latest_json().and_then(|raw| raw.get_field::<Value>("content").ok()?);
+    content.is_some_and(|content| content[FORWARDED] == true)
+}
+
 type UInt = matrix_sdk::ruma::UInt;
 
 fn size(size: Option<(UInt, UInt)>) -> Option<(u32, u32)> {
@@ -398,7 +454,6 @@ fn millis(duration: std::time::Duration) -> Millis {
 
 /// A ring is taken back with another one that has nothing in it.
 fn rings(event: &EventTimelineItem) -> bool {
-    let content =
-        event.latest_json().and_then(|raw| raw.get_field::<serde_json::Value>("content").ok()?);
+    let content = event.latest_json().and_then(|raw| raw.get_field::<Value>("content").ok()?);
     content.is_some_and(|content| content.get("lifetime").is_some())
 }

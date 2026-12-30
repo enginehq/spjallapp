@@ -2,15 +2,18 @@
 
 use std::rc::Rc;
 
-use rune::{El, ScrollSpec, col, el, row, spacer};
-use rune_kit::TextInput;
+use rune::{
+    El, Haptic, ImpactStrength, PointerEvent, PointerKind, PointerPress, ScrollSpec, Tx, col, el,
+    row, spacer,
+};
+use rune_kit::{Menu, MenuItem, TextInput};
 use spjallapp_model::{Ask, Chat, Hit, Kind, Line, Person, Standing};
 
 use crate::chat::{to_call, unconfirmed, unsent};
-use crate::icons;
 use crate::style::Look;
 use crate::view::{Edges, connection};
 use crate::window::{Sheet, Window};
+use crate::{icons, past};
 
 pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) -> El {
     let (k, w) = (&look.k, look.w);
@@ -19,18 +22,20 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .w_full()
         .h(look.top + edges.top)
         .pt(edges.top)
-        .pl(18.0 + edges.left.max(edges.leading))
+        .pl(if s.archived { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
+        .gap(if s.archived { 4.0 } else { 0.0 })
         .items_center()
         .window_drag()
-        .child(look.title(w.chats).role("heading").level(1))
-        .child(spacer())
-        .child(
-            look.icon_button(&icons::LINK, w.call_link)
-                .on_press(|s: &mut Window| s.show(Sheet::CallLink))
+        .children(s.archived.then(|| {
+            look.icon_button(&icons::BACK, w.back)
+                .on_press(|s: &mut Window| s.show_archived(false))
                 .build(k)
-                .key("call-link"),
-        )
+                .key("archived-back")
+        }))
+        .child(look.title(if s.archived { w.archived } else { w.chats }).role("heading").level(1))
+        .child(spacer())
+        .child(past::button(s, look))
         .child(
             look.icon_button(&icons::COMPOSE, w.new_chat)
                 .shortcut(if cfg!(target_vendor = "apple") { "⌘N" } else { "Ctrl+N" })
@@ -63,9 +68,12 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
     let shown = Rc::new(matching(s));
     let known = !s.view.chats.is_empty() || s.view.line == Line::Online;
     let hits = s.hits();
-    let body = if shown.is_empty() && hits.is_empty() {
+    let away = put_away(s, look, edges);
+    let body = if shown.is_empty() && hits.is_empty() && away.is_none() {
         let (title, help) = if s.view.chats.is_empty() {
             (w.no_chats, w.no_chats_help)
+        } else if s.archived && s.filter.text.trim().is_empty() {
+            (w.no_archived, "")
         } else {
             (w.nothing_found, "")
         };
@@ -91,6 +99,7 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .children(away)
             .child(
                 col()
                     .w_full()
@@ -150,7 +159,12 @@ fn messages(s: &Window, look: &Look, hits: &[Hit], (left, right): (f32, f32)) ->
         .pt(14.0)
         .pb(4.0)
         .child(look.section(look.w.messages).role("heading").level(2));
-    let hits = hits.iter().map(|hit| message(s, look, hit));
+    let hits = hits.iter().map(|hit| {
+        let to = hit.clone();
+        message(s, look, hit, &s.view.said.words)
+            .on_press(move |s: &mut Window, tx: &mut rune::Tx| s.pick_message(&to, tx))
+    });
+    let hits = hits.map(padded);
     col()
         .key("messages")
         .w_full()
@@ -161,7 +175,13 @@ fn messages(s: &Window, look: &Look, hits: &[Hit], (left, right): (f32, f32)) ->
         .child(col().w_full().role("listbox").label(look.w.messages).focus_group().children(hits))
 }
 
-fn message(s: &Window, look: &Look, hit: &Hit) -> El {
+fn padded(row: El) -> El {
+    el().w_full().px(8.0).py(1.0).child(row)
+}
+
+/// A message in a list of them, from the first of the `words` in it on. Whoever draws it says where a
+/// press leads.
+pub fn message(s: &Window, look: &Look, hit: &Hit, words: &str) -> El {
     let (k, w) = (&look.k, look.w);
     let chat = s.view.chats.iter().find(|chat| chat.id == hit.chat);
     let (name, picture) = chat.map_or(("", None), |chat| (&*chat.name, chat.picture.as_ref()));
@@ -171,7 +191,7 @@ fn message(s: &Window, look: &Look, hit: &Hit) -> El {
         Some(Kind::Private) => String::new(),
         _ => format!("{}: ", hit.from),
     };
-    let text = around(&hit.text, &s.view.said.words);
+    let text = around(&hit.text, words);
     let first = row()
         .w_full()
         .gap(6.0)
@@ -179,9 +199,8 @@ fn message(s: &Window, look: &Look, hit: &Hit) -> El {
         .child(look.body(name).truncate().shrink())
         .child(spacer())
         .child(look.small(look.now.short(hit.at, w)));
-    let to = hit.clone();
-    let row = row()
-        .key("row")
+    row()
+        .key(hit.message.to_string())
         .role("option")
         .label(format!("{name}. {from}{}", hit.text))
         .focusable(true)
@@ -194,7 +213,6 @@ fn message(s: &Window, look: &Look, hit: &Hit) -> El {
         .radius(k.radius.md)
         .hover(k.c.hover)
         .press(k.c.pressed)
-        .on_press(move |s: &mut Window, tx: &mut rune::Tx| s.pick_message(&to, tx))
         .child(look.face(s, name, picture, 42.0))
         .child(
             col()
@@ -204,8 +222,7 @@ fn message(s: &Window, look: &Look, hit: &Hit) -> El {
                 .gap(1.0)
                 .child(first)
                 .child(look.small(format!("{from}{text}")).truncate()),
-        );
-    el().key(hit.message.to_string()).w_full().px(8.0).py(1.0).child(row)
+        )
 }
 
 /// The part of a long message where the first of the words is.
@@ -229,11 +246,110 @@ fn around(text: &str, words: &str) -> String {
     }
 }
 
-/// Which chats the words in the field stand for.
+/// Which chats the words in the field stand for. Without words, those that are not put away, or only
+/// those that are.
 fn matching(s: &Window) -> Vec<usize> {
     let words = s.filter.text.trim().to_lowercase();
     let chats = s.view.chats.iter().enumerate();
-    chats.filter(|(_, chat)| chat.name.to_lowercase().contains(&words)).map(|(i, _)| i).collect()
+    let mut chats: Vec<_> = chats
+        .filter(|(_, chat)| match words.is_empty() {
+            true => chat.archived == s.archived,
+            false => chat.name.to_lowercase().contains(&words),
+        })
+        .collect();
+    // Within each half they stay in the order they came in.
+    chats.sort_by_key(|(_, chat)| !chat.pinned);
+    chats.into_iter().map(|(i, _)| i).collect()
+}
+
+/// The way to the chats that are put away, on top of the others.
+fn put_away(s: &Window, look: &Look, edges: Edges) -> Option<El> {
+    let away = s.view.chats.iter().filter(|chat| chat.archived);
+    let (count, waiting) =
+        away.fold((0, 0), |(all, new), chat| (all + 1, new + (chat.unread > 0) as usize));
+    if count == 0 || s.archived || !s.filter.text.trim().is_empty() {
+        return None;
+    }
+    let (k, w, c) = (&look.k, look.w, &look.k.c);
+    // How many of them have something new, or how many there are.
+    let (number, ink) = match waiting {
+        0 => (count, c.text_muted),
+        new => (new, c.text_accent),
+    };
+    let row = row()
+        .key("archived")
+        .role("button")
+        .label(format!(
+            "{}. {}",
+            w.archived,
+            if waiting > 0 { w.unread(waiting as u32) } else { count.to_string() }
+        ))
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(if look.touch { 48.0 } else { 38.0 })
+        .px(10.0)
+        .gap(12.0)
+        .items_center()
+        .radius(k.radius.lg)
+        .hover(c.hover)
+        .press(c.pressed)
+        .on_press(|s: &mut Window| s.show_archived(true))
+        .child(el().w(42.0).justify_center().child(look.icon(&icons::ARCHIVE, 20.0, c.icon_muted)))
+        .child(look.body(w.archived).color(c.text_muted).grow(1.0))
+        .child(look.small(number.to_string()).font(k.ty.small_medium).color(ink));
+    Some(el().w_full().pl(8.0 + edges.left).pr(8.0 + edges.right).py(1.0).child(row))
+}
+
+/// What can be done with a chat in the list, where it was pressed.
+pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
+    let Some((id, (x, y))) = &s.chat_menu else { return };
+    let Some(chat) = s.view.chats.iter().find(|chat| chat.id == *id) else { return };
+    let w = look.w;
+    let ask = |label: &str, icon, key: &str, ask: Ask| {
+        MenuItem::new(label).icon(icon).key(key).on_select(move |s: &mut Window| {
+            s.chat_menu = None;
+            s.ask(ask.clone());
+        })
+    };
+    let (pinned, archived) = (chat.pinned, chat.archived);
+    let quiet = {
+        let id = id.clone();
+        let icon = if chat.muted { &icons::BELL_OFF } else { &icons::BELL };
+        MenuItem::new(w.notifications)
+            .icon(icon)
+            .key("chat-mute")
+            .on_select(move |s: &mut Window| s.show(Sheet::Mute(id.clone())))
+    };
+    Menu::new("chat-menu")
+        .label(&*chat.name)
+        .open(true)
+        .at(*x, *y)
+        .min_width(190.0)
+        .on_close(|s: &mut Window| s.chat_menu = None)
+        .item(ask(
+            if pinned { w.unpin } else { w.pin_chat },
+            &icons::PIN,
+            "chat-pin",
+            Ask::Pin(id.clone(), !pinned),
+        ))
+        .item(ask(
+            if archived { w.unarchive } else { w.archive },
+            &icons::ARCHIVE,
+            "chat-archive",
+            Ask::Archive(id.clone(), !archived),
+        ))
+        .item(quiet)
+        .build_overlay(&look.k, over);
+}
+
+/// How long a chat is quiet, in a few words.
+pub fn how_quiet(look: &Look, chat: &Chat) -> String {
+    match (chat.muted, chat.muted_until) {
+        (false, _) => look.w.on.into(),
+        (true, Some(until)) => look.w.off_until(&look.now.until(until, look.w)),
+        (true, None) => look.w.off.into(),
+    }
 }
 
 /// Me, at the bottom, where the settings are.
@@ -292,6 +408,9 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
             .truncate()
             .shrink(),
     );
+    if chat.pinned {
+        first = first.child(look.icon(&icons::PIN, 15.0, c.icon_faint));
+    }
     if chat.muted {
         first = first.child(look.icon(&icons::BELL_OFF, 16.0, c.icon_faint));
     }
@@ -354,6 +473,9 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
     if chat.muted {
         label += &format!(". {}", w.muted);
     }
+    if chat.pinned {
+        label += &format!(". {}", w.pinned);
+    }
     let row = row()
         .key("row")
         .role("option")
@@ -379,6 +501,16 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
         );
     if !invited {
         let row = if open { row.fill(c.pressed) } else { row.hover(c.hover) };
+        let (menu, held) = (id.clone(), id.clone());
+        let row = row
+            .on_secondary_press(move |s: &mut Window, at: PointerPress, _: &mut Tx| {
+                s.chat_menu = Some((menu.clone(), (at.x, at.y)));
+            })
+            .long_press_pointer_kinds([PointerKind::Touch])
+            .on_long_press(move |s: &mut Window, at: PointerEvent, tx: &mut Tx| {
+                s.chat_menu = Some((held.clone(), (at.window_x, at.window_y)));
+                tx.haptic(Haptic::Impact(ImpactStrength::Medium));
+            });
         return el().pl(8.0 + left).pr(8.0 + right).py(1.0).child(
             row.press_on_return()
                 .on_press(move |s: &mut Window, tx: &mut rune::Tx| s.pick(&id, tx)),

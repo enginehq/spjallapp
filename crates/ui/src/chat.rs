@@ -11,7 +11,7 @@ use crate::call::{self, CallAsk, Current};
 use crate::style::Look;
 use crate::view::Edges;
 use crate::window::{Sheet, Window};
-use crate::{composer, icons, line};
+use crate::{composer, icons, line, marks, mention, report};
 
 pub fn view(
     s: &Window,
@@ -76,6 +76,7 @@ pub fn view(
     } else {
         pane = pane.children(to_call(s, look)).children(to_join(look, open));
     }
+    pane = pane.children(marks::pinned(s, look, open, edges));
     if let Some(member) = open.members.iter().find(|m| m.trust == Trust::Changed) {
         pane = pane.child(changed(look, member, height < 640.0));
     }
@@ -86,8 +87,13 @@ pub fn view(
     pane = pane
         .child(lines(s, look, open, width, edges))
         .child(typing(look, open))
-        .children(unsent(s, look, Some(&open.id), if height < 640.0 { 1 } else { 3 }))
-        .child(composer::view(s, look, edges, width));
+        .children(unsent(s, look, Some(&open.id), if height < 640.0 { 1 } else { 3 }));
+    pane = match s.other().filter(|other| s.has_blocked(&other.id)) {
+        Some(other) => pane.child(report::instead(look, other, edges)),
+        None => pane
+            .children(mention::view(s, look, edges))
+            .child(composer::view(s, look, edges, width)),
+    };
     if s.dropping {
         pane = pane.child(drop_here(look));
     }
@@ -129,8 +135,10 @@ fn top(
         );
     }
     // A call would be refused in a chat that is not encrypted.
-    let calls =
-        |open: &OpenChat| open.encrypted && s.calls.current.is_none() && open.call.is_none();
+    let calls = |open: &OpenChat| {
+        let blocked = s.is_blocked_chat(&open.id);
+        open.encrypted && !blocked && s.calls.current.is_none() && open.call.is_none()
+    };
     // The buttons leave a phone little room beside them.
     let short = look.touch && narrow && (look.big() || open.is_some_and(|open| calls(open)));
     let mut under = row().gap(4.0).items_center();

@@ -2,13 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
-use objc2::msg_send;
+use anyhow::{Context, Result, anyhow, bail};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::{AnyClass, AnyObject, NSObject};
+use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_core_foundation::{CFDictionary, CFString, CFType, CGRect};
 use objc2_foundation::{
-    NSArray, NSFileManager, NSNumber, NSSet, NSString, NSURL, NSURLIsExcludedFromBackupKey,
+    NSArray, NSData, NSDictionary, NSFileManager, NSNumber, NSSet, NSString, NSURL,
+    NSURLIsExcludedFromBackupKey,
 };
 use objc2_security::*;
 
@@ -47,18 +48,22 @@ pub fn not_in_backups(folder: &Path) -> Result<()> {
     done.map_err(|error| anyhow!("{}", error.localizedDescription()))
 }
 
+/// The folder that the part of the app that writes notices sees too.
+pub fn shared() -> Option<PathBuf> {
+    let shared = NSString::from_str(spjallapp_push::SHARED);
+    let shared = NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&shared)?;
+    Some(PathBuf::from(shared.path()?.to_string()))
+}
+
 /// Where the part of the app that writes notices looks for a copy of the keys. Nothing when Apple
 /// does not know that the two belong together, as in a build for trying things.
 pub fn spare(account: &str) -> Option<PathBuf> {
-    let shared = NSString::from_str(spjallapp_push::SHARED);
-    let shared = NSFileManager::defaultManager()
-        .containerURLForSecurityApplicationGroupIdentifier(&shared)
-        .and_then(|shared| shared.path());
-    let Some(shared) = shared else {
+    let Some(shared) = shared() else {
         log::warn!("notices will not say what a message says");
         return None;
     };
-    let all = PathBuf::from(shared.to_string()).join(spjallapp_push::SPARE);
+    let all = shared.join(spjallapp_push::SPARE);
     let made =
         std::fs::create_dir_all(&all).map_err(Into::into).and_then(|()| not_in_backups(&all));
     if let Err(error) = made {
@@ -138,4 +143,117 @@ unsafe fn windows() -> Vec<Retained<AnyObject>> {
         }
     }
     all
+}
+
+// What the system's camera gives, and where it goes.
+#[link(name = "UIKit", kind = "framework")]
+unsafe extern "C-unwind" {
+    fn UIImageJPEGRepresentation(image: &AnyObject, quality: f64) -> *mut NSData;
+}
+
+define_class!(
+    // SAFETY: `NSObject` can be subclassed, and this has no Drop of its own.
+    #[unsafe(super(NSObject))]
+    #[name = "SpjallappCamera"]
+    #[ivars = Box<dyn Fn(PathBuf)>]
+    struct Taken;
+
+    impl Taken {
+        #[unsafe(method(imagePickerController:didFinishPickingMediaWithInfo:))]
+        fn took(&self, camera: &AnyObject, info: &NSDictionary<NSString, AnyObject>) {
+            put_away(camera);
+            match keep_taken(info) {
+                Ok(path) => (self.ivars())(path),
+                Err(error) => log::error!("what the camera took is lost: {error:#}"),
+            }
+        }
+
+        #[unsafe(method(imagePickerControllerDidCancel:))]
+        fn gave_up(&self, camera: &AnyObject) {
+            put_away(camera);
+        }
+    }
+);
+
+fn put_away(camera: &AnyObject) {
+    let none: Option<&AnyObject> = None;
+    // SAFETY: a view controller, on the main thread, where UIKit calls its delegates.
+    unsafe {
+        let () = msg_send![camera, dismissViewControllerAnimated: true, completion: none];
+    }
+}
+
+fn keep_taken(info: &NSDictionary<NSString, AnyObject>) -> Result<PathBuf> {
+    // These names are the values of UIKit's constants.
+    let part = |name| info.objectForKey(&NSString::from_str(name));
+    if let Some(film) = part("UIImagePickerControllerMediaURL") {
+        let film = film.downcast::<NSURL>().map_err(|_| anyhow!("it is nowhere"))?;
+        let film = film.path().context("it is nowhere")?.to_string();
+        let path = spjallapp_ui::place_for_photo("video.mov")?;
+        std::fs::copy(&film, &path)?;
+        let _ = std::fs::remove_file(&film);
+        return Ok(path);
+    }
+    let photo = part("UIImagePickerControllerOriginalImage").context("there is no picture")?;
+    // SAFETY: that is a `UIImage`, and what comes back is null or alive until the pool drains.
+    let photo = unsafe { Retained::retain(UIImageJPEGRepresentation(&photo, 0.9)) };
+    let path = spjallapp_ui::place_for_photo("photo.jpg")?;
+    std::fs::write(&path, photo.context("it could not be packed")?.to_vec())?;
+    Ok(path)
+}
+
+/// `UIImagePickerControllerSourceTypeCamera`.
+const CAMERA: isize = 1;
+
+/// Opens the system's own camera, for a photo or a video. Nothing where there is none.
+pub fn camera(took: impl Fn(PathBuf) + 'static) -> Option<Box<dyn Fn()>> {
+    let class = AnyClass::get(c"UIImagePickerController")?;
+    // SAFETY: UIKit's methods as in its headers, on the main thread.
+    let there: bool = unsafe { msg_send![class, isSourceTypeAvailable: CAMERA] };
+    if !there {
+        return None;
+    }
+    let taken = Taken::alloc().set_ivars(Box::new(took) as Box<dyn Fn(PathBuf)>);
+    // SAFETY: `-[NSObject init]`.
+    let taken: Retained<Taken> = unsafe { msg_send![super(taken), init] };
+    Some(Box::new(move || {
+        let kinds = ["public.image", "public.movie"].map(NSString::from_str);
+        // SAFETY: as above. The camera does not keep its delegate alive, which is kept here.
+        unsafe {
+            let camera: Retained<AnyObject> = msg_send![class, new];
+            let () = msg_send![&*camera, setSourceType: CAMERA];
+            let () = msg_send![&*camera, setMediaTypes: &*NSArray::from_retained_slice(&kinds)];
+            // `UIImagePickerControllerQualityTypeHigh`.
+            let () = msg_send![&*camera, setVideoQuality: 0isize];
+            let () = msg_send![&*camera, setDelegate: &*taken];
+            let Some(top) = top() else { return log::error!("no window for the camera") };
+            let none: Option<&AnyObject> = None;
+            let () = msg_send![
+                &*top,
+                presentViewController: &*camera,
+                animated: true,
+                completion: none,
+            ];
+        }
+    }))
+}
+
+/// What is in front in the app's window.
+///
+/// # Safety
+///
+/// Only on the main thread.
+unsafe fn top() -> Option<Retained<AnyObject>> {
+    // SAFETY: documented properties of `UIWindow` and `UIViewController`.
+    unsafe {
+        let key = |window: &Retained<AnyObject>| -> bool { msg_send![&**window, isKeyWindow] };
+        let window = windows().into_iter().find(key)?;
+        let mut top: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
+        while let Some(next) =
+            top.as_ref().and_then(|top| msg_send![&**top, presentedViewController])
+        {
+            top = Some(next);
+        }
+        top
+    }
 }

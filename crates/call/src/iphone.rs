@@ -81,6 +81,18 @@ impl Drop for BothWays {
     }
 }
 
+/// A video is watched, so it is heard also when the phone's switch says that it is not to ring. A call
+/// has the sound for itself.
+pub fn plays(on: bool) {
+    let playing = ("AVAudioSessionCategoryPlayback", "AVAudioSessionModeDefault");
+    let used = USED.lock().unwrap();
+    if *used == 0
+        && let Err(error) = sound_is(if on { playing } else { AS_BEFORE }, 0)
+    {
+        log::warn!("the sound of a video: {error:#}");
+    }
+}
+
 fn sound_is((category, mode): (&str, &str), options: usize) -> Result<()> {
     let (category, mode) = (NSString::from_str(category), NSString::from_str(mode));
     let mut error: *mut NSError = ptr::null_mut();

@@ -112,13 +112,25 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(view());
         s.show(Sheet::Settings);
     }),
-    ("settings-general", |s| {
+    ("settings-chats", |s| {
+        s.set_view(everything());
+        s.show_part(Part::Chats);
+    }),
+    ("settings-notices", |s| {
+        s.set_view(view());
+        s.show_part(Part::Notices);
+    }),
+    ("settings-about", |s| {
         *s = std::mem::replace(s, Window::new(|_| ())).on_update(|| ());
         s.set_view(view());
-        s.show_part(Part::General);
+        s.show_part(Part::About);
     }),
     ("settings-privacy", |s| {
-        s.set_view(view());
+        let after = Some(std::time::Duration::from_secs(60));
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| (), || ());
+        s.unlock();
+        s.knows_me(true);
+        s.set_view(everything());
         s.show_part(Part::Privacy);
     }),
     ("settings-devices", |s| {
@@ -309,6 +321,129 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(View { open: None, ..view() });
         s.set_calls(by_link());
     }),
+    ("all", |s| s.set_view(everything())),
+    ("all-list", |s| s.set_view(View { open: None, ..everything() })),
+    ("all-details", |s| {
+        s.set_view(everything());
+        s.show_details(true);
+    }),
+    ("all-menu", |s| {
+        s.set_view(everything());
+        s.menu = Some(LineMenu { line: "m11".into(), at: Some((90.0, 200.0)) });
+    }),
+    ("chat-menu", |s| {
+        s.set_view(View { open: None, ..everything() });
+        s.chat_menu = Some((s.view.chats[1].id.clone(), (120.0, 300.0)));
+    }),
+    ("member-menu", |s| {
+        s.set_view(everything());
+        s.show_details(true);
+        s.member_menu = Some(people()[1].id.clone());
+    }),
+    ("archived", |s| {
+        s.set_view(View { open: None, ..everything() });
+        s.show_archived(true);
+    }),
+    ("mute", |s| {
+        let mut view = everything();
+        let chats = Arc::make_mut(&mut view.chats);
+        (chats[1].muted, chats[1].muted_until) = (true, Some(1_798_560_000_000));
+        let id = chats[1].id.clone();
+        s.set_view(view);
+        s.show(Sheet::Mute(id));
+    }),
+    ("calls", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Calls);
+    }),
+    ("no-calls", |s| {
+        s.set_view(view());
+        s.show(Sheet::Calls);
+    }),
+    ("starred", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Starred(None));
+    }),
+    ("no-starred", |s| {
+        s.set_view(view());
+        s.show(Sheet::Starred(None));
+    }),
+    ("forward", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Forward("m12".into()));
+        s.form.chats.push(s.view.chats[2].id.clone());
+    }),
+    ("shared", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Shared);
+    }),
+    ("shared-files", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Shared);
+        s.form.tab = 1;
+    }),
+    ("shared-links", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Shared);
+        s.form.tab = 2;
+    }),
+    ("edit-group", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Rename);
+    }),
+    ("block", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Block(people()[1].clone()));
+    }),
+    ("blocked", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Blocked);
+    }),
+    ("report", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Report { who: people()[1].clone(), message: Some("$m11".into()) });
+    }),
+    ("reported", |s| {
+        s.set_view(everything());
+        s.show(Sheet::Reported(people()[1].clone()));
+    }),
+    ("blocked-chat", |s| {
+        let mut view = private();
+        view.blocked = Arc::new(vec![people()[1].clone()]);
+        Arc::make_mut(&mut view.chats)[2].with = Some(people()[1].id.clone());
+        s.set_view(view);
+    }),
+    ("private-details", |s| {
+        s.set_view(private());
+        s.show_details(true);
+    }),
+    ("delete-account", |s| {
+        s.set_view(view());
+        s.show(Sheet::DeleteAccount);
+    }),
+    ("mention", |s| {
+        s.set_view(everything());
+        s.draft_mut().text = rune::TextEdit::new("Can you do it, @");
+        let end = s.draft().text.text.len();
+        (s.draft_mut().text.anchor, s.draft_mut().text.focus) = (end, end);
+    }),
+    ("attach", |s| {
+        *s = std::mem::replace(s, Window::new(|_| ())).with_photos(Some(Box::new(|| ())));
+        s.set_view(everything());
+        s.attaching = true;
+    }),
+    ("video", |s| {
+        s.set_view(everything());
+        let shared = s.view.shared.clone().unwrap();
+        if let Body::Video(file) = &shared.pictures[1].body {
+            s.play(file, true);
+        }
+    }),
+    ("locked", |s| {
+        let after = Some(std::time::Duration::ZERO);
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| (), || ());
+        s.set_view(everything());
+    }),
     ("long", |s| s.set_view(long(10_000))),
     ("site-chat", site::chat),
     ("site-call", site::call),
@@ -332,6 +467,11 @@ pub fn view() -> View {
     let mut view = made_up::view();
     view.media = Arc::new([(MediaId::from("house"), Media::Ready(HOUSE.clone()))].into());
     view
+}
+
+/// With what one sees less often, see [`made_up::all_of_it`].
+pub fn everything() -> View {
+    View { media: view().media, ..made_up::all_of_it() }
 }
 
 fn signed_out(busy: bool, why: Option<&str>) -> View {

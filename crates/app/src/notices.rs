@@ -25,6 +25,8 @@ pub struct Notices {
     /// Chats with a call that somebody was told of, or has seen in the window.
     calls: HashMap<ChatId, Arc<str>>,
     waiting: Option<u32>,
+    /// A notice does not say what a message says.
+    pub hides: bool,
     /// Since when we hear from the server. What the disk had is not news.
     online: Option<Millis>,
 }
@@ -87,7 +89,8 @@ impl Notices {
         now: Millis,
     ) -> Told {
         if !matches!(view.stage, Stage::Ready { .. }) {
-            let before = std::mem::take(self);
+            let new = Self { hides: self.hides, ..Self::default() };
+            let before = std::mem::replace(self, new);
             let messages = before.shown.into_iter().map(About::Messages);
             let calls = before.calls.into_keys().map(About::Call);
             return Told {
@@ -127,6 +130,12 @@ impl Notices {
             let text = match (&chat.standing, last) {
                 (Standing::Invited { by }, _) => {
                     spjallapp_chat::invited(by.as_ref().map(|person| &*person.name))
+                }
+                (Standing::In, Some(last)) if self.hides => {
+                    let from = last.from.as_ref().filter(|_| chat.kind == Kind::Group);
+                    from.map_or_else(spjallapp_chat::new_message, |from| {
+                        spjallapp_chat::new_from(from)
+                    })
                 }
                 (Standing::In, Some(last)) => match &last.from {
                     Some(from) if chat.kind == Kind::Group => format!("{from}: {}", last.text),
@@ -208,6 +217,10 @@ mod tests {
             unread,
             named: false,
             muted: false,
+            muted_until: None,
+            pinned: false,
+            archived: false,
+            with: None,
             last: Some(Last { at, from: Some("Anna".into()), mine: false, text: "Hello".into() }),
             call: false,
         }
@@ -266,6 +279,17 @@ mod tests {
     fn a_group_says_who() {
         let told = quiet().look(&view(vec![chat("g", Kind::Group, 1, NOW)]), false);
         assert_eq!(told.new[0].text, "Anna: Hello");
+    }
+
+    #[test]
+    fn a_notice_that_hides_the_words_says_only_who() {
+        for (kind, says) in [(Kind::Private, "New message"), (Kind::Group, "New message from Anna")]
+        {
+            let mut seen = quiet();
+            seen.0.hides = true;
+            let told = seen.look(&view(vec![chat("g", kind, 1, NOW)]), false);
+            assert_eq!(told.new[0].text, says);
+        }
     }
 
     #[test]

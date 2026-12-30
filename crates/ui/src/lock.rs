@@ -1,0 +1,301 @@
+//! The app locks itself when somebody has left it, and opens for whoever the device belongs to. This
+//! says when. Who it is, the system finds out, with a face, a finger or the device's code.
+
+use std::time::{Duration, SystemTime};
+
+use rune::{El, Tx, WakeKey, col, el, row};
+use spjallapp_model::Stage;
+
+use crate::style::Look;
+use crate::view::Edges;
+use crate::window::Window;
+use crate::{call, icons};
+
+const LOCK: WakeKey = WakeKey::new(7);
+
+#[derive(Default)]
+pub struct Lock {
+    pub(crate) system: Option<System>,
+    /// How long somebody may be away. Nothing when it does not lock.
+    pub(crate) after: Option<Duration>,
+    locked: bool,
+    /// The system is asking. Its own window takes the keyboard, which is not to leave the app.
+    asking: Option<Asking>,
+    /// It is to ask as soon as somebody looks.
+    due: bool,
+    away: bool,
+    left: Option<SystemTime>,
+    /// The system's window may still be going away then, and the app come back in front after it.
+    answered: Option<SystemTime>,
+}
+
+const GOING: Duration = Duration::from_secs(2);
+
+pub(crate) struct System {
+    keep: Box<dyn Fn(Option<Duration>)>,
+    /// Has the system find out who it is. It answers with [`Window::knows_me`].
+    ask: Box<dyn Fn()>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Asking {
+    Unlock,
+    /// To lock from now on: nobody is to lock a device for somebody else.
+    TurnOn(Duration),
+}
+
+impl Lock {
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Nothing of the app is to be on the picture that the switcher between apps shows.
+    fn hides(&self) -> bool {
+        self.after.is_some()
+    }
+
+    /// The next account begins without.
+    pub fn signed_out(mut self) -> Self {
+        if let Some(system) = self.system.as_ref().filter(|_| self.after.is_some()) {
+            (system.keep)(None);
+        }
+        (self.after, self.locked, self.asking, self.due) = (None, false, None, false);
+        self
+    }
+
+    fn is_time(&self) -> bool {
+        let (Some(after), Some(left)) = (self.after, self.left) else { return false };
+        if self.answered.is_some_and(|at| at.elapsed().is_ok_and(|since| since < GOING)) {
+            return false;
+        }
+        // A clock that was set back does not open it.
+        left.elapsed().map_or(true, |away| away >= after)
+    }
+
+    pub fn became_active(&mut self, active: bool) {
+        self.away = !active;
+        if self.asking.is_some() {
+            return;
+        }
+        if !active {
+            self.left.get_or_insert_with(SystemTime::now);
+        } else {
+            if self.is_time() {
+                self.lock();
+            }
+            self.left = None;
+        }
+    }
+
+    fn lock(&mut self) {
+        (self.locked, self.due) = (true, true);
+    }
+
+    /// Whether something changed.
+    pub fn poll(&mut self, ready: bool, tx: &mut Tx) -> bool {
+        if !self.locked && self.away && self.after.is_some() {
+            if self.is_time() {
+                self.lock();
+                return true;
+            }
+            let gone = self.left.and_then(|left| left.elapsed().ok()).unwrap_or_default();
+            let left = self.after.unwrap_or_default().saturating_sub(gone);
+            tx.wake_after_key(LOCK, left.max(Duration::from_millis(500)));
+        }
+        if self.locked && self.due && !self.away && ready {
+            self.ask(Asking::Unlock);
+        }
+        false
+    }
+
+    fn ask(&mut self, why: Asking) {
+        self.due = false;
+        if let Some(system) = self.system.as_ref().filter(|_| self.asking.is_none()) {
+            self.asking = Some(why);
+            (system.ask)();
+        }
+    }
+
+    fn answered(&mut self, yes: bool) {
+        // Also after a no: it is not to ask again until somebody wants it to.
+        self.answered = Some(SystemTime::now());
+        match self.asking.take() {
+            Some(Asking::Unlock) if yes => self.locked = false,
+            Some(Asking::TurnOn(after)) if yes => self.choose(Some(after)),
+            _ => {}
+        }
+        self.left = self.away.then(SystemTime::now);
+    }
+
+    fn choose(&mut self, after: Option<Duration>) {
+        self.after = after;
+        if let Some(system) = &self.system {
+            (system.keep)(after);
+        }
+    }
+}
+
+impl Window {
+    /// For a device that can tell who it is. `after` is what `keep` was given the last time, and
+    /// `ask` has the system find out, which answers with [`Window::knows_me`].
+    pub fn on_lock(
+        mut self,
+        after: Option<Duration>,
+        keep: impl Fn(Option<Duration>) + 'static,
+        ask: impl Fn() + 'static,
+    ) -> Self {
+        self.lock.system = Some(System { keep: Box::new(keep), ask: Box::new(ask) });
+        self.lock.after = after;
+        if after.is_some() {
+            self.lock.lock();
+        }
+        self
+    }
+
+    /// The system knows now whether it is whoever this device belongs to.
+    pub fn knows_me(&mut self, yes: bool) {
+        self.lock.answered(yes);
+        self.look_at_lines();
+    }
+
+    /// Nothing of the app is to be on a picture of it while somebody is elsewhere.
+    pub fn hides(&self) -> bool {
+        self.lock.hides()
+    }
+
+    /// The chats are behind the lock.
+    pub(crate) fn is_locked(&self) -> bool {
+        self.lock.locked() && matches!(self.view.stage, Stage::Ready { .. })
+    }
+
+    pub(crate) fn unlock(&mut self) {
+        self.lock.ask(Asking::Unlock);
+    }
+
+    pub(crate) fn lock_after(&mut self, after: Option<Duration>) {
+        match after {
+            Some(after) if self.lock.after.is_none() => self.lock.ask(Asking::TurnOn(after)),
+            after => self.lock.choose(after),
+        }
+    }
+}
+
+/// Instead of the chats. A call goes on in front of it, as on a phone that is locked.
+pub fn view(s: &Window, look: &Look, edges: Edges, (width, height): (f32, f32)) -> El {
+    let (k, w) = (&look.k, look.w);
+    let unlock =
+        look.primary(w.unlock).on_press(|s: &mut Window| s.unlock()).build(k).key("unlock");
+    if let Some(call) = &s.calls.current {
+        let top = row()
+            .key("locked-top")
+            .w_full()
+            .h(look.top + edges.top)
+            .pt(edges.top)
+            .pl(18.0 + edges.left.max(edges.leading))
+            .pr(10.0 + edges.right + edges.trailing)
+            .gap(10.0)
+            .items_center()
+            .window_drag()
+            .child(look.strong(&*call.title).truncate().grow(1.0).shrink())
+            .child(unlock);
+        let room = height - look.top - edges.top;
+        return col().key("locked").w_full().h_full().child(top).child(call::panel(
+            s,
+            look,
+            call,
+            (width, room),
+            edges.bottom,
+        ));
+    }
+    col()
+        .key("locked")
+        .w_full()
+        .h_full()
+        .child(el().w_full().h(look.top + edges.top).window_drag())
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(18.0)
+                .pb(look.top + edges.bottom)
+                .child(look.icon(&icons::LOCK, 44.0, k.c.text_accent).a11y_hidden())
+                .child(look.title(w.app_locked).role("heading").level(1))
+                .child(unlock),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock(after: u64) -> Lock {
+        let system = System { keep: Box::new(|_| ()), ask: Box::new(|| ()) };
+        Lock { system: Some(system), after: Some(Duration::from_secs(after)), ..Lock::default() }
+    }
+
+    #[test]
+    fn it_locks_after_a_while_and_not_before() {
+        let mut lock = lock(60);
+        lock.became_active(false);
+        lock.became_active(true);
+        assert!(!lock.locked());
+        lock.became_active(false);
+        lock.left = Some(SystemTime::now() - Duration::from_secs(61));
+        lock.became_active(true);
+        assert!(lock.locked() && lock.due);
+    }
+
+    #[test]
+    fn the_systems_own_question_does_not_lock_it_again() {
+        let mut lock = lock(0);
+        lock.became_active(false);
+        lock.became_active(true);
+        assert!(lock.locked());
+        lock.ask(Asking::Unlock);
+        // Its window comes and goes, and the answer may come before the app is back in front.
+        lock.became_active(false);
+        lock.answered(true);
+        assert!(!lock.locked());
+        lock.became_active(true);
+        assert!(!lock.locked());
+        // And later it locks as before.
+        lock.answered = Some(SystemTime::now() - GOING);
+        lock.became_active(false);
+        lock.became_active(true);
+        assert!(lock.locked());
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_does_not_open_it() {
+        let mut lock = lock(3600);
+        lock.became_active(false);
+        lock.left = Some(SystemTime::now() + Duration::from_secs(600));
+        lock.became_active(true);
+        assert!(lock.locked());
+    }
+
+    #[test]
+    fn a_no_leaves_it_locked_and_turns_nothing_on() {
+        let mut lock = lock(0);
+        lock.lock();
+        lock.ask(Asking::Unlock);
+        lock.became_active(false);
+        lock.answered(false);
+        lock.became_active(true);
+        assert!(lock.locked() && !lock.due);
+        // Whoever comes back later is asked again.
+        lock.answered = Some(SystemTime::now() - GOING);
+        lock.became_active(false);
+        lock.became_active(true);
+        assert!(lock.locked() && lock.due);
+        lock.locked = false;
+        lock.after = None;
+        lock.ask(Asking::TurnOn(Duration::ZERO));
+        lock.answered(false);
+        assert_eq!(lock.after, None);
+        lock.ask(Asking::TurnOn(Duration::ZERO));
+        lock.answered(true);
+        assert_eq!(lock.after, Some(Duration::ZERO));
+    }
+}

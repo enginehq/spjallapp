@@ -1,13 +1,15 @@
 //! My name and picture, how the app looks, and how well my messages are protected.
 
+use std::time::Duration;
+
 use rune::{ColorScheme, El, Icon, ScrollSpec, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, SegmentedControl, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, SegmentedControl, TextInput};
 use spjallapp_model::{Ask, Backup, Device, Person};
 
 use crate::icons;
 use crate::sheets::device_fields;
 use crate::style::Look;
-use crate::window::{Part, Sheet, Window};
+use crate::window::{Notices, Part, Sheet, Window};
 
 /// The parts and what is in the chosen one stand beside each other from this width and height on.
 const BESIDE: (f32, f32) = (720.0, 480.0);
@@ -34,14 +36,16 @@ pub fn view(s: &Window, look: &Look, me: &Person, width: f32, over: &mut Vec<El>
     }
 }
 
-fn parts(look: &Look) -> [(Part, &'static str, &'static Icon, &'static str); 5] {
+fn parts(look: &Look) -> [(Part, &'static str, &'static Icon, &'static str); 7] {
     let w = look.w;
     [
         (Part::Account, "part-account", &icons::PERSON, w.account),
-        (Part::General, "part-general", &icons::SETTINGS, w.general),
         (Part::Privacy, "part-privacy", &icons::SHIELD_CHECK, w.privacy),
-        (Part::Devices, "part-devices", &icons::DEVICES, w.my_devices),
+        (Part::Notices, "part-notices", &icons::BELL, w.notifications),
+        (Part::Chats, "part-chats", &icons::CHAT, w.chats),
         (Part::Calls, "part-calls", &icons::PHONE, w.calls),
+        (Part::Devices, "part-devices", &icons::DEVICES, w.my_devices),
+        (Part::About, "part-about", &icons::INFO, w.about_app),
     ]
 }
 
@@ -118,17 +122,20 @@ fn inside(s: &Window, look: &Look, me: &Person, lists: &mut Vec<El>) -> El {
                 .child(who)
                 .child(name(s, look, me))
                 .child(look.group([password(look)]))
-                .child(look.group([sign_out(look)]))
+                .child(look.group([sign_out(look), delete_account(look)]))
         }
-        Part::General => {
-            let update = update(s, look).map(|line| look.group([line]));
-            inside.child(look.group([theme(s, look)])).children(update)
+        Part::Privacy => {
+            let lock = s.lock.system.is_some().then(|| lock(s, look));
+            inside
+                .child(look.group([reading(s, look), blocked(s, look)]))
+                .children(lock)
+                .child(part(look, look.w.safety, look.group([device(s, look), backup(s, look)])))
         }
-        Part::Privacy => inside.child(look.group([reading(s, look)])).child(part(
-            look,
-            look.w.safety,
-            look.group([device(s, look), backup(s, look)]),
-        )),
+        Part::Notices => inside.child(notices(s, look)),
+        Part::Chats => inside
+            .child(look.group([theme(s, look)]))
+            .child(look.group([starred(look), archived(s, look)])),
+        Part::About => inside.child(about(s, look)),
         Part::Devices => inside.children(devices(s, look)),
         Part::Calls => inside
             .child(device_fields(s, look, lists))
@@ -304,21 +311,103 @@ fn theme(s: &Window, look: &Look) -> El {
 /// Whether others see what I have read, and I what they have.
 fn reading(s: &Window, look: &Look) -> El {
     let (w, quiet) = (look.w, s.view.reads_quietly);
-    let words = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(2.0)
-        .a11y_hidden()
-        .child(look.body(w.show_read).wrap())
-        .child(look.small(w.show_read_help).wrap());
-    look.row().child(words).child(
-        Switch::new(!quiet)
-            .on_toggle(move |s: &mut Window| s.ask(Ask::ReadQuietly(!quiet)))
-            .build(&look.k)
-            .label(w.show_read)
-            .key("show-read"),
-    )
+    let to = move |s: &mut Window| s.ask(Ask::ReadQuietly(!quiet));
+    look.switch("show-read", w.show_read, Some(w.show_read_help), !quiet, to)
+}
+
+fn blocked(s: &Window, look: &Look) -> El {
+    let count = s.view.blocked.len();
+    let says = (count > 0).then(|| look.quiet(count.to_string()));
+    let to = |s: &mut Window| s.show(Sheet::Blocked);
+    look.leads_and_says(&icons::BLOCK, look.w.blocked, false, says, to).key("blocked")
+}
+
+/// After how long the app locks itself.
+fn lock(s: &Window, look: &Look) -> El {
+    let (w, now) = (look.w, s.lock.after);
+    let all = [(w.lock_now, 0), (w.lock_minute, 60), (w.lock_quarter, 900), (w.lock_hour, 3600)];
+    // On a computer another window comes in front of it all the time.
+    let some = if look.touch { &all[..] } else { &all[1..] };
+    // Large words leave no room for four.
+    let too_many = |seconds| look.big() && seconds == 900 && now != Some(Duration::from_secs(900));
+    let some: Vec<_> = some.iter().filter(|(_, seconds)| !too_many(*seconds)).collect();
+    let after: Vec<_> = some.iter().map(|(_, seconds)| Duration::from_secs(*seconds)).collect();
+    let first = after[0];
+    let on = look.switch("app-lock", w.app_lock, Some(w.app_lock_help), now.is_some(), move |s| {
+        s.lock_after(if now.is_some() { None } else { Some(first) })
+    });
+    let when = now.map(|now| {
+        let names: Vec<_> = some.iter().map(|(name, _)| *name).collect();
+        let choice = SegmentedControl::new(&names, after.iter().position(|one| *one == now))
+            .key("lock-after")
+            .label(w.lock_after)
+            .fit()
+            .on_pick(move |s: &mut Window, i, _| s.lock_after(Some(after[i])))
+            .build(&look.k);
+        let label = look.body(w.lock_after).grow(1.0).a11y_hidden();
+        look.row().flex_wrap().child(label).child(choice)
+    });
+    look.group([on].into_iter().chain(when))
+}
+
+fn notices(s: &Window, look: &Look) -> El {
+    let (w, now) = (look.w, s.notices);
+    let words = look.switch(
+        "notice-words",
+        w.message_words,
+        Some(w.message_words_help),
+        now.words,
+        move |s| s.choose_notices(Notices { words: !now.words, ..now }),
+    );
+    let sound = look.switch("notice-sound", w.message_sound, None, now.sound, move |s| {
+        s.choose_notices(Notices { sound: !now.sound, ..now })
+    });
+    look.group([words, sound])
+}
+
+fn starred(look: &Look) -> El {
+    look.leads(&icons::STAR, look.w.starred, false, |s| s.show(Sheet::Starred(None))).key("starred")
+}
+
+fn archived(s: &Window, look: &Look) -> El {
+    let count = s.view.chats.iter().filter(|chat| chat.archived).count();
+    let says = (count > 0).then(|| look.quiet(count.to_string()));
+    look.leads_and_says(&icons::ARCHIVE, look.w.archived, false, says, |s| {
+        s.over_nothing();
+        s.show_archived(true);
+        // On a phone the list is behind the chat.
+        if s.narrow.get() && s.picked.is_some() {
+            s.close();
+        }
+    })
+    .key("archived-chats")
+}
+
+fn about(s: &Window, look: &Look) -> El {
+    let w = look.w;
+    let version = look
+        .row()
+        .key("version")
+        .label(format!("{} {}", w.version, s.version))
+        .child(look.body(w.version).grow(1.0).a11y_hidden())
+        .child(look.quiet(&*s.version).a11y_hidden());
+    let link = |key: &'static str, icon, name: &str, to: &'static str| {
+        look.leads(icon, name, false, |_| ())
+            .key(key)
+            .role("link")
+            .on_press(move |_: &mut Window, tx: &mut Tx| drop(tx.open_url(to)))
+    };
+    let site = [
+        link("privacy-policy", &icons::SHIELD, w.privacy_policy, "https://spjall.app/privacy"),
+        link("licences", &icons::FILE, w.licences, "https://spjall.app/mac/licences.txt"),
+    ];
+    let mine = look.group([version].into_iter().chain(update(s, look)));
+    col().w_full().gap(24.0).child(mine).child(look.group(site))
+}
+
+fn delete_account(look: &Look) -> El {
+    look.leads(&icons::BIN, look.w.delete_account, true, |s| s.show(Sheet::DeleteAccount))
+        .key("delete-account")
 }
 
 fn permissions(s: &Window, look: &Look) -> Option<El> {

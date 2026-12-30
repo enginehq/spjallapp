@@ -362,6 +362,53 @@ impl Look {
         row.child(self.icon(&icons::FORWARD, self.k.text_size(16.0), c.icon_faint).a11y_hidden())
     }
 
+    /// A row of a group that is one of several ways, with a mark on the one that it is.
+    pub fn choice(
+        &self,
+        i: &'static Icon,
+        label: &str,
+        on: bool,
+        to: impl Fn(&mut Window) + 'static,
+    ) -> El {
+        let c = &self.k.c;
+        self.row()
+            .role("option")
+            .label(label)
+            .a11y_selected(on)
+            .focusable(true)
+            .press_on_return()
+            .hover(c.hover)
+            .press(c.pressed)
+            .on_press(to)
+            .child(self.icon(i, self.k.text_size(20.0), c.icon_muted).a11y_hidden())
+            .child(self.body(label).wrap().grow(1.0).shrink().min_w(0.0))
+            .children(on.then(|| {
+                self.icon(&icons::CHECK, self.k.text_size(20.0), c.text_accent).a11y_hidden()
+            }))
+    }
+
+    /// A row of a group with something to turn on and off.
+    pub fn switch(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        help: Option<&str>,
+        on: bool,
+        to: impl Fn(&mut Window) + 'static,
+    ) -> El {
+        let words = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .gap(2.0)
+            .a11y_hidden()
+            .child(self.body(label).wrap())
+            .children(help.map(|help| self.small(help).wrap()));
+        self.row()
+            .child(words)
+            .child(rune_kit::Switch::new(on).on_toggle(to).build(&self.k).label(label).key(key))
+    }
+
     pub fn row(&self) -> El {
         row()
             .w_full()

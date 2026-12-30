@@ -8,7 +8,7 @@
 mod ask;
 pub mod made_up;
 
-pub use ask::{Ask, NewAccount};
+pub use ask::{Ask, Mute, NewAccount};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -82,6 +82,16 @@ pub struct View {
     /// Nobody is told what I have read, and I am not told what they have. See
     /// [`Ask::ReadQuietly`].
     pub reads_quietly: bool,
+    /// Every call that this device knows of.
+    pub calls: Arc<Past>,
+    /// The messages I starred, newest first. Filled by [`Ask::Starred`].
+    pub starred: Arc<Vec<Hit>>,
+    /// Whom I do not want to hear from.
+    pub blocked: Arc<Vec<Person>>,
+    /// What was sent in the open chat, for a page of its own. Filled by [`Ask::Shared`].
+    pub shared: Option<Arc<Shared>>,
+    /// A report was taken by the server. The number is another one every time.
+    pub reported: u64,
     /// Something went wrong that belongs to no line in a chat. Shown until
     /// [`Ask::Dismiss`].
     pub trouble: Option<Arc<str>>,
@@ -129,12 +139,20 @@ pub struct Chat {
     pub name: Arc<str>,
     pub picture: Option<MediaId>,
     pub kind: Kind,
+    /// The other one, in a private chat.
+    pub with: Option<PersonId>,
     pub standing: Standing,
     /// Messages not read yet.
     pub unread: u32,
     /// Some of those name me.
     pub named: bool,
     pub muted: bool,
+    /// Until when, if not for good.
+    pub muted_until: Option<Millis>,
+    /// It stays at the top.
+    pub pinned: bool,
+    /// It is out of the way, in a list of its own.
+    pub archived: bool,
     pub last: Option<Last>,
     /// Somebody is in a call in this chat.
     pub call: bool,
@@ -173,6 +191,8 @@ pub struct OpenChat {
     pub id: ChatId,
     pub name: Arc<str>,
     pub picture: Option<MediaId>,
+    /// What the chat is about, as somebody in it wrote.
+    pub about: Arc<str>,
     pub kind: Kind,
     /// Only false for a chat made by another app without encryption.
     pub encrypted: bool,
@@ -190,6 +210,8 @@ pub struct OpenChat {
     pub may: May,
     /// What was being written in it the last time, see [`Ask::Draft`].
     pub draft: Arc<str>,
+    /// The messages that somebody pinned for everybody, the last one pinned first.
+    pub pins: Arc<Vec<Hit>>,
 }
 
 /// What I am allowed to do in the open chat.
@@ -198,6 +220,9 @@ pub struct May {
     pub invite: bool,
     pub remove: bool,
     pub rename: bool,
+    pub picture: bool,
+    pub describe: bool,
+    pub pin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +231,8 @@ pub struct Member {
     /// Asked, but has not answered.
     pub invited: bool,
     pub admin: bool,
+    /// I may make them an admin, or take that back.
+    pub may_admin: bool,
     pub trust: Trust,
 }
 
@@ -257,6 +284,8 @@ pub enum What {
         at: Millis,
         text: Arc<str>,
     },
+    /// Somebody called.
+    Call(Arc<PastCall>),
     Message(Arc<Message>),
 }
 
@@ -283,6 +312,12 @@ pub struct Message {
     pub doubt: Option<Arc<str>>,
     pub can_edit: bool,
     pub can_delete: bool,
+    /// Only I see that.
+    pub starred: bool,
+    /// Everybody sees that, see [`OpenChat::pins`].
+    pub pinned: bool,
+    /// Somebody else wrote it, somewhere else.
+    pub forwarded: bool,
 }
 
 /// Somebody who has read as far as a message.
@@ -401,6 +436,74 @@ pub struct Hit {
     pub mine: bool,
     pub at: Millis,
     pub text: Arc<str>,
+}
+
+/// The calls there were.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Past {
+    /// Newest first.
+    pub calls: Vec<PastCall>,
+    /// How many I missed since [`Ask::CallsSeen`].
+    pub missed: u32,
+}
+
+/// One call, or one try to call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastCall {
+    pub chat: ChatId,
+    /// The message that called.
+    pub event: Arc<str>,
+    pub from: Arc<str>,
+    pub mine: bool,
+    pub at: Millis,
+    pub how: Went,
+}
+
+/// What became of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// It rings.
+    Rings,
+    /// We talked, for this long once it is over.
+    Talked(Option<Millis>),
+    /// They called and I was not there.
+    Missed,
+    /// I did not want to.
+    Declined,
+    /// I called and nobody came.
+    Unanswered,
+    /// It was not for me.
+    Others,
+}
+
+/// What was sent in a chat, newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shared {
+    pub chat: ChatId,
+    /// Pictures and videos.
+    pub pictures: Vec<SharedFile>,
+    /// Files and recordings.
+    pub files: Vec<SharedFile>,
+    pub links: Vec<Linked>,
+    pub older: Older,
+}
+
+/// A file in a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedFile {
+    pub message: Arc<str>,
+    pub from: Arc<str>,
+    pub at: Millis,
+    pub body: Body,
+}
+
+/// An address in a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Linked {
+    pub message: Arc<str>,
+    pub from: Arc<str>,
+    pub at: Millis,
+    pub link: Arc<str>,
 }
 
 /// How well this account and this device are protected.

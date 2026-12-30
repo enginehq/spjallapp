@@ -280,7 +280,7 @@ async fn a_group_with_comings_and_goings() {
         Some(())
     })
     .await;
-    dora.chat.ask(Ask::Mute(id.clone(), true));
+    dora.chat.ask(Ask::Mute(id.clone(), Mute::Always));
     dora.until("a muted chat", |view| {
         view.chats.iter().find(|chat| chat.muted)?;
         Some(())

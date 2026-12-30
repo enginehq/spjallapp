@@ -22,7 +22,7 @@ use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::pki_types::pem::PemObject;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use spjallapp_push::{CALLS, Key, News, Phone, RING, Ring, SEALED, TAG};
+use spjallapp_push::{CALLS, Key, News, Phone, QUIET_UNTIL, RING, Ring, SEALED, TAG};
 
 /// More than any chat server says of one message.
 const MOST: usize = 256 * 1024;
@@ -89,6 +89,9 @@ struct Device {
     pushkey: String,
     #[serde(default)]
     data: Value,
+    /// What the rule says that this was let through by.
+    #[serde(default)]
+    tweaks: Value,
 }
 
 /// One thing to ask of Apple.
@@ -195,6 +198,10 @@ impl Push {
                 (phone, Ask { topic, kind: "alert", priority: 5, until, replaces: None, body })
             }));
         };
+        // Its owner does not want to be disturbed by this chat for a while.
+        if device.tweaks[QUIET_UNTIL].as_u64().is_some_and(|until| until / 1000 > now) {
+            return Ok(None);
+        }
         let kind = news.kind.clone().unwrap_or_default();
         let ring = (kind == RING).then(|| {
             let content = news.content.clone().unwrap_or_default();

@@ -8,6 +8,8 @@ mod devices;
 #[cfg(target_os = "ios")]
 mod iphone;
 mod links;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod lock;
 mod notices;
 #[cfg(target_os = "ios")]
 mod phone;
@@ -17,6 +19,7 @@ mod ringing;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod secrets;
 mod tell;
+mod telling;
 mod theme;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
@@ -141,6 +144,13 @@ fn run(mut args: Args) -> Result<()> {
     let welcome = home.join("welcome");
     let theme = theme::Chosen::new(home.join("theme"));
     let scheme = theme.first;
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    let lock = lock::Kept(home.join("lock"));
+    #[allow(unused_mut)]
+    let mut telling = vec![home.join("notices")];
+    #[cfg(target_os = "ios")]
+    telling.extend(iphone::shared().map(|shared| shared.join(spjallapp_push::TELLING)));
+    let telling = telling::Chosen::new(telling);
 
     #[cfg(target_os = "ios")]
     let name = args.account.clone();
@@ -282,7 +292,42 @@ fn run(mut args: Args) -> Result<()> {
             changed.notify_one();
         }
     })
+    .on_notices(telling.shown(), {
+        let telling = telling.clone();
+        move |chosen| telling.keep(chosen)
+    })
+    .version(&version())
     .at_server(&args.server);
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    let window = {
+        let after = lock.now();
+        // One that locks goes on to, also when there is nothing to open it with any more.
+        if after.is_some() || lock::is_there() {
+            let handle = shown.clone();
+            window.on_lock(
+                after,
+                move |after| lock.keep(after),
+                move || {
+                    let Some(handle) = handle.get().cloned() else { return };
+                    lock::ask(move |yes| handle.update(move |window, _| window.knows_me(yes)));
+                },
+            )
+        } else {
+            window
+        }
+    };
+    #[cfg(target_os = "ios")]
+    let window = {
+        let handle = shown.clone();
+        let took = move |path| {
+            if let Some(handle) = handle.get() {
+                handle.update(move |window, _| window.took(path));
+            }
+        };
+        window.with_photos(iphone::camera(took)).on_sound(spjallapp_meet::call::iphone::plays)
+    };
+    #[cfg(target_os = "android")]
+    let window = window.with_photos(None);
     #[cfg(target_os = "macos")]
     let window = if updates::here() { window.on_update(updates::check) } else { window };
     // Not in a picture of the screen, nor in the one that the switcher between apps shows.
@@ -328,7 +373,7 @@ fn run(mut args: Args) -> Result<()> {
             // At once: the view would hear of it with the next picture, and an app that was left
             // draws none. What comes meanwhile would count as seen.
             window.became_active(on);
-            iphone::cover(!on && window.shows_secret());
+            iphone::cover(!on && (window.shows_secret() || window.hides()));
             // There may not have been a window before.
             iphone::look(window.scheme());
             if let Some((focused, changed)) = TELLS.get() {
@@ -422,6 +467,7 @@ fn run(mut args: Args) -> Result<()> {
         focused,
         read,
         tell,
+        telling,
         heard: !args.made_up,
         #[cfg(target_os = "ios")]
         phone,
@@ -532,6 +578,19 @@ async fn sign_up(chat: Arc<Chat>, server: String, name: String) {
     }
 }
 
+/// What this copy is called, and which build of it this is where the system knows.
+fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    if let Some(build) = objc2_foundation::NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&objc2_foundation::NSString::from_str("CFBundleVersion"))
+        .and_then(|build| build.downcast::<objc2_foundation::NSString>().ok())
+    {
+        return format!("{version} ({build})");
+    }
+    version.into()
+}
+
 /// Where the system keeps what apps write.
 fn data() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
@@ -583,6 +642,7 @@ struct PassOn {
     /// The chat whose lines somebody has before them.
     read: Arc<Mutex<Option<ChatId>>>,
     tell: Tell,
+    telling: telling::Chosen,
     /// Whether calls ring aloud.
     heard: bool,
     #[cfg(target_os = "ios")]
@@ -619,6 +679,8 @@ async fn pass_on(mut on: PassOn) {
         let focused = on.focused.load(Ordering::Relaxed);
         let read = on.read.lock().unwrap().clone();
         let read = read.as_ref();
+        let telling = on.telling.now();
+        notices.hides = !telling.words;
         #[allow(unused_mut)]
         let mut told = notices.look(&view, &look.invited, focused, read, now);
         // Then Apple tells of it, whether the app runs or not.
@@ -654,7 +716,7 @@ async fn pass_on(mut on: PassOn) {
             }
         }
         if !told.is_empty() {
-            on.tell.tell(told, &on.handle);
+            on.tell.tell(told, telling.sound, &on.handle);
         }
     }
 }

@@ -136,6 +136,11 @@ impl App {
         self.wait(0.05);
     }
 
+    fn press_menu(&mut self, line: &str, key: &str) {
+        menu_of(self, line);
+        self.press(key);
+    }
+
     fn text(&self) -> &str {
         &self.rt.state.draft().text.text
     }
@@ -537,7 +542,7 @@ fn an_old_message_is_looked_for_and_shown() {
     app.key(Key::Backspace);
     app.wait(0.5);
     app.asked();
-    app.press("$old/row");
+    app.press("$old");
     assert_eq!(app.asked(), [Ask::Reach { chat, message: "$old".into() }]);
     assert!(app.rt.state.flash.is_none());
     // Another one, from before, is not it.
@@ -866,7 +871,7 @@ fn light_or_dark_is_chosen_in_the_settings() {
     app.rt.update(|s, _| {
         *s = std::mem::replace(s, Window::new(|_| ()))
             .on_scheme(Dark, move |scheme| to.borrow_mut().push(scheme));
-        s.show_part(Part::General);
+        s.show_part(Part::Chats);
     });
     app.wait(0.6);
     assert!(app.rt.state.scheme() == Dark);
@@ -1029,6 +1034,7 @@ fn a_call_link_is_asked_about_before_it_is_joined() {
     assert_eq!(app.calls.take(), [CallAsk::JoinLink("https://calls/one".into())]);
     assert!(app.rt.state.sheet.is_none());
 
+    app.press("calls");
     app.press("call-link");
     app.press("make-link");
     assert_eq!(app.calls.take(), [CallAsk::MakeLink]);
@@ -1451,7 +1457,7 @@ fn a_phone_keeps_clear_of_its_edges_and_has_room_for_fingers() {
             .unwrap_or_else(|| panic!("no {key}"))
             .rect
     };
-    for key in ["back", "call", "video-call", "attach", "emoji-button", "send"] {
+    for key in ["back", "call", "video-call", "attach-trigger", "emoji-button", "send"] {
         let [_, y, w, h] = rect(&app, key);
         assert!(w > 43.5 && h > 43.5, "{key} is {w} by {h}");
         assert!(y >= 59.0 && y + h <= 844.0 - 34.0, "{key} is at {y}");
@@ -1714,7 +1720,9 @@ fn every_part_of_the_settings_is_a_page_where_there_is_no_room() {
         let go = |app: &mut App, key: &str| if touch { app.touch(key) } else { app.press(key) };
         let parts = [
             ("part-account", "sign-out"),
-            ("part-general", "theme"),
+            ("part-chats", "theme"),
+            ("part-notices", "notice-words"),
+            ("part-about", "version"),
             ("part-privacy", "make-key"),
             ("part-devices", "remove-device-1"),
             ("part-calls", "permissions"),
@@ -1728,7 +1736,7 @@ fn every_part_of_the_settings_is_a_page_where_there_is_no_room() {
             go(&mut app, part);
             app.wait(0.6);
             assert!(app.rt.find(inside).is_some(), "{inside}");
-            if part == "part-general" {
+            if part == "part-chats" {
                 app.key(Key::Escape);
             } else {
                 go(&mut app, "page-back");
@@ -1788,7 +1796,7 @@ fn no_keyboard_comes_with_the_settings_on_a_phone() {
 #[test]
 fn only_a_copy_that_updates_itself_offers_to_look() {
     let mut app = App::wide();
-    app.rt.update(|s, _| s.show_part(Part::General));
+    app.rt.update(|s, _| s.show_part(Part::About));
     assert!(!app.rt.state.updates_itself());
     app.wait(0.6);
     assert!(app.rt.find("check-updates").is_none());
@@ -2044,4 +2052,268 @@ fn locked_messages_that_say_the_same_are_one_line() {
     assert!(
         !app.asks.borrow().iter().any(|ask| matches!(ask, Ask::In(_, ask) if **ask == Ask::Older))
     );
+}
+
+#[test]
+fn chats_at_the_top_come_first_and_archived_ones_are_elsewhere() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    let row = |app: &App, id: &str| app.rt.find(id).map(|(_, y)| y);
+    let chats = app.rt.state.view.chats.clone();
+    let (first, pinned, archived) = (&*chats[1].id.0, &*chats[4].id.0, &*chats[5].id.0);
+    assert!(row(&app, pinned).unwrap() < row(&app, first).unwrap());
+    assert!(row(&app, archived).is_none());
+    app.press("archived");
+    assert!(row(&app, archived).is_some() && row(&app, first).is_none());
+    app.press("archived-back");
+    assert!(row(&app, archived).is_none());
+    // Whoever looks for it finds it.
+    app.press("find-chat");
+    app.write(&chats[5].name);
+    app.wait(0.4);
+    assert!(row(&app, archived).is_some());
+}
+
+#[test]
+fn a_chat_is_pinned_archived_and_muted_from_its_menu() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    let chat = app.rt.state.view.chats[1].id.clone();
+    let (x, y) = app.at(&chat.0);
+    for (key, ask) in [
+        ("chat-pin", Ask::Pin(chat.clone(), true)),
+        ("chat-archive", Ask::Archive(chat.clone(), true)),
+    ] {
+        app.rt.secondary_down(x, y);
+        app.rt.secondary_up(x, y);
+        app.wait(0.4);
+        app.asks.take();
+        app.press(key);
+        assert_eq!(app.asks.take(), [ask]);
+        assert!(app.rt.state.chat_menu.is_none());
+    }
+    app.rt.secondary_down(x, y);
+    app.rt.secondary_up(x, y);
+    app.wait(0.4);
+    app.press("chat-mute");
+    app.press("mute-hour");
+    let asks = app.asks.take();
+    let until = asks.iter().find_map(|ask| match ask {
+        Ask::Mute(id, Mute::Until(at)) if *id == chat => Some(*at),
+        _ => None,
+    });
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let left = until.expect("it is quiet for a while") as i64 - now.as_millis() as i64;
+    assert!((3_590_000..=3_600_000).contains(&left), "{left}");
+    assert!(app.rt.state.sheet.is_none());
+}
+
+fn menu_of(app: &mut App, line: &str) {
+    app.rt.update(|s, _| s.menu = Some(crate::window::LineMenu { line: line.into(), at: None }));
+    app.wait(0.4);
+}
+
+#[test]
+fn a_message_goes_on_to_the_chats_that_were_chosen() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    menu_of(&mut app, "m11");
+    app.press("menu-forward");
+    app.press("yes");
+    assert!(app.rt.state.sheet.is_some(), "nowhere to send it yet");
+    let to = app.rt.state.view.chats[2].id.clone();
+    app.press(&format!("to {to}"));
+    app.press("yes");
+    assert!(app.asked().contains(&Ask::Forward { line: "m11".into(), to: vec![to] }));
+    assert!(app.rt.state.sheet.is_none());
+}
+
+#[test]
+fn a_message_is_starred_pinned_and_reported() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    let chat = app.rt.state.view.open.as_ref().unwrap().id.clone();
+    menu_of(&mut app, "m11");
+    app.press("menu-star");
+    app.press_menu("m11", "menu-pin");
+    let asks = app.asked();
+    assert!(asks.contains(&Ask::Star { chat, message: "$m11".into(), on: false }));
+    assert!(asks.contains(&Ask::PinMessage { message: "$m11".into(), on: true }));
+    app.press_menu("m11", "menu-report");
+    app.press("why");
+    app.write("He asks for money");
+    app.press("yes");
+    let who = scenes::people()[1].clone();
+    let report = Ask::Report {
+        who: who.id.clone(),
+        message: Some("$m11".into()),
+        why: "He asks for money".into(),
+    };
+    assert!(app.asked().contains(&report));
+    assert!(app.rt.state.sheet.is_none());
+    // Only once the server has it.
+    app.change(|view| view.reported += 1);
+    app.press("block");
+    app.press("yes");
+    assert!(app.asked().contains(&Ask::Block(who.id, true)));
+}
+
+#[test]
+fn nobody_writes_to_somebody_who_is_blocked() {
+    let mut view = scenes::private();
+    let bjorn = scenes::people()[1].clone();
+    view.blocked = Arc::new(vec![bjorn.clone()]);
+    let mut app = App::new(view, (1080.0, 760.0));
+    assert!(app.rt.find("write").is_none());
+    app.press("unblock");
+    assert!(app.asked().contains(&Ask::Block(bjorn.id, false)));
+    app.change(|view| view.blocked = Arc::default());
+    assert!(app.rt.find("write").is_some());
+}
+
+#[test]
+fn a_name_is_chosen_after_an_at() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    app.press("write");
+    app.write("Hi @d");
+    app.wait(0.2);
+    assert!(app.rt.find("mentions").is_some());
+    app.key(Key::Enter);
+    assert_eq!(app.text(), "Hi @Dora ");
+    assert!(app.rt.find("mentions").is_none());
+    assert!(!app.asked().iter().any(|ask| matches!(ask, Ask::Say { .. })), "it was not sent");
+    app.write("@");
+    app.wait(0.2);
+    app.key(Key::Escape);
+    app.wait(0.2);
+    assert!(app.rt.find("mentions").is_none());
+    app.key(Key::Enter);
+    assert!(app.asked().iter().any(|ask| matches!(ask, Ask::Say { .. })));
+}
+
+#[test]
+fn missed_calls_are_counted_until_they_are_looked_at() {
+    let mut view = scenes::everything();
+    for member in &mut Arc::make_mut(view.open.as_mut().unwrap()).members {
+        member.trust = Trust::Checked;
+    }
+    let mut app = App::new(view, (1080.0, 760.0));
+    app.press("calls");
+    assert!(app.asked().contains(&Ask::CallsSeen));
+    app.press("call-again");
+    assert!(matches!(app.calls.take()[..], [CallAsk::Start { video: false, .. }]));
+    assert!(app.rt.state.sheet.is_none());
+}
+
+#[test]
+fn a_group_is_changed_by_whoever_may() {
+    let mut app = App::new(scenes::everything(), (1280.0, 760.0));
+    app.press("details-button");
+    app.press("rename");
+    app.press("new-about");
+    app.command_a();
+    app.write("Red it is");
+    app.press("yes");
+    let asks = app.asked();
+    assert!(asks.contains(&Ask::Describe("Red it is".into())));
+    assert!(!asks.iter().any(|ask| matches!(ask, Ask::Rename(_))), "the name is the same");
+    let dora = scenes::people()[2].id.clone();
+    app.press(&format!("member-{dora}-trigger"));
+    app.press("member-admin");
+    let admin = app.asked().into_iter().find(|ask| matches!(ask, Ask::Admin(..)));
+    assert_eq!(admin, Some(Ask::Admin(dora, true)));
+    // Whoever may do nothing of it has no button for it.
+    app.change(|view| Arc::make_mut(view.open.as_mut().unwrap()).may = Default::default());
+    assert!(app.rt.find("rename").is_none());
+}
+
+#[test]
+fn a_photo_of_a_chat_leads_back_to_all_of_them() {
+    let mut app = App::new(scenes::everything(), (1080.0, 760.0));
+    app.rt.update(|s, _| s.show(Sheet::Shared));
+    app.wait(0.4);
+    app.press("$m4");
+    assert!(matches!(app.rt.state.sheet, Some(Sheet::Picture { .. })));
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.state.sheet == Some(Sheet::Shared));
+    app.press("tab-links");
+    app.press("show");
+    assert!(app.rt.state.sheet.is_none());
+    assert!(app.asked().iter().any(|ask| matches!(ask, Ask::Reach { .. })));
+}
+
+#[test]
+fn an_account_is_deleted_only_with_the_password() {
+    let mut app = App::wide();
+    app.rt.update(|s, _| s.show_part(Part::Account));
+    app.wait(0.6);
+    app.press("delete-account");
+    app.press("yes");
+    assert!(!app.asked().iter().any(|ask| matches!(ask, Ask::DeleteAccount { .. })));
+    app.press("password");
+    app.key(Key::Text("secret".into()));
+    app.press("yes");
+    assert!(app.asked().contains(&Ask::DeleteAccount { password: "secret".into() }));
+}
+
+#[test]
+fn a_locked_app_shows_and_says_nothing() {
+    let asked = Rc::new(RefCell::new(0));
+    let mut app = App::wide();
+    let to = asked.clone();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(
+            Some(std::time::Duration::from_secs(60)),
+            |_| (),
+            move || *to.borrow_mut() += 1,
+        );
+    });
+    app.wait(0.4);
+    assert_eq!(*asked.borrow(), 1);
+    assert!(app.rt.find("list").is_none() && app.rt.find("chat").is_none());
+    assert!(app.rt.state.looks_at().is_none());
+    let comma = KeyEvent { key: Key::Command(','), mods: Mods { cmd: true, ..Mods::default() } };
+    app.rt.update(|s, tx| assert!(!s.key(&comma, tx)));
+    app.rt.update(|s, _| s.knows_me(false));
+    app.wait(0.4);
+    assert!(app.rt.find("list").is_none());
+    app.press("unlock");
+    assert_eq!(*asked.borrow(), 2);
+    app.rt.update(|s, _| s.knows_me(true));
+    app.wait(0.4);
+    assert!(app.rt.find("list").is_some());
+}
+
+#[test]
+fn a_phone_is_asked_where_the_photo_is() {
+    let mut app = phone((402.0, 874.0), [62.0, 0.0, 34.0, 0.0]);
+    let opened = Rc::new(RefCell::new(0));
+    let to = opened.clone();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ()))
+            .with_photos(Some(Box::new(move || *to.borrow_mut() += 1)));
+        s.set_view(scenes::view());
+    });
+    app.wait(0.6);
+    app.touch("attach-trigger");
+    app.touch("attach-camera");
+    assert_eq!(*opened.borrow(), 1);
+    app.rt.update(|s, _| s.took("/tmp/photo.jpg".into()));
+    app.wait(0.2);
+    assert_eq!(app.rt.state.draft().files, [std::path::PathBuf::from("/tmp/photo.jpg")]);
+}
+
+#[test]
+fn what_a_notice_may_say_is_chosen() {
+    use crate::window::Notices;
+    let told = Rc::new(RefCell::new(vec![]));
+    let to = told.clone();
+    let mut app = App::wide();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ()))
+            .on_notices(Notices::default(), move |now| to.borrow_mut().push(now));
+        s.show_part(Part::Notices);
+    });
+    app.wait(0.6);
+    app.press("notice-words");
+    app.press("notice-sound");
+    let quiet = Notices { words: false, sound: true };
+    assert_eq!(*told.borrow(), [quiet, Notices { words: false, sound: false }]);
 }

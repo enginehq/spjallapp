@@ -3,6 +3,7 @@
 use crate::account::House;
 use crate::lines::{Made, Maker};
 use crate::list;
+use crate::people::ADMIN;
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::event_cache::PaginationStatus;
@@ -31,6 +32,8 @@ use tokio::task::JoinSet;
 
 /// How many messages are loaded at a time.
 const PAGE: u16 = 40;
+/// How many pinned messages are shown: the last ones.
+const PINS: usize = 50;
 
 pub struct Open {
     work: Arc<Work>,
@@ -66,6 +69,11 @@ impl Here {
 
     pub fn me(&self) -> &UserId {
         self.0.room.own_user_id()
+    }
+
+    /// Whether the first message is loaded.
+    pub fn is_whole(&self) -> bool {
+        self.0.shown.lock().unwrap().chat.older == Older::Beginning
     }
 
     pub fn members(&self) -> Vec<Member> {
@@ -186,6 +194,8 @@ struct Work {
     /// There is a locked message that was not there before.
     new_locked: Notify,
     showing: tokio::sync::Mutex<()>,
+    /// What is pinned, and what is in it as far as that is known.
+    pins: Mutex<Vec<OwnedEventId>>,
 }
 
 /// Others than me, each once.
@@ -261,6 +271,8 @@ impl House {
                     id: id.clone(),
                     name: "".into(),
                     picture: None,
+                    about: "".into(),
+                    pins: Arc::default(),
                     kind: Kind::Group,
                     encrypted: false,
                     members: vec![],
@@ -288,6 +300,7 @@ impl House {
             new_wanted: Notify::new(),
             new_locked: Notify::new(),
             showing: tokio::sync::Mutex::default(),
+            pins: Mutex::default(),
         });
         // Whoever is known already, so that the first lines have names.
         shared.look_at_people(false).await;
@@ -353,7 +366,7 @@ impl House {
 
 impl Work {
     /// Puts the chat in the view, or renews all of it but the lines.
-    async fn show(&self) {
+    async fn show(self: &Arc<Self>) {
         // One at a time: the one that looked first must not write last.
         let _turn = self.showing.lock().await;
         let room = &self.room;
@@ -365,6 +378,8 @@ impl Work {
             room.latest_encryption_state().await.is_ok_and(|state| state.is_encrypted());
         let members = self.members(&members).await;
         let may = may(room).await;
+        let about = room.topic().unwrap_or_default();
+        self.look_at_pins();
         {
             let mut shown = self.shown.lock().unwrap();
             if shown.stage == Stage::Hidden {
@@ -374,6 +389,7 @@ impl Work {
         self.change(|open| {
             open.name = name;
             open.picture = picture;
+            open.about = about.as_str().into();
             open.kind = kind;
             open.encrypted = encrypted;
             open.members = members;
@@ -381,10 +397,45 @@ impl Work {
         });
     }
 
+    /// Finds out what the pinned messages say, when others are pinned than before.
+    fn look_at_pins(self: &Arc<Self>) {
+        let pins = self.room.pinned_event_ids().unwrap_or_default();
+        {
+            let mut known = self.pins.lock().unwrap();
+            if *known == pins {
+                return;
+            }
+            known.clone_from(&pins);
+        }
+        self.new_people.notify_one();
+        let work = self.clone();
+        self.house.run(async move {
+            let mut hits = Vec::with_capacity(pins.len());
+            for message in pins.iter().rev().take(PINS) {
+                hits.extend(work.house.look_up(work.room.room_id(), message).await);
+            }
+            if *work.pins.lock().unwrap() == pins {
+                work.change(|open| open.pins = Arc::new(hits));
+            }
+        });
+    }
+
     async fn members(&self, members: &[RoomMember]) -> Vec<Member> {
         let encryption = self.house.client.encryption();
         let changed = self.changed.lock().unwrap().clone();
         let moves = self.moves.lock().unwrap().clone();
+        let levels = self.room.power_levels().await.ok();
+        let me = self.room.own_user_id();
+        let is_admin = |member: &RoomMember| match member.power_level() {
+            UserPowerLevel::Infinite => true,
+            UserPowerLevel::Int(level) => i64::from(level) >= i64::from(ADMIN),
+            _ => false,
+        };
+        let others = members.iter().any(|member| {
+            member.user_id() != me
+                && *member.membership() == MembershipState::Join
+                && is_admin(member)
+        });
         let mut all = Vec::with_capacity(members.len());
         for member in members {
             let invited = match moves.get(member.user_id()).unwrap_or(member.membership()) {
@@ -402,11 +453,12 @@ impl Work {
             all.push(Member {
                 person: self.person(member),
                 invited,
-                admin: match member.power_level() {
-                    UserPowerLevel::Infinite => true,
-                    UserPowerLevel::Int(level) => i64::from(level) >= 100,
-                    _ => false,
-                },
+                admin: is_admin(member),
+                // Somebody has to be left who can.
+                may_admin: (member.user_id() != me || others && is_admin(member))
+                    && levels.as_ref().is_some_and(|levels| {
+                        levels.user_can_change_user_power_level(me, member.user_id())
+                    }),
                 trust,
             });
         }
@@ -487,7 +539,19 @@ impl Work {
         let people = self.people.lock().unwrap().clone();
         let me = self.room.own_user_id();
         let quiet = self.house.quiet.load(Ordering::Relaxed);
-        let maker = Maker { files: &self.house.files, me, people: &people, quiet };
+        let calls = self.house.calls.lock().unwrap().get(self.room.room_id()).cloned();
+        let calls = calls.unwrap_or_default().into_iter().map(|call| (call.event.clone(), call));
+        let stars = self.house.stars.lock().unwrap().clone();
+        let pins = self.pins.lock().unwrap().clone();
+        let maker = Maker {
+            files: &self.house.files,
+            me,
+            people: &people,
+            quiet,
+            calls: &calls.collect(),
+            starred: &|message| stars.has(self.room.room_id(), message),
+            pinned: &pins,
+        };
         let lines: HashMap<OwnedEventId, LineId> = items
             .iter()
             .filter_map(|item| {
@@ -760,5 +824,8 @@ async fn may(room: &Room) -> May {
         invite: levels.user_can_invite(me),
         remove: levels.user_can_kick(me),
         rename: levels.user_can_send_state(me, StateEventType::RoomName),
+        picture: levels.user_can_send_state(me, StateEventType::RoomAvatar),
+        describe: levels.user_can_send_state(me, StateEventType::RoomTopic),
+        pin: levels.user_can_send_state(me, StateEventType::RoomPinnedEvents),
     }
 }
