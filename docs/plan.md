@@ -4,59 +4,50 @@ What WhatsApp has that Spjallapp could use, what it should not have, and where e
 Compared on 30 December 2026: the settings of WhatsApp for the Mac and what is written about its newest
 features, against Spjallapp's build 8.
 
-This is a proposal. Nothing in it is built, and neither the order nor what to skip is decided yet. Take
-a line out when it is done.
+What was built since is under "What is there already". The rest is a proposal, and neither the order nor
+what to skip is decided yet. Take a line out when it is done.
 
 ## What is there already
 
-- **Messages:** replies, reactions, editing, deleting, drafts, pictures and files with a caption,
-  typing, and marks for sent, received and read.
-- **Chats:** private and group chats, invitations, muting, and search in chats and messages.
-- **Calls:** voice and video, sharing a screen, links that open in a browser, a window of its own, and
-  the choice of camera, microphone and speaker.
-- **Safety:** the list of devices, checking who is who, and a recovery key.
+- **Messages:** replies, reactions, editing, deleting, forwarding, drafts, pictures and files with a
+  caption, typing, and marks for sent, received and read. Starred for oneself, pinned for everybody.
+- **Photos and sound:** the photo library on a phone, the camera on an iPhone, and playing videos and sounds in
+  the app.
+- **Chats:** private and group chats, invitations, pinning, archiving, search in chats and messages, and
+  the photos, files and links of a chat on a page of their own.
+- **Groups:** a picture, a description, admins, and names after an @.
+- **Notices:** muting for 1 hour, 8 hours, a week or for good, no sound, and no words of the message.
+- **Calls:** voice and video, sharing a screen, links that open in a browser, a window of its own, the
+  choice of camera, microphone and speaker, and a list of all calls with those that were missed.
+- **Safety:** the list of devices, checking who is who, a recovery key, a lock for the app, and blocking
+  and reporting people.
+- **Account:** changing the name, picture and password, and deleting it.
 
 ## 1. First: missed every day
 
 | What | Today | To know when building it |
 |---|---|---|
-| Photo library on a phone | The button for files opens only files | Rune has the picker, `Tx::pick_photos`, for iPhone and Android. It gives `FileHandle`s where `attach` in `crates/ui/src/window.rs` takes paths, and on an iPhone the file is gone when the last handle is dropped |
-| Taking a photo | Not possible | Rune has nothing for it, so the system's own camera has to be opened by us |
-| Voice messages | Cannot be recorded | Record, listen before sending, play in the chat. Asks for the microphone the first time |
-| Playing video and sound | "Cannot be played here yet. Save it to play it." | The same player as for voice messages |
-| Forwarding | Not possible | Files too, without sending them from the device again if that can be done |
-| Pinning and archiving chats | Not possible | Should follow to a person's other devices |
-| Missed calls and a list of calls | A missed call leaves nothing to find later | A line in the chat, and a list of all calls |
-
-Start with photos and the camera, then voice messages and playing.
+| Voice messages | Cannot be recorded | Record, listen before sending, play in the chat. Asks for the microphone the first time. The player is there |
+| The camera on Android | Only photos that were taken before | It has to be opened by us, as `crates/app/src/iphone.rs` does |
 
 ## 2. Before the App Store
 
-TestFlight does without these. The App Store does not.
-
-| What | Why |
-|---|---|
-| Deleting one's account, in the app | Apple's rule 5.1.1(v), for every app where people can make an account. A page that says how is not enough |
-| Blocking a person | Apple's rule 1.2, for apps where people send each other things |
-| Reporting a person or a message | The same rule. It needs somebody who reads the reports, and a contact address. The server cannot read messages, so a report has to bring along what it is about, and say so |
+Deleting one's account (Apple's rule 5.1.1(v)), and blocking and reporting (rule 1.2) are in the app. What
+is left of rule 1.2 is not code: somebody has to read the reports, and there has to be a contact address
+that people find in the app or on the site.
 
 Rule 1.2 also asks for a way to filter what is objectionable. How an app that nobody can look into
 answers that has to be found out before it is sent in.
 
 ## 3. Next
 
-- **Notices:** leave out what the message says, turn the sound off, mute for 1 hour, 8 hours or a week.
-  Muting is only on or off today.
-- **App lock** with Face ID or Touch ID.
 - **Disappearing messages**, chosen for each chat.
-- **Photos, files and links** of a chat on a page of their own.
-- **Starred messages** for oneself, and **pinned messages** for everybody in a chat.
-- **Groups:** set a picture, write a description, make somebody an admin, and suggest names after an @.
-  Who is an admin is shown today, but cannot be changed.
 - **Quality of photos:** smaller, or as they are.
 
 Small things that were also missing: marking a chat as unread, going straight to the message that names
-me, the marks for sent and read in the list of chats, and swiping back from the edge on an iPhone.
+me, the marks for sent and read in the list of chats, and swiping back from the edge on an iPhone. And
+the place where it was taken stays in a HEIC photo that is sent as a file: it is only taken out of JPEG
+photos and videos.
 
 ## 4. Maybe
 
@@ -78,7 +69,8 @@ Say it in the app where it matters, and change the privacy page on the site alon
   address. Never let the server or whoever receives it do that. It needs a switch.
 - **When somebody was last here** tells others when one uses the app. Off unless turned on.
 - **Pinned chats, starred messages, blocked people:** what Matrix keeps in an account or as the state of
-  a chat is not encrypted, so our server could see it. Encrypt it ourselves, or say so.
+  a chat is not encrypted, so our server can see it. The privacy page says so. Better would be to encrypt
+  it ourselves.
 
 ## Settings
 
@@ -97,8 +89,7 @@ So each setting has one place:
 | Devices | One's devices |
 | About | Version, updates, privacy policy, licences |
 
-- Today there are Account, General, Privacy, Devices and Calls (`Part` in `crates/ui/src/window.rs`).
-  General goes away when what is on it has moved to Chats and About.
+- They are there like this now, without what is not built yet (`Part` in `crates/ui/src/window.rs`).
 - A page is only there when it has something on it.
 - What is about one chat, like muting it, stays in that chat.
 - On a phone each is a page of its own; on a computer they are beside the list. Both are there already.

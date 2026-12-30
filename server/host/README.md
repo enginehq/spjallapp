@@ -113,6 +113,13 @@ Nobody is admin at first, and nobody has to be. With `admin.sh` you can do all o
 commands in a chat: `sudo ./admin.sh "users make-user-admin anna"`. That puts a chat about the server
 in Anna's list. An admin can remove anybody, so choose a good password.
 
+## Reports
+
+People can report a person or a message in the app. The report comes to you, in the chat about the
+server that an admin has, with what they wrote and what was in the message. That chat is not encrypted.
+Until somebody is admin nobody sees the reports, but they wait there. Look at them now and then if you
+have people on your server that you do not know, and answer: the app only says that you got it.
+
 ## Remove a person
 
     sudo ./admin.sh "users deactivate bob"
@@ -181,9 +188,13 @@ It can see, and so can you, and whoever gets into the server or its backups:
 
 - who has an account, their name and picture, their devices, when they are online and from which
   internet address
-- who is in which chat, the chat's name and picture, and who invited whom
+- who is in which chat, the chat's name, picture and description, and who invited whom
 - who sends when, how much, and to which chat; who has received and read how far
 - reactions (the thumbs up itself), and which message they belong to
+- which chats somebody has pinned, archived or muted, and which messages are starred or pinned, but not
+  what is in them
+- whom somebody has blocked, and everything in a report: people send those to you, with the message that
+  they are about
 - who is in which call with whom, when, how long, how much they send, and who is speaking
 - who made a link to a call and until when it lasts, and the names that people who opened it wrote,
   and their internet addresses
@@ -191,6 +202,9 @@ It can see, and so can you, and whoever gets into the server or its backups:
 It can also hold back, delete or lose things. It cannot read along by adding a device to somebody's
 account: Spjallapp gives keys only to devices that their owner has approved. People should still compare
 their safety codes, because that is what shows whether the server gave them the right person.
+
+Somebody who deletes their account in the app is signed out, leaves all chats, and nobody can take the
+name again. What they sent stays with the people they sent it to, and encrypted on the server.
 
 It talks to no other chat servers. Its logs have warnings and errors, not messages. The text of a
 deleted message is gone from the server at once, but not from older backups. A file that was sent

@@ -132,8 +132,12 @@ back on a new device with the recovery key, which is shown once and kept by nobo
 search never leaves the device: the server cannot read what it would search in.
 
 The server cannot read messages, files or calls. It does see who is in which chat and when they
-write, what has arrived and was read, the names of chats, and reactions: Matrix does not encrypt those
-yet.
+write, what has arrived and was read, the names, pictures and descriptions of chats, reactions, which
+messages are starred or pinned, and who is blocked: Matrix does not encrypt those yet. A report about a
+message brings what is in it to whoever runs the server, and the app says so.
+
+An iPhone or a Mac can lock the app with a face, a finger or its own code. That keeps out somebody who
+holds the unlocked device, and is not another encryption: the key stays in the keychain as before.
 
 Which microphone, speaker and camera calls use is in the file `devices` beside it, if somebody chose
 one. It has the names of those devices and what the system calls them, and nothing else.
