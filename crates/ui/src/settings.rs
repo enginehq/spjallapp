@@ -61,7 +61,10 @@ pub fn view(s: &Window, look: &Look, me: &Person, server: &str, width: f32, over
     let password = look
         .leads(&icons::LOCK, w.change_password, false, |s| s.show(Sheet::ChangePassword))
         .key("change-password");
-    let more = [devices_of_calls, permissions, Some(password)];
+    let update = s.updates_itself().then(|| {
+        look.leads(&icons::SAVE, w.check_updates, false, |s| s.update()).key("check-updates")
+    });
+    let more = [devices_of_calls, permissions, Some(password), update];
     let leave =
         look.leads(&icons::LEAVE, w.sign_out, true, |s| s.show(Sheet::SignOut)).key("sign-out");
 

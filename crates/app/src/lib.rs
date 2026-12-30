@@ -15,6 +15,8 @@ mod secrets;
 mod tell;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
+#[cfg(target_os = "macos")]
+mod updates;
 mod videos;
 mod words;
 
@@ -280,6 +282,8 @@ fn run(mut args: Args) -> Result<()> {
     })
     .at_server(&args.server)
     .speak(lang);
+    #[cfg(target_os = "macos")]
+    let window = if updates::here() { window.on_update(updates::check) } else { window };
     // Not in a picture of the screen, nor in the one that the switcher between apps shows.
     #[cfg(target_os = "android")]
     let (window, screen) = {
@@ -341,7 +345,7 @@ fn run(mut args: Args) -> Result<()> {
     }
     // It goes on without its window, or nobody could call. The Dock brings it back.
     #[cfg(target_os = "macos")]
-    let app = app.standard_menus().keep_running();
+    let app = app.standard_menus().keep_running().on_ready(|_| updates::start());
     #[cfg(any(windows, target_os = "linux"))]
     let tray = tray::show(app.handle(), words);
     #[cfg(any(windows, target_os = "linux"))]

@@ -323,6 +323,7 @@ words! {
     welcome_help: "Allow what you want to use. You can skip this and change it later in the settings.", "Leyfðu það sem þú vilt nota. Þú getur sleppt þessu og breytt því síðar í stillingum.";
     all_allowed: "Everything is ready.", "Allt er tilbúið.";
     permissions: "Permissions", "Heimildir";
+    check_updates: "Check for updates", "Leita að uppfærslum";
     need_microphone: "So that others hear you in calls.", "Svo að aðrir heyri í þér í símtölum.";
     need_camera: "So that others see you in calls.", "Svo að aðrir sjái þig í símtölum.";
     need_notices: "So that you know of new messages and calls.", "Svo að þú vitir af nýjum skilaboðum og símtölum.";

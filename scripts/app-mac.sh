@@ -2,15 +2,17 @@
 # Builds out/Spjallapp.app. macOS gives the camera, microphone and screen only to an app that says
 # why it wants them, and remembers the answer only while the app's signature stays the same.
 # SPJALLA_SIGN picks the certificate; without one the app asks again after every build.
+# SPJALLA_OUT is another folder than out, as distribute-mac.sh wants.
 # `app-mac.sh spjalla-spike` builds the first try instead, for camera-test.sh.
 set -eu
 cd "$(dirname "$0")/.."
-package=${1:-spjalla}
+package=${1:-spjalla} out=${SPJALLA_OUT:-out}
 case $package in
-  spjalla) app=out/Spjallapp.app id=app.spjall ;;
-  *) app=out/$package.app id=local.$package ;;
+  spjalla) app=$out/Spjallapp.app id=app.spjall ;;
+  *) app=$out/$package.app id=local.$package ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+build=$(cat release/build-number)
 # As LSMinimumSystemVersion below says.
 export MACOSX_DEPLOYMENT_TARGET=14.0
 # So that the name of whoever built it is not in it, as the place of every source file.
@@ -31,7 +33,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>$build</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>is</string></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>

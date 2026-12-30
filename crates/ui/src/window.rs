@@ -37,6 +37,8 @@ pub struct Window {
     send: Box<dyn Fn(Ask)>,
     send_call: Box<dyn Fn(CallAsk)>,
     send_allow: Box<dyn Fn(AllowAsk)>,
+    /// Looks for a new version. Nothing where the app does not bring its own.
+    look_for_update: Option<Box<dyn Fn()>>,
     /// What the system asks about. Nothing where it does not.
     pub(crate) needs: Vec<(Need, May)>,
     /// They are to be shown as soon as there is a moment for it.
@@ -256,6 +258,7 @@ impl Window {
             send: Box::new(send),
             send_call: Box::new(|_| ()),
             send_allow: Box::new(|_| ()),
+            look_for_update: None,
             needs: Vec::new(),
             greet: false,
             theme: style::theme(),
@@ -328,6 +331,23 @@ impl Window {
     pub fn on_allow(mut self, send: impl Fn(AllowAsk) + 'static) -> Self {
         self.send_allow = Box::new(send);
         self
+    }
+
+    /// What looks for a new version, for a copy of the app that brings its own. The settings offer
+    /// it only then.
+    pub fn on_update(mut self, look: impl Fn() + 'static) -> Self {
+        self.look_for_update = Some(Box::new(look));
+        self
+    }
+
+    pub fn updates_itself(&self) -> bool {
+        self.look_for_update.is_some()
+    }
+
+    pub fn update(&self) {
+        if let Some(look) = &self.look_for_update {
+            look();
+        }
     }
 
     /// Tells which addresses are links to calls, and on which server. Those are joined here instead
@@ -517,6 +537,7 @@ impl Window {
         self.send = old.send;
         self.send_call = old.send_call;
         self.send_allow = old.send_allow;
+        self.look_for_update = old.look_for_update;
         (self.needs, self.greet) = (old.needs, old.greet);
         self.on_look = old.on_look;
         self.reads_link = old.reads_link;

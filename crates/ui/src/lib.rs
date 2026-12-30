@@ -27,6 +27,8 @@ pub mod scenes;
 mod settings;
 mod sheets;
 mod sign_in;
+#[cfg(any(test, feature = "tooling"))]
+mod site;
 mod style;
 #[cfg(test)]
 mod tests;

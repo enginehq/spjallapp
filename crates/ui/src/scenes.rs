@@ -7,6 +7,7 @@ use spjalla_model::*;
 
 use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, Shows, Tile};
 use crate::full::{Full, Out};
+use crate::site;
 use crate::welcome::{May, Need};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window};
 
@@ -265,6 +266,10 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_calls(by_link());
     }),
     ("long", |s| s.set_view(long(10_000))),
+    ("site-chat", |s| site::chat(s, false)),
+    ("site-chat-is", |s| site::chat(s, true)),
+    ("site-call", |s| site::call(s, false)),
+    ("site-call-is", |s| site::call(s, true)),
 ];
 
 const LINK: &str = "https://spjalla.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
@@ -415,6 +420,23 @@ pub(crate) fn by_link() -> Calls {
     calls
 }
 
+pub(crate) const RED: [u8; 3] = [168, 52, 44];
+
+/// What is at a place in a picture of a house on a green hill, both from 0 to 1.
+pub(crate) fn house_at(u: f32, v: f32, paint: [u8; 3]) -> [u8; 3] {
+    let hill = 0.78 - 0.12 * (u * 3.0).sin();
+    let roof = v > 0.28 && v < 0.46 && (u - 0.5).abs() < (v - 0.24) * 1.3;
+    let wall = (0.46..0.80).contains(&v) && (u - 0.5).abs() < 0.23;
+    let window = (0.54..0.65).contains(&v) && ((u - 0.4).abs() < 0.045 || (u - 0.6).abs() < 0.045);
+    match () {
+        _ if roof => [62, 60, 66],
+        _ if window => [240, 236, 214],
+        _ if wall => paint,
+        _ if v > hill => [98, 132, 84],
+        _ => [(150.0 + v * 90.0) as u8, (184.0 + v * 50.0) as u8, 226],
+    }
+}
+
 /// A red house on a green hill, as a PNG without compression.
 fn house(w: usize, h: usize) -> Vec<u8> {
     let mut raw = Vec::with_capacity(h * (1 + w * 3));
@@ -422,18 +444,7 @@ fn house(w: usize, h: usize) -> Vec<u8> {
         raw.push(0);
         for x in 0..w {
             let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
-            let hill = 0.78 - 0.12 * (u * 3.0).sin();
-            let roof = v > 0.28 && v < 0.46 && (u - 0.5).abs() < (v - 0.24) * 1.3;
-            let wall = (0.46..0.80).contains(&v) && (u - 0.5).abs() < 0.23;
-            let window =
-                (0.54..0.65).contains(&v) && ((u - 0.4).abs() < 0.045 || (u - 0.6).abs() < 0.045);
-            raw.extend(match () {
-                _ if roof => [62, 60, 66],
-                _ if window => [240, 236, 214],
-                _ if wall => [168, 52, 44],
-                _ if v > hill => [98, 132, 84],
-                _ => [(150.0 + v * 90.0) as u8, (184.0 + v * 50.0) as u8, 226],
-            });
+            raw.extend(house_at(u, v, RED));
         }
     }
     let mut packed = vec![0x78, 0x01];

@@ -1,0 +1,95 @@
+/* Bilberries, the skyr under them, and basalt. Headings lean, as somebody does who has something to tell. */
+@font-face { font-family: Schibsted; src: url(/fonts/schibsted.woff2) format("woff2"); font-weight: 400 900; font-display: swap }
+@font-face { font-family: Schibsted; src: url(/fonts/schibsted-italic.woff2) format("woff2"); font-weight: 400 900; font-style: italic; font-display: swap }
+
+:root {
+  color-scheme: light dark;
+  --bilberry: #8f2f5c;
+  --blush: #f0a3c5;
+  --skyr: #fff6fa;
+  --basalt: #1a1f21;
+  --ground: var(--skyr);
+  --ink: #241a1f;
+  --quiet: #6b5861;
+  --link: var(--bilberry);
+  --side: clamp(20px, 6vw, 96px);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #121617; --ink: #f1ecee; --quiet: #a9a0a5; --link: var(--blush) }
+  .window { --edge: rgb(255 255 255 / .16) }
+}
+
+* { box-sizing: border-box; margin: 0 }
+html { -webkit-text-size-adjust: 100%; background: var(--ground); scroll-behavior: smooth }
+body { font: 400 1.125rem/1.55 Schibsted, system-ui, sans-serif; color: var(--ink); overflow-x: clip }
+a { color: var(--link); text-underline-offset: .18em; text-decoration-thickness: .07em }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; border-radius: 4px }
+h1, h2 { font-style: italic; font-weight: 800; letter-spacing: -.025em; line-height: 1.02; text-wrap: balance }
+h2 { font-size: clamp(2.1rem, 4.6vw, 3.6rem) }
+p { text-wrap: pretty }
+
+.top { display: flex; align-items: center; gap: 28px; padding: 22px var(--side) }
+.top a { color: inherit; text-decoration: none }
+.top a:hover { text-decoration: underline }
+.top .home { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 700; font-size: 1.2rem; letter-spacing: -.02em }
+.top .home:hover { text-decoration: none }
+.top .home svg { width: 34px; height: 30px }
+
+.hero { background: var(--bilberry); color: #fff; padding-bottom: clamp(150px, 25vw, 380px) }
+.hero > div { padding: clamp(36px, 7vw, 92px) var(--side) 0 }
+.hero h1 { font-size: clamp(3.3rem, 11.2vw, 10rem); line-height: .97; letter-spacing: -.035em; max-width: 9em }
+.hero p { max-width: 33em; margin-top: 1.5em; font-size: clamp(1.125rem, 1.6vw, 1.35rem) }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; margin-top: 2em }
+.get small { font-size: 1rem }
+.button { display: inline-block; padding: .82em 1.35em; border-radius: 999px 999px 999px 6px; background: #fff; color: var(--bilberry); font-weight: 700; font-size: 1.2rem; text-decoration: none }
+.button:hover { background: var(--blush); color: #3d0f26 }
+
+.window { position: relative; display: block; border-radius: 1.1% / 1.55%; overflow: hidden; background: #14181a; box-shadow: 0 0 0 1px var(--edge, rgb(0 0 0 / .22)), 0 34px 70px -24px rgb(40 8 24 / .55) }
+.window img { display: block; width: 100%; height: auto }
+/* The window's own buttons, which the pictures come without. */
+.window::after { content: ""; position: absolute; left: 1.25%; top: 2.6%; width: 4.9%; aspect-ratio: 55 / 13; background: radial-gradient(circle closest-side, #ff5f57 94%, #0000) 0 / 23.6% 100% no-repeat, radial-gradient(circle closest-side, #febc2e 94%, #0000) 50% / 23.6% 100% no-repeat, radial-gradient(circle closest-side, #28c840 94%, #0000) 100% / 23.6% 100% no-repeat }
+.first { width: min(1120px, 100% - 2 * var(--side)); margin: calc(-1 * clamp(110px, 21vw, 320px)) auto 0 }
+
+.calls { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: clamp(32px, 6vw, 88px); align-items: center; padding: clamp(84px, 11vw, 160px) var(--side) }
+.calls ul { list-style: none; padding: 0; margin-top: 2em; display: grid; gap: 1.15em; max-width: 31em }
+
+.server { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 7vw, 110px); align-items: center; background: var(--basalt); color: #f3eef0; padding: clamp(64px, 8vw, 120px) var(--side) }
+.server svg { display: block; width: 100%; max-width: 430px; margin: auto }
+.server svg text { font: 700 27px Schibsted, sans-serif; fill: var(--basalt) }
+.server .passing { animation: passing 50s linear infinite }
+@keyframes passing { to { transform: translateY(-504px) } }
+.server div p { max-width: 34em; margin-top: 1.4em }
+.server a { color: var(--blush) }
+
+.start { padding: clamp(84px, 11vw, 160px) var(--side) }
+.start ol { list-style: none; counter-reset: step; padding: 0; margin: 2.6em 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px clamp(28px, 4vw, 64px) }
+.start li { counter-increment: step }
+.start li::before { content: counter(step); display: block; font: italic 800 4.4rem/.9 Schibsted, sans-serif; letter-spacing: -.05em; color: var(--link); margin-bottom: .22em }
+.start > p { max-width: 38em; margin-top: 1em }
+
+footer { display: flex; flex-wrap: wrap; gap: 10px 28px; padding: 26px var(--side) 40px; color: var(--quiet); font-size: 1rem }
+footer span { margin-right: auto }
+footer a { color: inherit }
+
+.page .top { background: var(--bilberry); color: #fff }
+.words { padding: clamp(48px, 7vw, 96px) var(--side) 72px; max-width: calc(42em + 2 * var(--side)) }
+.words h1 { font-size: clamp(2.6rem, 7vw, 5rem); letter-spacing: -.045em; margin-bottom: .6em }
+.words h2 { font-size: 1.6rem; letter-spacing: -.02em; line-height: 1.15; margin: 2em 0 .55em }
+.words p + p, .words p + ul { margin-top: .9em }
+.words ul { padding-left: 1.1em; display: grid; gap: .4em }
+
+@media (max-width: 860px) {
+  .calls { grid-template-columns: minmax(0, 1fr) }
+  .server { grid-template-columns: minmax(0, 1fr) }
+  .server svg { order: 2; max-width: 300px }
+  .start ol { grid-template-columns: minmax(0, 1fr); max-width: 34em }
+}
+@media (max-width: 560px) {
+  .top { gap: 18px; font-size: 1rem }
+  .top .home span { display: none }
+  footer span { width: 100% }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  .server .passing { animation: none }
+}

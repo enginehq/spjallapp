@@ -22,6 +22,8 @@ windows are drawn with [Rune](https://github.com/anomalyco/rune).
   browser. `web`: the page they get.
 - `crates/host`: those two and the way in from the web with its certificate, as one program for a
   server.
+- `site`: https://spjall.app, where the Mac app is downloaded from and looks for new versions.
+  `docs/releasing.md` says how one is released.
 - `crates/servers`: all servers on one machine, for tests and for trying it.
 - `crates/bench`, `crates/spike`: measures a shared screen over made-up bad networks, and a bare
   window around a call. `compare/iroh-live` measures iroh-live the same way, in its own workspace.

@@ -1385,6 +1385,23 @@ fn what_is_opened_from_the_settings_leads_back_to_them() {
 }
 
 #[test]
+fn only_a_copy_that_updates_itself_offers_to_look() {
+    let mut app = App::new(scenes::view(), (1080.0, 1400.0));
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    assert!(!app.rt.state.updates_itself());
+    app.wait(0.6);
+    assert!(app.rt.find("check-updates").is_none());
+    let looked = Rc::new(RefCell::new(0));
+    let to = looked.clone();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_update(move || *to.borrow_mut() += 1);
+    });
+    app.wait(0.6);
+    app.press("check-updates");
+    assert_eq!(*looked.borrow(), 1);
+}
+
+#[test]
 fn the_recovery_key_is_told_of_before_it_is_drawn() {
     let told = Rc::new(RefCell::new(vec![]));
     let to = told.clone();
