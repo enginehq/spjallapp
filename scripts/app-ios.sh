@@ -48,7 +48,7 @@ cargo rustc --config "$quiet" -j "${JOBS:-5}" -p spjallapp --bin spjallapp --tar
 
 app=$out/Spjallapp.app
 rm -rf "$app"
-mkdir -p "$app/en.lproj" "$app/is.lproj"
+mkdir -p "$app/en.lproj"
 cp "$CARGO_TARGET_DIR/$target/$profile/spjallapp" "$app/Spjallapp"
 # What a phone needs to say where it crashed stays in target.
 told=$(strip -S -x "$app/Spjallapp" 2>&1) || { echo "$told" >&2; exit 1; }
@@ -99,7 +99,7 @@ cat > "$app/Info.plist" <<PLIST
   <key>DTPlatformName</key><string>$platform</string>
   <key>DTSDKName</key><string>$platform$sdk</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleLocalizations</key><array><string>en</string><string>is</string></array>
+  <key>CFBundleLocalizations</key><array><string>en</string></array>
   <key>DTPlatformVersion</key><string>$sdk</string>
   <key>DTPlatformBuild</key><string>$sdk_build</string>
   <key>DTSDKBuild</key><string>$sdk_build</string>
@@ -142,10 +142,6 @@ cat > "$app/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>So that the others in the call hear you.</string>
 </dict></plist>
 PLIST
-cat > "$app/is.lproj/InfoPlist.strings" <<'STRINGS'
-"NSCameraUsageDescription" = "Svo að hin í símtalinu sjái þig.";
-"NSMicrophoneUsageDescription" = "Svo að hin í símtalinu heyri í þér.";
-STRINGS
 cat > "$app/en.lproj/InfoPlist.strings" <<'STRINGS'
 "NSCameraUsageDescription" = "So that the others in the call see you.";
 "NSMicrophoneUsageDescription" = "So that the others in the call hear you.";

@@ -7,7 +7,6 @@ import { type Refusal, Refused, join, look } from "./service.ts";
 import { Lobby, Room, say } from "./view.ts";
 import { words as w } from "./words.ts";
 
-document.documentElement.lang = w.lang;
 document.title = `${w.title} · Spjallapp`;
 
 const REFUSALS: Record<Refusal, [string, string]> = {

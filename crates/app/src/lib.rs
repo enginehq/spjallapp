@@ -30,10 +30,10 @@ use clap::Parser;
 use rune::{AppHandle, WindowOptions};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use spjallapp_chat::Keychain as SystemStore;
-use spjallapp_chat::{Chat, InFile, Language, Options, Secrets};
+use spjallapp_chat::{Chat, InFile, Options, Secrets};
 use spjallapp_meet::{CallAsk, Meet};
 use spjallapp_model::{Ask, ChatId, NewAccount, Stage};
-use spjallapp_ui::{Lang, Window, call as ui};
+use spjallapp_ui::{Window, call as ui};
 use tokio::sync::Notify;
 
 use allowed::Allowed;
@@ -45,7 +45,6 @@ use ring::Ring;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use secrets::OnPhone as SystemStore;
 use tell::Tell;
-use words::Words;
 
 /// What the systems know the app by.
 const ID: &str = "app.spjall";
@@ -70,9 +69,6 @@ struct Args {
     /// knows, on a server of `spjallapp-servers`. Also does what --account and --key-in-file do.
     #[arg(long, value_name = "NAME", value_parser = account, conflicts_with = "account")]
     try_as: Option<String>,
-    /// "is" or "en", instead of the system's language.
-    #[arg(long, value_parser = language)]
-    language: Option<Lang>,
     /// For tests only: a window at this place on the screen that takes neither clicks nor keys, to
     /// look at beside other work.
     #[arg(long, value_name = "LEFT,TOP", value_parser = place)]
@@ -93,14 +89,6 @@ fn account(name: &str) -> Result<String, String> {
         return Err("letters, digits, - and _ only".into());
     }
     Ok(name.into())
-}
-
-fn language(tag: &str) -> Result<Lang, String> {
-    match tag {
-        "is" => Ok(Lang::Is),
-        "en" => Ok(Lang::En),
-        _ => Err("is or en".into()),
-    }
 }
 
 fn place(place: &str) -> Result<(i32, i32), String> {
@@ -147,9 +135,6 @@ fn run(mut args: Args) -> Result<()> {
     let choice = home.join("devices");
     let welcome = home.join("welcome");
 
-    let lang = args
-        .language
-        .unwrap_or_else(|| Lang::from_system(&sys_locale::get_locales().collect::<Vec<_>>()));
     let secrets: Arc<dyn Secrets> = if args.key_in_file {
         Arc::new(InFile(home.join("session")))
     } else {
@@ -168,10 +153,6 @@ fn run(mut args: Args) -> Result<()> {
             home,
             secrets,
             device: device(),
-            language: match lang {
-                Lang::En => Language::English,
-                Lang::Is => Language::Icelandic,
-            },
             wake: Box::new({
                 let changed = changed.clone();
                 move || changed.notify_one()
@@ -280,8 +261,7 @@ fn run(mut args: Args) -> Result<()> {
             changed.notify_one();
         }
     })
-    .at_server(&args.server)
-    .speak(lang);
+    .at_server(&args.server);
     #[cfg(target_os = "macos")]
     let window = if updates::here() { window.on_update(updates::check) } else { window };
     // Not in a picture of the screen, nor in the one that the switcher between apps shows.
@@ -334,7 +314,6 @@ fn run(mut args: Args) -> Result<()> {
             }
         })
     };
-    let words = Words(lang);
     // What `build.rs` put into the app.
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
@@ -347,7 +326,7 @@ fn run(mut args: Args) -> Result<()> {
     #[cfg(target_os = "macos")]
     let app = app.standard_menus().keep_running().on_ready(|_| updates::start());
     #[cfg(any(windows, target_os = "linux"))]
-    let tray = tray::show(app.handle(), words);
+    let tray = tray::show(app.handle());
     #[cfg(any(windows, target_os = "linux"))]
     let app = if tray.is_some() { app.keep_running() } else { app };
     let app = match args.aside {
@@ -378,7 +357,6 @@ fn run(mut args: Args) -> Result<()> {
         chat.clone(),
         by_link.clone(),
         devices,
-        words,
         {
             let handle = handle.clone();
             Arc::new(move || {
@@ -401,7 +379,6 @@ fn run(mut args: Args) -> Result<()> {
         focused,
         read,
         tell,
-        words,
         heard: !args.made_up,
     }));
     app.run();
@@ -430,7 +407,6 @@ fn run(mut args: Args) -> Result<()> {
 #[cfg(target_os = "android")]
 pub fn sorry(error: &anyhow::Error) {
     use rune::tok::{self, type_};
-    let lang = Lang::from_system(&sys_locale::get_locales().collect::<Vec<_>>());
     let said = format!("{error:#}");
     eprintln!("{said}");
     type Said = (&'static str, String);
@@ -451,7 +427,7 @@ pub fn sorry(error: &anyhow::Error) {
             .child(line(said).font(type_::BODY).color(theme.text_secondary))
     }
     rune::AppSpec::without_init("Spjallapp", (360.0, 420.0), view)
-        .with_state((Words(lang).no_start(), said))
+        .with_state((words::no_start(), said))
         .run();
 }
 
@@ -533,7 +509,6 @@ struct PassOn {
     /// The chat whose lines somebody has before them.
     read: Arc<Mutex<Option<ChatId>>>,
     tell: Tell,
-    words: Words,
     /// Whether calls ring aloud.
     heard: bool,
 }
@@ -553,7 +528,7 @@ async fn pass_on(mut on: PassOn) {
         let focused = on.focused.load(Ordering::Relaxed);
         let read = on.read.lock().unwrap().clone();
         let read = read.as_ref();
-        let told = notices.look(&view, &look.invited, focused, read, now, on.words);
+        let told = notices.look(&view, &look.invited, focused, read, now);
         let calls = look.window;
         on.handle.update(move |window, tx| {
             // An iPhone's screen would go dark while somebody looks at the others in a call.

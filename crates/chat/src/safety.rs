@@ -2,6 +2,7 @@
 //! with the device.
 
 use crate::account::House;
+use crate::words;
 use anyhow::{Context, Result, ensure};
 use futures_util::stream::{FuturesUnordered, select};
 use futures_util::{StreamExt, pin_mut};
@@ -279,7 +280,7 @@ impl House {
         ensure!(
             identity.is_some_and(|identity| identity.is_complete()),
             "{}",
-            self.desk.words.confirm_first()
+            words::confirm_first()
         );
         // Before anything is changed: this device hears of a new backup of another one only when it
         // has something to put into the old one, and may think that all is well.
@@ -421,7 +422,7 @@ impl House {
                 &error
             {
                 log::warn!("recovery key: {error}");
-                self.desk.trouble(self.desk.words.wrong_recovery_key());
+                self.desk.trouble(words::wrong_recovery_key());
                 return Ok(());
             }
             return Err(error.into());
@@ -437,7 +438,7 @@ impl House {
             None => encryption
                 .request_user_identity(who)
                 .await?
-                .with_context(|| self.desk.words.no_identity().to_string()),
+                .with_context(|| words::no_identity().to_string()),
         }
     }
 
@@ -450,7 +451,7 @@ impl House {
             ensure!(
                 encryption.has_devices_to_verify_against().await?,
                 "{}",
-                self.desk.words.no_other_device()
+                words::no_other_device()
             );
         }
         let request =
@@ -474,7 +475,7 @@ impl House {
             let how = HOW.to_vec();
             requests.push(device.request_verification_with_methods(how).await?);
         }
-        ensure!(!requests.is_empty(), "{}", self.desk.words.no_identity());
+        ensure!(!requests.is_empty(), "{}", words::no_identity());
         self.follow(requests, CheckStep::Waiting);
         Ok(())
     }
@@ -542,7 +543,7 @@ impl House {
             }
             if let Err(error) = house.compare(&requests).await {
                 log::warn!("comparing pictures: {error:#}");
-                house.step(&requests, CheckStep::Stopped(house.desk.words.error(&error)));
+                house.step(&requests, CheckStep::Stopped(words::error(&error)));
             }
         });
     }
@@ -610,10 +611,7 @@ impl House {
                     if let Some(shown) = pictures.emoji() {
                         let shown = shown
                             .iter()
-                            .map(|it| {
-                                let name = self.desk.words.emoji(it.description);
-                                (it.symbol.into(), name)
-                            })
+                            .map(|it| (it.symbol.into(), it.description.into()))
                             .collect();
                         self.step(requests, CheckStep::Compare(shown));
                     }
@@ -644,7 +642,6 @@ impl House {
         let Some((step, differ)) = self.how_far(id) else {
             return;
         };
-        let words = self.desk.words;
         let unanswered = step == CheckStep::Asked;
         let step = match why.cancel_code() {
             // Another device of mine took it, or they took it back.
@@ -652,11 +649,11 @@ impl House {
                 return self.put_away(id);
             }
             CancelCode::MismatchedSas | CancelCode::KeyMismatch => {
-                CheckStep::Stopped(words.check_differs())
+                CheckStep::Stopped(words::check_differs())
             }
-            _ if differ => CheckStep::Stopped(words.check_differs()),
-            CancelCode::Timeout => CheckStep::Stopped(words.check_too_late()),
-            _ => CheckStep::Stopped(words.check_stopped()),
+            _ if differ => CheckStep::Stopped(words::check_differs()),
+            CancelCode::Timeout => CheckStep::Stopped(words::check_too_late()),
+            _ => CheckStep::Stopped(words::check_stopped()),
         };
         self.step(requests, step);
     }

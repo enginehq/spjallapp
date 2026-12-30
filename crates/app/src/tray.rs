@@ -4,22 +4,22 @@
 use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 use spjallapp_ui::Window;
 
-use crate::words::Words;
+use crate::words;
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
 /// It stays for as long as what this gives is kept.
-pub fn show(handle: AppHandle<Window>, words: Words) -> Option<Tray> {
+pub fn show(handle: AppHandle<Window>) -> Option<Tray> {
     let tray =
         TrayIcon::from_png_resized(include_bytes!("../icon/icon.png"), 32).and_then(|icon| {
             let spec = TraySpec::new(crate::ID, "Spjallapp", icon)
                 .icon_name(crate::ID)
                 .tooltip("Spjallapp")
                 .menu(vec![
-                    TrayItem::action(OPEN, words.open()),
+                    TrayItem::action(OPEN, words::open()),
                     TrayItem::Separator,
-                    TrayItem::action(QUIT, words.quit()),
+                    TrayItem::action(QUIT, words::quit()),
                 ]);
             Tray::new(spec, move |event| match event {
                 TrayEvent::Activate { .. } => handle.open(),

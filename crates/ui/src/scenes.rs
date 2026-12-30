@@ -266,10 +266,8 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_calls(by_link());
     }),
     ("long", |s| s.set_view(long(10_000))),
-    ("site-chat", |s| site::chat(s, false)),
-    ("site-chat-is", |s| site::chat(s, true)),
-    ("site-call", |s| site::call(s, false)),
-    ("site-call-is", |s| site::call(s, true)),
+    ("site-chat", site::chat),
+    ("site-call", site::call),
 ];
 
 const LINK: &str = "https://spjallapp.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";

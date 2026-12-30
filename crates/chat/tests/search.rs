@@ -31,9 +31,9 @@ async fn old_messages_are_found_and_shown_in_their_place() {
         tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
     anna.chat.ask(Ask::StartPrivate(bjorn.id()));
     let chat = anna.open().await.id.clone();
-    anna.say("Öll stórfjölskyldan kemur á laugardag");
+    anna.say("Þórdís and the others come on Saturday");
     bjorn.accept().await;
-    bjorn.hears("Öll stórfjölskyldan kemur á laugardag").await;
+    bjorn.hears("Þórdís and the others come on Saturday").await;
     anna.say("See you at noon");
     let (noon, _) = anna.hears("See you at noon").await;
     anna.say("The secret word is walrus");
@@ -51,12 +51,12 @@ async fn old_messages_are_found_and_shown_in_their_place() {
     }
 
     // The beginning of a word is enough, and capitals do not matter.
-    let hits = finds(&bjorn, "STÓRFJ laugar", 1).await;
+    let hits = finds(&bjorn, "ÞÓRD satur", 1).await;
     assert_eq!(hits[0].chat, chat);
     assert_eq!(&*hits[0].from, "anna");
     assert!(!hits[0].mine);
-    assert_eq!(&*hits[0].text, "Öll stórfjölskyldan kemur á laugardag");
-    finds(&bjorn, "stórfj walrus", 0).await;
+    assert_eq!(&*hits[0].text, "Þórdís and the others come on Saturday");
+    finds(&bjorn, "þórd walrus", 0).await;
     // As it is now, not as it was.
     finds(&bjorn, "noon", 0).await;
     let midnight = finds(&bjorn, "midnight", 1).await.remove(0);
@@ -64,7 +64,7 @@ async fn old_messages_are_found_and_shown_in_their_place() {
 
     // After a restart only the end of the chat is there at first.
     let bjorn = bjorn.restart().await;
-    let hit = finds(&bjorn, "stórfj", 1).await.remove(0);
+    let hit = finds(&bjorn, "þórd", 1).await.remove(0);
     for hit in [hit, midnight] {
         bjorn.chat.ask(Ask::Reach { chat: hit.chat.clone(), message: hit.message.clone() });
         bjorn
@@ -90,7 +90,7 @@ async fn a_new_device_finds_what_was_said_before_it() {
     anna.chat.ask(Ask::StartPrivate(bjorn.id()));
     let chat = anna.open().await.id.clone();
     bjorn.accept().await;
-    anna.say("The ferry leaves from Þorlákshöfn");
+    anna.say("The ferry leaves with Þorlákur");
     // Far more than a new device gets by itself.
     for part in 0..4 {
         for i in 0..25 {
@@ -118,7 +118,7 @@ async fn a_new_device_finds_what_was_said_before_it() {
     new.until("the chat", |view| view.chats.first().map(|_| ())).await;
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     new.chat.ask(Ask::UseRecoveryKey(key.to_string()));
-    let hit = finds(&new, "þorláks", 1).await.remove(0);
+    let hit = finds(&new, "þorlák", 1).await.remove(0);
     assert_eq!(hit.chat, chat);
     assert!(new.chat.view().open.is_none());
 }

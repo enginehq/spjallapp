@@ -40,7 +40,6 @@ mod words;
 
 pub use view::view;
 pub use window::Window;
-pub use words::Lang;
 
 use rune::{App, AppSpec, Titlebar};
 

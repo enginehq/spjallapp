@@ -3,6 +3,7 @@
 use crate::account::House;
 use crate::open::{Here, named};
 use crate::unsent::{NAME, PICTURE, name, went};
+use crate::words;
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo};
 use matrix_sdk::room::edit::EditedContent;
@@ -115,7 +116,7 @@ impl Here {
     fn fits(&self, bytes: u64) -> Result<()> {
         let house = self.house();
         let fits = house.largest.get().is_none_or(|most| bytes <= *most);
-        ensure!(fits, "{}", house.desk.words.too_big());
+        ensure!(fits, "{}", words::too_big());
         Ok(())
     }
 
@@ -293,7 +294,7 @@ mod tests {
     fn a_name_is_named_only_whole() {
         assert!(names("@Anna, look", "Anna"));
         assert!(names("look @Anna", "Anna"));
-        assert!(names("hæ @Þórdís Ósk!", "Þórdís Ósk"));
+        assert!(names("hi @Þórdís Ósk!", "Þórdís Ósk"));
         assert!(!names("@Annabel, look", "Anna"));
         assert!(!names("Anna, look", "Anna"));
         assert!(!names("@", ""));

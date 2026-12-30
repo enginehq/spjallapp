@@ -41,7 +41,7 @@ dependency has one that nobody has looked at.
 
 ## The site
 
-`site` is spjall.app: pages in `public`, in English and Icelandic, and `src/worker.ts`, which hands
+`site` is spjall.app: pages in `public`, and `src/worker.ts`, which hands
 out the app and its feed from the bucket `spjallapp-updates`. (`web` is something else: the page that
 opens links to calls.)
 

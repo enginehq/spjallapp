@@ -3,6 +3,7 @@
 use crate::account::House;
 use crate::list;
 use crate::open::Here;
+use crate::words;
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, RoomNotificationMode};
 use matrix_sdk::ruma::api::client::membership::leave_room;
@@ -282,7 +283,7 @@ impl House {
             // It goes with the chat, and could never be sent after that. Asked in this order, because
             // what is on its way may come back.
             let sent = self.all_sent(Some(room.room_id())).await && !self.has_unsent(id);
-            ensure!(sent, "{}", self.desk.words.not_all_sent());
+            ensure!(sent, "{}", words::not_all_sent());
             self.close_if(room.room_id()).await;
             go(&room).await
         };

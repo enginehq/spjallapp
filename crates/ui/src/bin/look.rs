@@ -5,15 +5,15 @@
 //! cargo run -p spjallapp-ui --bin look --features tooling -- --snap out.png --scene chat --theme dark
 //! ```
 //!
-//! `SPJALLAPP_LANG=is` speaks Icelandic whatever the system does. `SPJALLAPP_PHONE=1` looks as on a phone:
-//! with `--size 402x874`, and `--text-scale 1.65` for large letters.
+//! `SPJALLAPP_PHONE=1` looks as on a phone: with `--size 402x874`, and `--text-scale 1.65` for
+//! large letters.
 
 use std::sync::{Arc, mpsc};
 
 use rune::AppSpec;
 use spjallapp_model::*;
+use spjallapp_ui::Window;
 use spjallapp_ui::call::{CallAsk, Calls, Current, Shows, Tile};
-use spjallapp_ui::{Lang, Window};
 
 fn main() {
     let (asks, asked) = mpsc::channel();
@@ -21,11 +21,6 @@ fn main() {
     let mut window = Window::new(move |ask| drop(asks.send(ask)))
         .on_call(move |ask| drop(calls.send(ask)))
         .at_server("example.org");
-    match std::env::var("SPJALLAPP_LANG").as_deref() {
-        Ok("is") => window = window.speak(Lang::Is),
-        Ok("en") => window = window.speak(Lang::En),
-        _ => (),
-    }
     if std::env::var_os("SPJALLAPP_PHONE").is_some() {
         window = window.as_phone();
     }

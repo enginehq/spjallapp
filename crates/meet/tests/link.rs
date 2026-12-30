@@ -816,36 +816,33 @@ async fn a_browser_among_strangers() {
     let Some(browser) = Browser::start().await else { return };
     let (mut dora, mut einar) = (browser.page().await, browser.page().await);
     dora.looks(390, 780, "is-IS,is;q=0.9", "dark").await;
-    einar.looks(1100, 760, "is", "dark").await;
+    einar.looks(1100, 760, "en-GB", "dark").await;
 
     // A link that lost its end, and one that never was.
     dora.open(link.address().split('#').next().unwrap()).await;
     dora.until(
         "the reason",
-        "document.querySelector('h1').textContent === 'Hlekkurinn er ekki heill'",
+        "document.querySelector('h1').textContent === 'This link is not whole'",
     )
     .await;
     let place = link.address().split("/call/").next().unwrap().to_owned();
     let never = format!("{place}/call/{}#{}", "A".repeat(22), "A".repeat(43));
     dora.open(&never).await;
-    dora.until(
-        "the reason",
-        "document.querySelector('h1').textContent === 'Þessi hlekkur gildir ekki lengur'",
-    )
-    .await;
-    dora.picture("over-phone-dark-is").await;
+    dora.until("the reason", "document.querySelector('h1').textContent === 'This link is over'")
+        .await;
+    dora.picture("over-phone-dark").await;
 
     // Nothing is sent before it is asked for.
     joins(&mut dora, &link, "Dóra").await;
     dora.until(
         "being alone",
-        "document.querySelector('.note').textContent === 'Enginn annar er kominn'",
+        "document.querySelector('.note').textContent === 'Nobody else is here yet'",
     )
     .await;
     joins(&mut einar, &link, "Einar").await;
     for page in [&mut dora, &mut einar] {
-        page.press("Kveikja á myndavél").await;
-        page.press("Kveikja á hljóðnema").await;
+        page.press("Turn camera on").await;
+        page.press("Turn microphone on").await;
     }
     // Two browsers see each other.
     dora.until("Einar", "document.querySelector('[aria-label=\"Einar\"] video')?.videoWidth > 0")
@@ -857,9 +854,7 @@ async fn a_browser_among_strangers() {
     let guesser = Guest::new("Guesser", &guess(&link), false, true);
     let (loki, _events) = plain(&link, &servers).await;
     let locked = |who: &str| {
-        format!(
-            "document.querySelector('[aria-label*=\"{who}\"][aria-label*=\"Ekki hægt að lesa\"]')"
-        )
+        format!("document.querySelector('[aria-label*=\"{who}\"][aria-label*=\"Cannot be read\"]')")
     };
     for who in ["Loki", "Guesser"] {
         dora.until("the lock", &format!("!!{}", locked(who))).await;
@@ -886,24 +881,23 @@ async fn a_browser_among_strangers() {
     anna.call.ask(CallAsk::Share(true));
     einar.until("the screen", "document.querySelector('.tile.screen video')?.videoWidth > 0").await;
     dora.until("the screen", "document.querySelector('.tile.screen video')?.videoWidth > 0").await;
-    einar.picture("call-dark-is").await;
-    dora.picture("call-phone-dark-is").await;
+    einar.picture("call-dark").await;
+    dora.picture("call-phone-dark").await;
 
-    dora.press("Leggja á").await;
-    dora.until("the end", "document.querySelector('h1').textContent === 'Þú fórst úr símtalinu'")
-        .await;
+    dora.press("Leave call").await;
+    dora.until("the end", "document.querySelector('h1').textContent === 'You left the call'").await;
     anna.sees("Dora to be gone", |view| (view.current.as_ref()?.people.len() == 3).then_some(()))
         .await;
     // Whoever is left gets the room, although they stand in the same order.
     let width =
-        "document.querySelector('[aria-label=\"Einar\"], [aria-label^=\"Þú\"]').offsetWidth";
+        "document.querySelector('[aria-label=\"Einar\"], [aria-label^=\"You\"]').offsetWidth";
     let beside = einar.run(width).await.as_f64().unwrap();
     anna.call.ask(CallAsk::Share(false));
     einar.until("more room", &format!("{width} > {} * 1.3", beside)).await;
 
-    dora.press("Koma aftur").await;
+    dora.press("Join again").await;
     dora.until("the lobby", "document.activeElement?.id === 'name'").await;
-    dora.picture("lobby-phone-dark-is").await;
+    dora.picture("lobby-phone-dark").await;
 }
 
 /// The part of the page that encrypts is a program of its own, and can fail on its own.

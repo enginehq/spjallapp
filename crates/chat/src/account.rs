@@ -5,6 +5,7 @@ use crate::open::{Here, Open};
 use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
+use crate::words;
 use crate::{Desk, files::Files, list, people, safety, search};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
@@ -121,7 +122,7 @@ pub async fn restore(desk: &Arc<Desk>) -> Option<Arc<House>> {
         // the next time, so nothing is removed.
         Err(error) => {
             log::error!("{error:#}");
-            signed_out(desk, Some(desk.words.error(&error)));
+            signed_out(desk, Some(words::error(&error)));
             return None;
         }
     };
@@ -156,7 +157,7 @@ pub async fn restore(desk: &Arc<Desk>) -> Option<Arc<House>> {
         Ok(house) => house,
         Err(error) => {
             log::error!("{error:#}");
-            signed_out(desk, Some(desk.words.error(&error)));
+            signed_out(desk, Some(words::error(&error)));
             None
         }
     }
@@ -242,7 +243,7 @@ async fn enter(
     let store = match StoreKey::new() {
         Ok(store) => store,
         Err(error) => {
-            signed_out(desk, Some(desk.words.error(&error)));
+            signed_out(desk, Some(words::error(&error)));
             return None;
         }
     };
@@ -282,7 +283,7 @@ async fn enter(
             }
             // Nothing in it can be opened any more: its key is only here.
             let _ = tokio::fs::remove_dir_all(folder(desk, &store)).await;
-            signed_out(desk, Some(desk.words.way_in(&error)));
+            signed_out(desk, Some(words::way_in(&error)));
             None
         }
     }
@@ -298,7 +299,7 @@ pub async fn forget(desk: &Arc<Desk>, why: Option<Arc<str>>, folder: &Path) {
     }
     let left = left.map(|error| {
         log::error!("forgetting an account: {error:#}");
-        desk.words.not_forgotten(&error)
+        words::not_forgotten(&error)
     });
     signed_out(
         desk,
@@ -716,7 +717,7 @@ impl House {
     /// be goes back to whoever wrote it. `number` is the one that it has on the disk.
     fn send(self: &Arc<Self>, here: Result<Here>, what: Unsent, number: u64) {
         let here = match self.leaving.lock().unwrap().contains(&what.chat) {
-            true => Err(anyhow::anyhow!("{}", self.desk.words.leaving_it())),
+            true => Err(anyhow::anyhow!("{}", words::leaving_it())),
             false => here,
         };
         let coming = Coming::new(self, &what.chat);
@@ -983,7 +984,7 @@ async fn watch_session(house: Arc<House>) {
             // It only wants the password again, and that is no reason to remove anything. Spjallapp's
             // own server never does this.
             Ok(SessionChange::UnknownToken(why)) if why.soft_logout => {
-                house.desk.trouble(house.desk.words.sign_in_again());
+                house.desk.trouble(words::sign_in_again());
             }
             Ok(SessionChange::UnknownToken(_)) => return house.thrown_out.notify_one(),
             // Several requests are refused at once, and the channel holds one.

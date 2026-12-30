@@ -314,7 +314,7 @@ impl Work {
         let _turn = self.showing.lock().await;
         let room = &self.room;
         let members = room.members_no_sync(RoomMemberships::empty()).await.unwrap_or_default();
-        let name = list::name(self.house.desk.words, room).await.0;
+        let name = list::name(room).await.0;
         let picture = list::picture(&self.house, room).await;
         let kind = list::kind(room).await;
         let encrypted =
@@ -440,12 +440,8 @@ impl Work {
     ) {
         let items = self.items.lock().unwrap().clone();
         let people = self.people.lock().unwrap().clone();
-        let maker = Maker {
-            words: self.house.desk.words,
-            files: &self.house.files,
-            me: self.room.own_user_id(),
-            people: &people,
-        };
+        let maker =
+            Maker { files: &self.house.files, me: self.room.own_user_id(), people: &people };
         let lines: HashMap<OwnedEventId, LineId> = items
             .iter()
             .filter_map(|item| {

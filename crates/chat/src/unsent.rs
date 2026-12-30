@@ -3,6 +3,7 @@
 //! again with success or lets it be.
 
 use crate::account::House;
+use crate::words;
 use anyhow::{Context, Result};
 use matrix_sdk::Room;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
@@ -375,7 +376,7 @@ impl House {
     pub async fn note(&self, what: &Unsent, before: Option<u64>) -> u64 {
         self.write_down(&Note::from(what), before).await.unwrap_or_else(|error| {
             log::error!("keeping what is to be sent: {error:#}");
-            self.desk.trouble(self.desk.words.error(&error));
+            self.desk.trouble(words::error(&error));
             // What is there is still under that, and goes when this one does.
             if let Some(before) = before {
                 return before;

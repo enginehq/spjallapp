@@ -16,7 +16,7 @@ use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use matrix_sdk::Client;
 use matrix_sdk_ui::sync_service::SyncService;
-use spjallapp_chat::{Chat, InFile, Language};
+use spjallapp_chat::{Chat, InFile};
 use spjallapp_meet::call::mac::Picture;
 use spjallapp_meet::call::test_screen::Screen;
 use spjallapp_meet::call::{VideoKind, Wanted};
@@ -436,7 +436,6 @@ impl Person {
                 home: home.path().join("store"),
                 secrets: Arc::new(InFile(home.path().join("session"))),
                 device: format!("{name}’s computer"),
-                language: Language::English,
                 wake: Box::new(move || wake.notify_one()),
             },
         );

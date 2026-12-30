@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use spjallapp_chat::{Chat, InFile, Language, Options, Secrets};
+use spjallapp_chat::{Chat, InFile, Options, Secrets};
 use spjallapp_model::*;
 use spjallapp_servers::{INVITE, Servers};
 use std::path::PathBuf;
@@ -54,7 +54,6 @@ impl Device {
                 home: home.path().join("store"),
                 secrets,
                 device: format!("{name}’s computer"),
-                language: Language::English,
                 wake: Box::new(move || wake.notify_one()),
             },
         );

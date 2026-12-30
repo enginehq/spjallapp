@@ -1,7 +1,7 @@
 //! The list of chats.
 
 use crate::account::House;
-use crate::{Words, lines};
+use crate::{lines, words};
 use futures_util::{StreamExt, future::join_all, pin_mut};
 use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::OwnedRoomId;
@@ -105,10 +105,9 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
     } else {
         Standing::In
     };
-    let words = house.desk.words;
     let last = match room.latest_event().await {
         LatestEventValue::Remote { timestamp, sender, is_own, profile, content } => {
-            lines::summary(words, &content).map(|text| Last {
+            lines::summary(&content).map(|text| Last {
                 at: timestamp.get().into(),
                 from: Some(lines::name(&sender, &profile)),
                 mine: is_own,
@@ -116,7 +115,7 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
             })
         }
         LatestEventValue::Local { timestamp, sender, profile, content, .. } => {
-            lines::summary(words, &content).map(|text| Last {
+            lines::summary(&content).map(|text| Last {
                 at: timestamp.get().into(),
                 from: Some(lines::name(&sender, &profile)),
                 mine: true,
@@ -125,7 +124,7 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
         }
         LatestEventValue::None | LatestEventValue::RemoteInvite { .. } => None,
     };
-    let name = match (&standing, name(words, room).await) {
+    let name = match (&standing, name(room).await) {
         // Who else is in it is not told before I am in it.
         (Standing::Invited { by: Some(by) }, (_, true)) => by.name.clone(),
         (_, (name, _)) => name,
@@ -148,7 +147,7 @@ async fn chat(house: &House, room: &Room) -> (OwnedRoomId, Chat) {
 }
 
 /// Also whether it has none and there is nobody else in it.
-pub async fn name(words: Words, room: &Room) -> (Arc<str>, bool) {
+pub async fn name(room: &Room) -> (Arc<str>, bool) {
     // What is worked out from the people in it is behind at first.
     if let Some(name) = room.name().filter(|name| !name.is_empty()) {
         return (name.into(), false);
@@ -158,7 +157,7 @@ pub async fn name(words: Words, room: &Room) -> (Arc<str>, bool) {
         None => room.display_name().await,
     };
     let name = match name {
-        Ok(RoomDisplayName::Empty) => return (words.nobody_in_it(), true),
+        Ok(RoomDisplayName::Empty) => return (words::nobody_in_it(), true),
         // Who it was with before they left.
         Ok(RoomDisplayName::EmptyWas(name)) => name.into(),
         Ok(name) => name.to_string().into(),

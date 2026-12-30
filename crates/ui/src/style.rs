@@ -437,7 +437,7 @@ mod tests {
         for dark in [false, true] {
             let look = Look {
                 k: Rc::new(kit(&KitEnv::new(dark))),
-                w: crate::words::Lang::En.words(),
+                w: &crate::words::WORDS,
                 now: Now { at: 0, day_clock: true },
                 touch: false,
                 phone: false,

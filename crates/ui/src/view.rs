@@ -8,6 +8,7 @@ use spjallapp_model::{Ask, Line, Stage};
 
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
+use crate::words::WORDS;
 use crate::{call, chat, details, emoji, full, icons, line, list, sheets, sign_in};
 
 /// Space that the system needs at the edges: rounded corners, a camera, the keyboard.
@@ -24,7 +25,7 @@ pub struct Edges {
 
 pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     cx.with_kit(&s.theme, |cx| {
-        let w = s.lang(cx.system_languages()).words();
+        let w = &WORDS;
         cx.focus_ring(2.0, 1.0, cx.kit().c.border_focus);
         let safe = if s.as_phone { [59.0, 0.0, 34.0, 0.0] } else { cx.safe_area() };
         let look = Rc::new(Look::new(cx, w, safe));

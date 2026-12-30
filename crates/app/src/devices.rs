@@ -151,8 +151,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("devices");
         let mut all = AllDevices::default();
-        for (kind, name) in [(DeviceKind::Speaker, "Hljómtæki\tí stofu"), (DeviceKind::Camera, "C")]
-        {
+        for (kind, name) in [(DeviceKind::Speaker, "Living\troom"), (DeviceKind::Camera, "C")] {
             of(&mut all, kind).chosen = Some(Device {
                 id: format!("id of {name}").replace('\t', "").as_str().into(),
                 name: name.into(),
@@ -161,7 +160,7 @@ mod tests {
         keep(&file, &all).unwrap();
         let back = read(&std::fs::read_to_string(&file).unwrap());
         assert_eq!(back.microphones, Devices::default());
-        assert_eq!(&*back.speakers.chosen.unwrap().name, "Hljómtæki í stofu");
+        assert_eq!(&*back.speakers.chosen.unwrap().name, "Living room");
         assert_eq!(back.cameras, all.cameras);
         assert_eq!(read("nonsense\nspeaker\t1"), AllDevices::default());
     }

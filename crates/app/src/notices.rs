@@ -6,7 +6,7 @@ use std::sync::Arc;
 use spjallapp_model::*;
 
 use crate::calls::Invited;
-use crate::words::Words;
+use crate::words;
 
 /// Older than this is no news, only something not read yet.
 const NEWS: Millis = 12 * 60 * 60 * 1000;
@@ -85,7 +85,6 @@ impl Notices {
         focused: bool,
         read: Option<&ChatId>,
         now: Millis,
-        words: Words,
     ) -> Told {
         if !matches!(view.stage, Stage::Ready { .. }) {
             let before = std::mem::take(self);
@@ -127,7 +126,7 @@ impl Notices {
             }
             let text = match (&chat.standing, last) {
                 (Standing::Invited { by }, _) => {
-                    words.invited(by.as_ref().map(|person| &*person.name))
+                    words::invited(by.as_ref().map(|person| &*person.name))
                 }
                 (Standing::In, Some(last)) => match &last.from {
                     Some(from) if chat.kind == Kind::Group => format!("{from}: {}", last.text),
@@ -152,7 +151,7 @@ impl Notices {
             }
             stays
         });
-        self.calls(&mut told, invited, focused, words);
+        self.calls(&mut told, invited, focused);
         if view.line == Line::Online {
             self.online.get_or_insert(now);
         }
@@ -163,7 +162,7 @@ impl Notices {
         told
     }
 
-    fn calls(&mut self, told: &mut Told, invited: &[Invited], focused: bool, words: Words) {
+    fn calls(&mut self, told: &mut Told, invited: &[Invited], focused: bool) {
         self.calls.retain(|id, _| {
             let stays = invited.iter().any(|invited| invited.chat == *id);
             if !stays {
@@ -178,9 +177,9 @@ impl Notices {
                 continue;
             }
             let (title, text) = if call.rings {
-                (call.from.name.to_string(), words.calling(call.video).into())
+                (call.from.name.to_string(), words::calling(call.video).into())
             } else {
-                (call.title.to_string(), words.started(&call.from.name))
+                (call.title.to_string(), words::started(&call.from.name))
             };
             told.new.push(Notice { about: About::Call(call.chat.clone()), title, text });
         }
@@ -190,7 +189,6 @@ impl Notices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spjallapp_ui::Lang;
 
     const NOW: Millis = 1_800_000_000_000;
 
@@ -227,7 +225,7 @@ mod tests {
         fn look(&mut self, view: &View, focused: bool) -> Told {
             let read = view.open.as_ref().filter(|_| focused);
             let read = read.map(|open| &open.id);
-            self.0.look(view, &[], focused, read, NOW, Words(Lang::En))
+            self.0.look(view, &[], focused, read, NOW)
         }
 
         fn settle(&mut self) {
@@ -302,7 +300,7 @@ mod tests {
     fn a_window_in_front_does_not_mean_that_the_chat_is_read() {
         let now = view(vec![chat("a", Kind::Private, 1, NOW)]);
         let look = |focused, read: Option<&ChatId>| {
-            let told = quiet().0.look(&now, &[], focused, read, NOW, Words(Lang::En));
+            let told = quiet().0.look(&now, &[], focused, read, NOW);
             told.new.len()
         };
         // Another chat, or a sheet over this one.
@@ -345,7 +343,7 @@ mod tests {
         let all = [call("a", true, false), call("g", false, false), call("m", true, true)];
         let now = view(vec![chat("a", Kind::Private, 0, NOW - 9)]);
         let look = |seen: &mut Seen, calls: &[Invited], focused| {
-            seen.0.look(&now, calls, focused, None, NOW, Words(Lang::En))
+            seen.0.look(&now, calls, focused, None, NOW)
         };
         let mut seen = quiet();
         let told = look(&mut seen, &all, false);

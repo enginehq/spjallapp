@@ -35,8 +35,7 @@ cat > "$pack/share/applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Spjallapp
-Comment=Private chats and calls
-Comment[is]=Samtöl og símtöl í einrúmi
+Comment=Encrypted chats and calls
 Exec=spjallapp
 Icon=$id
 Terminal=false

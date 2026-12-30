@@ -100,7 +100,7 @@ impl House {
             from: name(&room, &said.sender).await,
             mine,
             at: said.origin_server_ts.get().into(),
-            text: lines::in_short(self.desk.words, &content.msgtype)?,
+            text: lines::in_short(&content.msgtype)?,
         })
     }
 
@@ -142,7 +142,7 @@ mod tests {
         let whole = |words: [&str; 3]| {
             words.map(|word| format!("body:[{word} TO {word}{LAST}]")).join(" AND ")
         };
-        assert_eq!(query("Fjöl"), Some(format!("body:[fjöl TO fjöl{LAST}]")));
+        assert_eq!(query("Björ"), Some(format!("body:[björ TO björ{LAST}]")));
         assert_eq!(query(" a] OR (b* "), Some(whole(["a", "or", "b"])));
         assert_eq!(query("?! *"), None);
     }

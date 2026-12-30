@@ -1,6 +1,7 @@
 //! Pictures and files in messages: fetching, showing and sending them.
 
 use crate::account::House;
+use crate::words;
 use anyhow::{Context, Result};
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::OwnedMxcUri;
@@ -73,7 +74,7 @@ impl House {
             Ok(bytes) => Media::Ready(bytes.into()),
             Err(error) => {
                 log::warn!("fetching {id}: {error:#}");
-                Media::Failed(self.desk.words.error(&error))
+                Media::Failed(words::error(&error))
             }
         };
         self.desk.change(|view| {

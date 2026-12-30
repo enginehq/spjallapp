@@ -2,7 +2,7 @@
 
 use crate::files::Files;
 use crate::send::my_reactions;
-use crate::words::{Event, Words};
+use crate::words::{self, Event};
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::{MessageLikeEventType, StateEventContentChange};
@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub struct Maker<'a> {
-    pub words: Words,
     pub files: &'a Files,
     pub me: &'a UserId,
     /// Everybody who is or was in the chat, as far as known.
@@ -44,27 +43,27 @@ pub fn name(id: &UserId, profile: &TimelineDetails<Profile>) -> Arc<str> {
 }
 
 /// A message in a few words, for the list of chats and for quotes.
-pub fn summary(words: Words, content: &TimelineItemContent) -> Option<Arc<str>> {
+pub fn summary(content: &TimelineItemContent) -> Option<Arc<str>> {
     let content = content.as_msglike()?;
     Some(match &content.kind {
-        MsgLikeKind::Message(message) => return in_short(words, message.msgtype()),
+        MsgLikeKind::Message(message) => return in_short(message.msgtype()),
         MsgLikeKind::Sticker(sticker) => sticker.content().body.as_str().into(),
-        MsgLikeKind::Poll(_) => words.poll(),
-        MsgLikeKind::Redacted => words.deleted(),
-        MsgLikeKind::UnableToDecrypt(_) => words.locked(),
-        MsgLikeKind::LiveLocation(_) => words.place(),
+        MsgLikeKind::Poll(_) => words::poll(),
+        MsgLikeKind::Redacted => words::deleted(),
+        MsgLikeKind::UnableToDecrypt(_) => words::locked(),
+        MsgLikeKind::LiveLocation(_) => words::place(),
         MsgLikeKind::Other(_) => return None,
     })
 }
 
 /// The same for the message itself.
-pub fn in_short(words: Words, message: &MessageType) -> Option<Arc<str>> {
+pub fn in_short(message: &MessageType) -> Option<Arc<str>> {
     Some(match message {
-        MessageType::Image(it) => it.caption().map_or_else(|| words.picture(), Into::into),
-        MessageType::Video(it) => it.caption().map_or_else(|| words.video(), Into::into),
-        MessageType::Audio(it) => it.caption().map_or_else(|| words.sound(), Into::into),
+        MessageType::Image(it) => it.caption().map_or_else(|| words::picture(), Into::into),
+        MessageType::Video(it) => it.caption().map_or_else(|| words::video(), Into::into),
+        MessageType::Audio(it) => it.caption().map_or_else(|| words::sound(), Into::into),
         MessageType::File(it) => it.caption().unwrap_or(it.filename()).into(),
-        MessageType::Location(_) => words.place(),
+        MessageType::Location(_) => words::place(),
         MessageType::VerificationRequest(_) => return None,
         // The list shows one line of it.
         _ => message.body().split_whitespace().collect::<Vec<_>>().join(" ").into(),
@@ -121,20 +120,20 @@ impl Maker<'_> {
             }
             MsgLikeKind::Sticker(sticker) => Body::Unknown(sticker.content().body.as_str().into()),
             MsgLikeKind::Poll(poll) => {
-                Body::Unknown(poll.fallback_text().map_or_else(|| self.words.poll(), Into::into))
+                Body::Unknown(poll.fallback_text().map_or_else(|| words::poll(), Into::into))
             }
-            MsgLikeKind::LiveLocation(_) => Body::Unknown(self.words.place()),
+            MsgLikeKind::LiveLocation(_) => Body::Unknown(words::place()),
             MsgLikeKind::Redacted => Body::Deleted,
             MsgLikeKind::UnableToDecrypt(locked) => {
                 Body::Locked(self.why_locked(locked.utd_cause().unwrap_or_default()))
             }
-            MsgLikeKind::Other(_) => Body::Unknown(self.words.unknown()),
+            MsgLikeKind::Other(_) => Body::Unknown(words::unknown()),
         };
         let reply = content.in_reply_to.as_ref().map(|reply| match &reply.event {
             TimelineDetails::Ready(quoted) => Quote {
                 line: None,
                 from: name(&quoted.sender, &quoted.sender_profile),
-                text: summary(self.words, &quoted.content).unwrap_or_default(),
+                text: summary(&quoted.content).unwrap_or_default(),
             },
             _ => Quote { line: None, from: "".into(), text: "…".into() },
         });
@@ -205,7 +204,7 @@ impl Maker<'_> {
                 bytes: it.info.as_deref().and_then(|info| info.size).map(Into::into),
                 ..self.file(&it.source, it.filename(), it.caption())
             }),
-            MessageType::Location(_) => Body::Unknown(self.words.place()),
+            MessageType::Location(_) => Body::Unknown(words::place()),
             // Comparing pictures has its own window.
             MessageType::VerificationRequest(_) => return None,
             other => Body::Unknown(other.body().into()),
@@ -262,12 +261,12 @@ impl Maker<'_> {
             return match refused {
                 Refused::VerifiedUserChangedIdentity(who) => {
                     let names: Vec<_> = who.iter().map(|id| self.person(id).name).collect();
-                    self.words.changed_people(&names.join(", "))
+                    words::changed_people(&names.join(", "))
                 }
-                _ => self.words.unconfirmed_sender(),
+                _ => words::unconfirmed_sender(),
             };
         }
-        self.words.error(&anyhow::Error::from(error.clone()))
+        words::error(&anyhow::Error::from(error.clone()))
     }
 
     fn doubt(&self, event: &EventTimelineItem, body: &Body) -> Option<Arc<str>> {
@@ -283,24 +282,22 @@ impl Maker<'_> {
         match code {
             // Most people never compare pictures; the list of members says so.
             Shield::UnverifiedIdentity => None,
-            Shield::SentInClear => Some(self.words.not_encrypted()),
-            Shield::UnknownDevice | Shield::UnsignedDevice => Some(self.words.stranger_device()),
-            Shield::VerificationViolation => Some(self.words.changed_person()),
-            Shield::AuthenticityNotGuaranteed | Shield::MismatchedSender => {
-                Some(self.words.doubtful())
-            }
+            Shield::SentInClear => Some(words::not_encrypted()),
+            Shield::UnknownDevice | Shield::UnsignedDevice => Some(words::stranger_device()),
+            Shield::VerificationViolation => Some(words::changed_person()),
+            Shield::AuthenticityNotGuaranteed | Shield::MismatchedSender => Some(words::doubtful()),
         }
     }
 
     fn why_locked(&self, cause: UtdCause) -> Arc<str> {
         match cause {
-            UtdCause::SentBeforeWeJoined => self.words.before_me(),
-            UtdCause::VerificationViolation => self.words.changed_person(),
-            UtdCause::UnsignedDevice | UtdCause::UnknownDevice => self.words.stranger_device(),
-            UtdCause::HistoricalMessageAndBackupIsDisabled => self.words.no_backup(),
+            UtdCause::SentBeforeWeJoined => words::before_me(),
+            UtdCause::VerificationViolation => words::changed_person(),
+            UtdCause::UnsignedDevice | UtdCause::UnknownDevice => words::stranger_device(),
+            UtdCause::HistoricalMessageAndBackupIsDisabled => words::no_backup(),
             UtdCause::HistoricalMessageAndDeviceIsUnverified
-            | UtdCause::WithheldForUnverifiedOrInsecureDevice => self.words.needs_confirming(),
-            _ => self.words.key_missing(),
+            | UtdCause::WithheldForUnverifiedOrInsecureDevice => words::needs_confirming(),
+            _ => words::key_missing(),
         }
     }
 
@@ -327,7 +324,7 @@ impl Maker<'_> {
                     MembershipChange::InvitationRevoked => Event::Uninvited(&who, &whom),
                     _ => return None,
                 }
-                .tell(self.words)
+                .tell()
             }
             TimelineItemContent::ProfileChange(change) => {
                 if let Some(name) = change.displayname_change() {
@@ -338,25 +335,25 @@ impl Maker<'_> {
                     if old == new {
                         return None;
                     }
-                    Event::NewName(&old, &new).tell(self.words)
+                    Event::NewName(&old, &new).tell()
                 } else {
                     change.avatar_url_change()?;
-                    Event::NewPicture(&who).tell(self.words)
+                    Event::NewPicture(&who).tell()
                 }
             }
             TimelineItemContent::OtherState(state) => match state.content() {
-                State::RoomCreate(_) => Event::Started(&who).tell(self.words),
+                State::RoomCreate(_) => Event::Started(&who).tell(),
                 State::RoomName(StateEventContentChange::Original { content, .. }) => {
                     if content.name.is_empty() {
                         return None;
                     }
-                    Event::Named(&who, &content.name).tell(self.words)
+                    Event::Named(&who, &content.name).tell()
                 }
-                State::RoomAvatar(_) => Event::Pictured(&who).tell(self.words),
+                State::RoomAvatar(_) => Event::Pictured(&who).tell(),
                 _ => return None,
             },
             TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => {
-                Event::CallStarted(&who).tell(self.words)
+                Event::CallStarted(&who).tell()
             }
             // How calls ring has changed since the SDK learned to read it. What
             // is not encrypted may be the server's own making.
@@ -365,7 +362,7 @@ impl Maker<'_> {
                     && event.encryption_info().is_some()
                     && rings(event) =>
             {
-                Event::CallStarted(&who).tell(self.words)
+                Event::CallStarted(&who).tell()
             }
             _ => return None,
         };
@@ -374,8 +371,8 @@ impl Maker<'_> {
 }
 
 impl Event<'_> {
-    fn tell(&self, words: Words) -> Arc<str> {
-        words.event(self)
+    fn tell(&self) -> Arc<str> {
+        words::event(self)
     }
 }
 

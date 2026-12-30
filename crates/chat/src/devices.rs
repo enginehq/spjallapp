@@ -1,6 +1,7 @@
 //! Where my account is signed in, and what needs my password.
 
 use crate::account::House;
+use crate::words;
 use anyhow::{Context, Result};
 use matrix_sdk::encryption::CrossSigningResetAuthType;
 use matrix_sdk::ruma::OwnedDeviceId;
@@ -58,7 +59,7 @@ impl House {
         // the password, and then nothing may be deleted.
         let ask = |proof| self.client.delete_devices(&[], proof);
         let Err(asks) = ask(None).await else {
-            anyhow::bail!("{}", self.desk.words.password_not_asked());
+            anyhow::bail!("{}", words::password_not_asked());
         };
         self.answer(asks, password, ask).await?;
         // What the server says of our old identity may still be on its way. The

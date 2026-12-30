@@ -20,7 +20,6 @@ livekit.workspace = true
 log.workspace = true
 rune.workspace = true
 rune-notify.workspace = true
-sys-locale = "0.3"
 tokio.workspace = true
 
 [dev-dependencies]

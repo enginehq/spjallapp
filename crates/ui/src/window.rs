@@ -18,7 +18,6 @@ use crate::full::{Around, Full, Out};
 use crate::pictures::Pictures;
 use crate::style;
 use crate::welcome::{AllowAsk, May, Need};
-use crate::words::Lang;
 
 const TYPED: WakeKey = WakeKey::new(1);
 const FIND: WakeKey = WakeKey::new(2);
@@ -46,7 +45,6 @@ pub struct Window {
     pub(crate) theme: KitTheme,
     /// For pictures: whatever this is, it looks as it does on a phone.
     pub(crate) as_phone: bool,
-    lang: Option<Lang>,
     pub(crate) calls: Calls,
     /// The call fills the pane, and the chat under it is hidden.
     pub(crate) call_big: bool,
@@ -263,7 +261,6 @@ impl Window {
             greet: false,
             theme: style::theme(),
             as_phone: false,
-            lang: None,
             calls: Calls::default(),
             call_big: false,
             call_over: Cell::new(false),
@@ -387,16 +384,6 @@ impl Window {
     pub fn as_phone(mut self) -> Self {
         (self.theme, self.as_phone) = (style::phone_theme(), true);
         self
-    }
-
-    /// Speak this language instead of the system's.
-    pub fn speak(mut self, lang: Lang) -> Self {
-        self.lang = Some(lang);
-        self
-    }
-
-    pub(crate) fn lang(&self, system: &[String]) -> Lang {
-        self.lang.unwrap_or_else(|| Lang::from_system(system))
     }
 
     /// For `AppSpec::setup`: pictures are decoded on other threads, which wake the window.
@@ -544,7 +531,6 @@ impl Window {
         self.on_secret = old.on_secret;
         self.secret = old.secret;
         (self.theme, self.as_phone) = (old.theme, old.as_phone);
-        self.lang = old.lang;
         self.active = old.active;
         self.looking_at = old.looking_at;
         self.sign = old.sign;

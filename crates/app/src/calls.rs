@@ -14,7 +14,7 @@ use spjallapp_ui::call::{self as ui, Shows, Tile};
 use crate::devices::Chosen;
 use crate::links::ByLink;
 use crate::videos::Videos;
-use crate::words::Words;
+use crate::words;
 
 /// A name or a picture may change, but not so often that it is worth reading for each word said.
 const FRESH: Duration = Duration::from_secs(20);
@@ -24,7 +24,6 @@ pub struct Calls {
     chat: Arc<Chat>,
     by_link: Arc<ByLink>,
     devices: Arc<Chosen>,
-    words: Words,
     videos: Videos,
     people: People,
     /// Who is in the call by link. They have no accounts to look up.
@@ -83,7 +82,6 @@ impl Calls {
         chat: Arc<Chat>,
         by_link: Arc<ByLink>,
         devices: Arc<Chosen>,
-        words: Words,
         redraw: Waker,
         changed: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -92,7 +90,6 @@ impl Calls {
             chat,
             by_link,
             devices,
-            words,
             videos: Videos::new(redraw, changed.clone()),
             people: People::default(),
             strangers: None,
@@ -119,9 +116,9 @@ impl Calls {
         let current = current.or_else(|| calls.current.clone());
         if view.trouble.is_none() {
             let device = current.as_ref().and_then(|now| now.trouble.as_ref());
-            let device = device.map(|why| self.words.device(why));
-            let link = || Some(self.words.trouble(by_link.trouble.as_ref()?).into());
-            let ended = || Some(self.words.ended(&calls.ended.as_ref()?.why)?.into());
+            let device = device.map(|why| words::device(why));
+            let link = || Some(words::trouble(by_link.trouble.as_ref()?).into());
+            let ended = || Some(words::ended(&calls.ended.as_ref()?.why)?.into());
             view.trouble = device.or_else(link).or_else(ended).map(Into::into);
         }
 
@@ -239,14 +236,14 @@ impl Calls {
         ui::Current {
             chat: current.chat.clone(),
             title: match link {
-                Some(_) => self.words.by_link().into(),
+                Some(_) => words::by_link().into(),
                 None => self.title(view, &current.chat),
             },
             tiles,
             muted: current.muted,
             camera: current.camera,
             sharing: current.sharing,
-            note: self.words.stage(current.stage).map(Into::into),
+            note: words::stage(current.stage).map(Into::into),
             link,
         }
     }

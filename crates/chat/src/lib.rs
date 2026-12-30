@@ -22,7 +22,6 @@ mod words;
 pub use keep::Keychain;
 pub use keep::{InFile, Secrets};
 pub use matrix_sdk;
-pub use words::Language;
 
 use account::House;
 use futures_util::future::BoxFuture;
@@ -34,7 +33,6 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use words::Words;
 
 pub struct Options {
     /// Where messages and files are kept, encrypted.
@@ -43,7 +41,6 @@ pub struct Options {
     pub secrets: Arc<dyn Secrets>,
     /// What this device is called in the list of devices.
     pub device: String,
-    pub language: Language,
     /// Called, from any thread, when [`Chat::view`] has something new.
     pub wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -60,7 +57,6 @@ impl Chat {
         let desk = Arc::new(Desk {
             view: Mutex::default(),
             client: watch::channel(None).0,
-            words: Words(options.language),
             options,
             house: Mutex::default(),
             before_sign_out: OnceLock::new(),
@@ -125,7 +121,6 @@ impl Drop for Chat {
 struct Desk {
     view: Mutex<View>,
     client: watch::Sender<Option<Client>>,
-    words: Words,
     options: Options,
     /// While somebody is signed in.
     house: Mutex<Weak<House>>,
@@ -151,7 +146,7 @@ impl Desk {
             Ok(it) => Some(it),
             Err(error) => {
                 log::warn!("{error:#}");
-                self.trouble(self.words.error(&error));
+                self.trouble(words::error(&error));
                 None
             }
         }
@@ -170,7 +165,7 @@ async fn work(desk: Arc<Desk>, mut asks: mpsc::UnboundedReceiver<Option<Ask>>) {
                     home.shut().await;
                     let folder = home.folder.clone();
                     house = None;
-                    account::forget(&desk, Some(desk.words.thrown_out()), &folder).await;
+                    account::forget(&desk, Some(words::thrown_out()), &folder).await;
                     continue;
                 }
             },

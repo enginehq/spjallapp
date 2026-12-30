@@ -8,9 +8,9 @@ use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 use spjallapp_model::*;
 
 use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
+use crate::scenes;
 use crate::welcome::{AllowAsk, May, Need};
 use crate::window::{Sheet, Window};
-use crate::{Lang, scenes};
 
 struct App {
     rt: Runtime<Window>,
@@ -23,8 +23,7 @@ impl App {
         let (asks, calls) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(vec![])));
         let (to, to_calls) = (asks.clone(), calls.clone());
         let mut window = Window::new(move |ask| to.borrow_mut().push(ask))
-            .on_call(move |ask| to_calls.borrow_mut().push(ask))
-            .speak(Lang::En);
+            .on_call(move |ask| to_calls.borrow_mut().push(ask));
         window.set_view(view);
         let rt = Runtime::new(window, crate::view, size, Env::new(false, 1.0));
         let mut app = Self { rt, asks, calls };
@@ -1123,7 +1122,7 @@ fn ten_thousand_lines_draw_as_fast_as_ten() {
 
 fn draw_every_scene(size: (f32, f32)) {
     for (name, scene) in scenes::ALL {
-        let mut window = Window::new(|_| ()).speak(Lang::Is);
+        let mut window = Window::new(|_| ());
         scene(&mut window);
         let mut rt = Runtime::new(window, crate::view, size, Env::new(true, 1.0));
         for _ in 0..3 {
@@ -1265,8 +1264,8 @@ fn a_chat_opens_on_a_phone_without_its_keyboard() {
         let id = app.rt.state.picked.clone().unwrap();
         app.rt.update(|s, tx| s.pick(&id, tx));
         app.wait(0.3);
-        app.write("Hæ");
-        app.text() == "Hæ"
+        app.write("Hi");
+        app.text() == "Hi"
     };
     assert!(open(&mut App::wide()));
     assert!(!open(&mut phone((390.0, 844.0), [59.0, 0.0, 34.0, 0.0])));
@@ -1546,7 +1545,7 @@ fn a_video_goes_into_a_window_of_its_own_and_comes_back() {
 
 #[test]
 fn a_window_of_its_own_shows_the_video() {
-    let mut window = Window::new(|_| ()).speak(Lang::En);
+    let mut window = Window::new(|_| ());
     window.set_view(scenes::view());
     window.set_calls(scenes::call(true));
     let view = crate::full::video_window;
