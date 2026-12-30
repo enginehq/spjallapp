@@ -198,18 +198,18 @@ fn change_picture(look: &Look) -> El {
 fn name(s: &Window, look: &Look, me: &Person) -> El {
     let (k, w) = (&look.k, look.w);
     let changed = {
-        let name = s.form.name.text.trim();
+        let name = s.form.me.text.trim();
         !name.is_empty() && *name != *me.name
     };
     let call_me = |s: &mut Window| {
-        let name = s.form.name.text.trim().to_string();
+        let name = s.form.me.text.trim().to_string();
         if !name.is_empty() {
             s.ask(Ask::CallMe(name));
         }
     };
-    let name = TextInput::new(&s.form.name)
+    let name = TextInput::new(&s.form.me)
         .label(w.your_name)
-        .on_edit(|s: &mut Window| &mut s.form.name)
+        .on_edit(|s: &mut Window| &mut s.form.me)
         .on_submit(move |s: &mut Window, _| call_me(s))
         .build(k)
         .key("my-name");

@@ -46,12 +46,8 @@ pub fn view(
     if let Some(checking) = &s.view.safety.checking {
         return checks(s, look, checking, wide, over);
     }
-    // A page has room for more people than a dialog.
-    let list = if look.phone {
-        (height - look.high - look.low - look.top - 180.0).max(120.0)
-    } else {
-        (height - 300.0).clamp(120.0, 320.0)
-    };
+    // A page scrolls as a whole, a dialog only the people in it.
+    let list = (!look.phone).then(|| (height - 300.0).clamp(120.0, 320.0));
     let here = s.open().map(|open| open.id.clone());
     match &s.sheet {
         None => (),
@@ -161,7 +157,14 @@ fn confirm(
         .build(&look.k, over);
 }
 
-fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over: &mut Vec<El>) {
+fn new_chat(
+    s: &Window,
+    look: &Rc<Look>,
+    group: bool,
+    wide: f32,
+    list: Option<f32>,
+    over: &mut Vec<El>,
+) {
     let (k, w) = (&look.k, look.w);
     let kinds = SegmentedControl::new(&[w.private_chat, w.group], Some(group as usize))
         .label(w.new_chat)
@@ -220,11 +223,12 @@ fn new_chat(s: &Window, look: &Rc<Look>, group: bool, wide: f32, list: f32, over
         })
         .build(k)
         .key("create-group");
-    body = body.child(finder(s, look, Pick::Gather, (list - 60.0).max(110.0)));
+    body = body.child(finder(s, look, Pick::Gather, list.map(|list| (list - 60.0).max(110.0))));
     dialog("new-chat-sheet", w.new_chat, wide, look)
         .page()
         .child(body)
-        .buttons([cancel(look), create])
+        // A page is left by its arrow.
+        .buttons([(!look.phone).then(|| cancel(look)), Some(create)].into_iter().flatten())
         .build(k, over);
 }
 

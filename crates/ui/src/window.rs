@@ -226,11 +226,14 @@ impl Sheet {
     }
 }
 
-/// The fields of the sheets. Only one is open at a time, so they are shared.
+/// The fields of the sheets. Only one is open at a time, so they are shared, but for what is in the
+/// settings: on a phone they are still there behind what was opened from them.
 #[derive(Default)]
 pub struct Form {
     pub find: TextEdit,
     pub name: TextEdit,
+    /// What I am called.
+    pub me: TextEdit,
     pub who: Vec<Person>,
     /// The lists of microphones, speakers and cameras.
     pub lists: [SelectState; 3],
@@ -1414,9 +1417,6 @@ impl Window {
                 self.form.name = field(self.open().map_or("", |open| &open.name));
             }
             Sheet::Settings => {
-                if let Stage::Ready { me, .. } = &self.view.stage {
-                    self.form.name = TextEdit::new(&*me.name);
-                }
                 self.ask(Ask::MyDevices);
                 if self.part == Part::Calls && !self.touch.get() {
                     self.ask_call(CallAsk::FindDevices);
@@ -1441,6 +1441,11 @@ impl Window {
         }
         let settings = self.sheet == Some(Sheet::Settings) || self.over_settings();
         self.over_settings = settings && sheet != Sheet::Settings;
+        if (settings || sheet == Sheet::Settings)
+            && let Stage::Ready { me, .. } = &self.view.stage
+        {
+            self.form.me = TextEdit::new(&*me.name);
+        }
         self.sheet = Some(sheet);
         self.tell_secret();
         self.look_at_lines();

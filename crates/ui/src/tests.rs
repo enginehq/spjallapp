@@ -1646,6 +1646,60 @@ fn what_is_opened_from_the_settings_leads_back_to_them() {
 }
 
 #[test]
+fn what_makes_a_group_is_over_a_phones_keyboard() {
+    let (height, keyboard) = (874.0, 328.0);
+    let mut app = phone((402.0, height), [62.0, 0.0, 34.0, 0.0]);
+    app.rt.update(|s, _| s.show(Sheet::NewChat { group: true }));
+    for people in [0, 1, 7] {
+        app.rt.update(|s, _| {
+            let all = scenes::people();
+            s.form.who = all.into_iter().take(people).collect();
+        });
+        for low in [34.0, keyboard] {
+            app.rt.set_keyboard_inset(if low == keyboard { keyboard } else { 0.0 });
+            app.wait(0.6);
+            let [_, y, _, h] = rect(&app, "create-group");
+            assert!(y + h <= height - low && y + h > height - low - 30.0, "{people}: {y} {h}");
+            let [_, top, _, tall] = rect(&app, "body");
+            assert!(top + tall <= y && tall > 150.0, "{people}: {top} {tall}");
+        }
+    }
+}
+
+#[test]
+fn no_keyboard_comes_with_the_settings_on_a_phone() {
+    let mut app = phone((402.0, 874.0), [62.0, 0.0, 34.0, 0.0]);
+    let writes = |app: &App| {
+        let all = app.rt.elements();
+        all.into_iter().any(|e| e.focused && e.role == "textbox")
+    };
+    app.rt.update(|s, _| s.show(Sheet::Settings));
+    app.wait(0.6);
+    app.finger((200.0, 700.0), (200.0, 200.0), 0.3);
+    app.wait(1.5);
+    for back in ["cancel", "yes"] {
+        app.touch("change-password");
+        app.rt.set_keyboard_inset(328.0);
+        app.wait(0.6);
+        assert!(writes(&app));
+        app.key(Key::Text("old".into()));
+        if back == "yes" {
+            app.touch("new-password");
+            app.key(Key::Text("new".into()));
+        }
+        // What is behind does not show it.
+        let behind = &app.rt.state.form.me.text;
+        assert!(!behind.is_empty() && !behind.contains("old"), "{behind}");
+        app.touch(back);
+        app.wait(0.6);
+        assert!(app.rt.state.sheet == Some(Sheet::Settings));
+        assert!(!writes(&app), "{back}");
+        app.rt.set_keyboard_inset(0.0);
+        app.wait(0.6);
+    }
+}
+
+#[test]
 fn only_a_copy_that_updates_itself_offers_to_look() {
     let mut app = App::wide();
     app.rt.update(|s, _| s.show_part(Part::General));

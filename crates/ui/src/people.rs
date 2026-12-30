@@ -81,7 +81,7 @@ pub enum Pick {
 }
 
 /// A field, and under it whoever goes by that name.
-pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: f32) -> El {
+pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: Option<f32>) -> El {
     let (k, w) = (&look.k, look.w);
     let words = s.form.find.text.trim();
     let mut field = TextInput::new(&s.form.find)
@@ -107,7 +107,11 @@ pub fn finder(s: &Window, look: &Rc<Look>, pick: Pick, height: f32) -> El {
         (false, false) if found.is_empty() => Some(w.nothing_found),
         _ => None,
     };
-    let list = col().key("found").w_full().h(height).scroll(ScrollSpec::default());
+    let list = col().key("found").w_full();
+    let list = match height {
+        Some(height) => list.h(height).scroll(ScrollSpec::default()),
+        None => list,
+    };
     let list = match hint {
         Some(hint) => list.items_center().child(look.quiet(hint).pt(28.0)),
         None => list.child(

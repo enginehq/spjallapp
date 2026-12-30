@@ -140,15 +140,20 @@ impl<'a> Panel<'a> {
             let round = [k.radius.xl, k.radius.xl, 0.0, 0.0];
             (top, col().max_h(height - look.high - 12.0).corners(round).clip_corners(round))
         };
+        // A sheet is as tall as what is in it. On a page the buttons stay, over the keyboard, and what
+        // is above them scrolls.
+        let (within, foot) = if self.page { (None, self.buttons) } else { (self.buttons, None) };
+        let low = look.low.max(8.0) + 12.0;
+        let foot = foot.map(|buttons| col().w_full().px(SIDE).pb(low).child(buttons));
         let body =
             col().key("body").w_full().min_h(0.0).shrink().scroll(ScrollSpec::default()).child(
                 col()
                     .w_full()
                     .px(SIDE)
                     .pt(4.0)
-                    .pb(look.low.max(8.0) + 12.0)
+                    .pb(if foot.is_some() { 0.0 } else { low })
                     .children(self.body)
-                    .children(self.buttons),
+                    .children(within),
             );
         let body = if self.page { body.grow(1.0) } else { body };
         let quick = if look.calm { Anim::INSTANT } else { k.motion.disclosure.into() };
@@ -159,6 +164,7 @@ impl<'a> Panel<'a> {
             .fill(if self.page { c.bg_base } else { c.layer_01 })
             .child(top)
             .child(body)
+            .children(foot)
             .transition(Transition::offset(0.0, if look.calm { 0.0 } else { height }))
             .transition_motion(quick, quick);
         let mut dialog = headless::Dialog::new(self.key)
