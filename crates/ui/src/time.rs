@@ -51,6 +51,15 @@ impl Now {
         }
     }
 
+    /// The clock, and the day before it unless that is today.
+    pub fn at(&self, at: Millis, w: &Words) -> String {
+        match self.days_ago(at) {
+            0 => self.clock(at),
+            1 => format!("{} {}", w.yesterday.to_lowercase(), self.clock(at)),
+            _ => format!("{} {}", self.short(at, w), self.clock(at)),
+        }
+    }
+
     /// Something that has yet to come.
     pub fn until(&self, at: Millis, w: &Words) -> String {
         let clock = self.clock(at);

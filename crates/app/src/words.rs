@@ -20,6 +20,16 @@ pub fn no_start() -> &'static str {
     "Spjallapp could not start. Close it and open it again."
 }
 
+#[cfg(target_os = "macos")]
+pub fn updates() -> &'static str {
+    "Check for Updates…"
+}
+
+#[cfg(target_os = "macos")]
+pub fn settings() -> &'static str {
+    "Settings…"
+}
+
 /// In a notice that has the caller's name above it.
 pub fn calling(video: bool) -> &'static str {
     if video { "Incoming video call" } else { "Incoming call" }

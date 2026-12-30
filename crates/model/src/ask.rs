@@ -32,6 +32,8 @@ pub enum Ask {
     /// The end of the open chat is on the screen.
     /// Up to this line.
     Seen(LineId),
+    /// Whether nobody is told what I have read. Counts on all my devices.
+    ReadQuietly(bool),
     Typing(bool),
 
     /// Markdown, to the open chat.
@@ -172,6 +174,7 @@ impl std::fmt::Debug for Ask {
             Self::In(_, ask) => return write!(f, "In({ask:?})"),
             Self::Older => "Older",
             Self::Seen(_) => "Seen",
+            Self::ReadQuietly(_) => "ReadQuietly",
             Self::Typing(_) => "Typing",
             Self::Say { .. } => "Say",
             Self::SendFiles { .. } => "SendFiles",

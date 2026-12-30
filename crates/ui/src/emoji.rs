@@ -2,6 +2,7 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::Popover;
+use spjallapp_model::LineId;
 
 use crate::style::Look;
 use crate::window::{EmojiFor, Window};
@@ -24,6 +25,11 @@ const MORE: &[&str] = &[
 
 const ACROSS: usize = 8;
 
+/// The button beside a message that opens the picker.
+pub fn react_button(line: &LineId) -> String {
+    format!("react-{line}")
+}
+
 pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
     let Some(target) = &s.emoji else { return };
     let size = if look.touch { 40.0 } else { 34.0 };
@@ -43,7 +49,10 @@ pub fn picker(s: &Window, look: &Look, over: &mut Vec<El>) {
         ));
     let popover = match target {
         EmojiFor::Draft => popover.anchor_key("emoji-button").focus_return_key("write"),
-        EmojiFor::Line(_, (x, y)) => popover.at(*x, *y).focus_return_key("write"),
+        EmojiFor::Line(_, Some((x, y))) => popover.at(*x, *y).focus_return_key("write"),
+        EmojiFor::Line(line, None) => {
+            popover.anchor_key(react_button(line)).focus_return_key("write")
+        }
     };
     popover.build_overlay(&look.k, over);
 }

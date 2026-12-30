@@ -260,6 +260,16 @@ fn rename(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
 
 /// Calls that belong to no chat, for whoever has their link.
 fn call_devices(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
+    // Their lists stand over the sheet, so they come after it.
+    let mut lists = Vec::new();
+    let fields = device_fields(s, look, &mut lists);
+    let title = look.w.call_devices;
+    dialog("call-devices-sheet", title, wide, look).child(fields).build(&look.k, over);
+    over.append(&mut lists);
+}
+
+/// Which microphone, speaker and camera calls use.
+pub fn device_fields(s: &Window, look: &Look, lists: &mut Vec<El>) -> El {
     let (k, w) = (&look.k, look.w);
     let devices = &s.calls.devices;
     let kinds = [
@@ -267,8 +277,6 @@ fn call_devices(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         (DeviceKind::Speaker, "speakers", w.speaker, &devices.speakers),
         (DeviceKind::Camera, "cameras", w.camera, &devices.cameras),
     ];
-    // Their lists stand over the sheet, so they come after it.
-    let mut lists = Vec::new();
     let fields = kinds.into_iter().enumerate().map(|(i, (kind, key, label, devices))| {
         let gone = |device: &&call::Device| devices.all.iter().all(|other| other.id != device.id);
         let gone = devices.chosen.as_ref().filter(gone);
@@ -284,12 +292,10 @@ fn call_devices(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
             .current(Some(current))
             .open_state(&s.form.lists[i], move |s: &mut Window| &mut s.form.lists[i])
             .on_choose(move |s: &mut Window, id, _| s.use_device(kind, id))
-            .build(k, &mut lists);
+            .build(k, lists);
         look.labelled(label, select)
     });
-    let body = col().w_full().gap(16.0).children(fields);
-    dialog("call-devices-sheet", w.call_devices, wide, look).child(body).build(k, over);
-    over.append(&mut lists);
+    col().w_full().gap(16.0).children(fields)
 }
 
 fn call_link(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {

@@ -79,6 +79,9 @@ pub struct View {
     /// Pictures and files that have been fetched or are on their way.
     pub media: Arc<HashMap<MediaId, Media>>,
     pub safety: Safety,
+    /// Nobody is told what I have read, and I am not told what they have. See
+    /// [`Ask::ReadQuietly`].
+    pub reads_quietly: bool,
     /// Something went wrong that belongs to no line in a chat. Shown until
     /// [`Ask::Dismiss`].
     pub trouble: Option<Arc<str>>,
@@ -177,6 +180,8 @@ pub struct OpenChat {
     /// Oldest first.
     pub lines: Arc<Vec<Row>>,
     pub older: Older,
+    /// The first message that I had not read when the chat was opened, once it is loaded.
+    pub unread: Option<LineId>,
     /// The message that [`Ask::Reach`] wanted and its line, once it has one.
     pub reached: Option<(Arc<str>, LineId)>,
     /// Who is writing now, not counting me.
@@ -247,8 +252,6 @@ pub struct Row {
 pub enum What {
     /// What follows was written on this day.
     Day(Millis),
-    /// What follows is new since the last visit.
-    New,
     /// Something that happened: "Anna added Bjorn".
     Event {
         at: Millis,
@@ -270,12 +273,21 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub edited: bool,
     pub sent: Sent,
-    /// Who has read this far, not counting me and the one who wrote it.
-    pub seen: Vec<Person>,
+    /// Who has read just this far, not counting me and the one who wrote it.
+    pub seen: Vec<Reader>,
+    /// Everybody else who has read it, however much further they have come. Only for mine.
+    pub read: Arc<Vec<Person>>,
     /// Why this may not be from who it says, in words for the person.
     pub doubt: Option<Arc<str>>,
     pub can_edit: bool,
     pub can_delete: bool,
+}
+
+/// Somebody who has read as far as a message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reader {
+    pub who: Person,
+    pub at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

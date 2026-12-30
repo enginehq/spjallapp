@@ -26,6 +26,7 @@ fn message(from: &str, minute: u64, body: Body) -> Message {
         edited: false,
         sent: Sent::Yes,
         seen: vec![],
+        read: Arc::default(),
         doubt: None,
         can_edit: from == "Anna",
         can_delete: from == "Anna",
@@ -124,7 +125,11 @@ pub fn view() -> View {
         message("Anna", 75, text("Great, thanks")),
         message("Anna", 76, text("I will bring lunch")),
     ];
-    messages[3].seen = vec![person("Bjorn"), person("Dora")];
+    messages[3].seen = [("Bjorn", 6), ("Dora", 11)]
+        .map(|(who, minute)| Reader { who: person(who), at: Some(MORNING + minute * MINUTE) })
+        .into();
+    messages[3].read = Arc::new(["Bjorn", "Dora", "Einar", "Freyja"].map(person).into());
+    messages[10].read = Arc::new(["Bjorn", "Dora"].map(person).into());
     messages[5].reply = Some(Quote {
         line: Some("m3".into()),
         from: "Anna".into(),
@@ -147,9 +152,6 @@ pub fn view() -> View {
         },
     ];
     for (i, message) in messages.into_iter().enumerate() {
-        if i == 11 {
-            lines.push(Row { id: "new".into(), what: What::New });
-        }
         lines.push(Row {
             id: format!("m{i}").as_str().into(),
             what: What::Message(Arc::new(message)),
@@ -180,6 +182,7 @@ pub fn view() -> View {
             members,
             lines: Arc::new(lines),
             older: Older::Beginning,
+            unread: Some("m11".into()),
             reached: None,
             typing: vec!["Dora".into()],
             call: None,

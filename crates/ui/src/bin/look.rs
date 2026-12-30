@@ -95,6 +95,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             edited: false,
             sent: Sent::Yes,
             seen: vec![],
+            read: Arc::default(),
             doubt: None,
             can_edit: true,
             can_delete: true,
@@ -135,6 +136,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
                 (chat.unread, chat.named) = (0, false);
             }
         }
+        Ask::ReadQuietly(quiet) => view.reads_quietly = quiet,
         Ask::Accept(id) => {
             for chat in Arc::make_mut(&mut view.chats).iter_mut().filter(|chat| chat.id == id) {
                 chat.standing = Standing::In;

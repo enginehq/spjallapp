@@ -75,6 +75,122 @@ async fn a_private_chat_from_the_first_word_to_the_last() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_reads_quietly_is_not_told_of_and_not_told() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn) =
+        tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    anna.open().await;
+    let id = bjorn.accept().await;
+    anna.joined(2).await;
+    let quiet = |on| move |view: &View| (view.reads_quietly == on).then_some(());
+
+    // Not quietly at first: she sees that he has read, and when.
+    anna.say("One");
+    let (line, _) = bjorn.hears("One").await;
+    bjorn.chat.ask(Ask::Seen(line));
+    let (_, one) = anna.message("One", |message| !message.read.is_empty()).await;
+    assert_eq!(one.read[0].id, bjorn.id());
+    assert!(one.seen[0].at.is_some());
+
+    // Then he does not want that any more, on whichever device he reads.
+    let phone = Device::sign_in("bjorn", &servers).await;
+    bjorn.chat.ask(Ask::ReadQuietly(true));
+    bjorn.until("quiet", quiet(true)).await;
+    phone.until("quiet there too", quiet(true)).await;
+    anna.say("Two");
+    let (line, _) = bjorn.hears("Two").await;
+    let unread = |n| {
+        let id = id.clone();
+        move |view: &View| {
+            let chat = view.chats.iter().find(|chat| chat.id == id)?;
+            (chat.unread == n).then_some(())
+        }
+    };
+    phone.until("one unread", unread(1)).await;
+    bjorn.chat.ask(Ask::Seen(line));
+    phone.until("none unread", unread(0)).await;
+    // By the time she sees him write, she would have heard of that.
+    bjorn.chat.ask(Ask::Typing(true));
+    anna.until("Bjorn writing", |view| (!view.open.as_ref()?.typing.is_empty()).then_some(()))
+        .await;
+    let (_, two) = anna.hears("Two").await;
+    assert!(two.read.is_empty() && two.seen.is_empty(), "{two:?}");
+
+    // Nor does he see it of her, until he tells again.
+    bjorn.say("Three");
+    let (line, _) = anna.hears("Three").await;
+    // Whoever answers has read.
+    anna.message("Two", |message| !message.read.is_empty()).await;
+    anna.chat.ask(Ask::Seen(line));
+    anna.chat.ask(Ask::Typing(true));
+    bjorn
+        .until("Anna writing", |view| (!view.open.as_ref()?.typing.is_empty()).then_some(()))
+        .await;
+    assert!(bjorn.hears("Three").await.1.read.is_empty());
+    bjorn.chat.ask(Ask::ReadQuietly(false));
+    bjorn.message("Three", |message| !message.read.is_empty()).await;
+    phone.until("not quiet there either", quiet(false)).await;
+    anna.say("Four");
+    let (line, _) = bjorn.hears("Four").await;
+    bjorn.chat.ask(Ask::Seen(line));
+    anna.message("Four", |message| !message.read.is_empty()).await;
+
+    // It is remembered.
+    bjorn.chat.ask(Ask::ReadQuietly(true));
+    bjorn.until("quiet", quiet(true)).await;
+    phone.until("quiet there too", quiet(true)).await;
+    let phone = phone.restart().await;
+    phone.until("still quiet", quiet(true)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_says_what_was_not_read_when_it_was_opened() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn) =
+        tokio::join!(Device::sign_up("anna", &servers), Device::sign_up("bjorn", &servers));
+    anna.chat.ask(Ask::StartPrivate(bjorn.id()));
+    anna.open().await;
+    let id = bjorn.accept().await;
+    anna.joined(2).await;
+    anna.say("One");
+    let (line, _) = bjorn.hears("One").await;
+    bjorn.chat.ask(Ask::Seen(line));
+    anna.message("One", |message| !message.read.is_empty()).await;
+    bjorn.chat.ask(Ask::Close);
+    bjorn.until("no chat", |view| view.open.is_none().then_some(())).await;
+    // He knows of his own reading by now, which came back with this.
+    anna.say("Two");
+    anna.say("Three");
+    let last = |text: &'static str| {
+        move |view: &View| {
+            let last = view.chats.first()?.last.as_ref()?;
+            (&*last.text == text).then_some(())
+        }
+    };
+    bjorn.until("the last one", last("Three")).await;
+    bjorn.chat.ask(Ask::Open(id.clone()));
+    let (two, _) = bjorn.hears("Two").await;
+    let unread = |line: &LineId| {
+        let line = line.clone();
+        move |view: &View| (view.open.as_ref()?.unread.as_ref() == Some(&line)).then_some(())
+    };
+    bjorn.until("where the new ones begin", unread(&two)).await;
+    // That stays where it is while the chat is open: when it goes is for the window to say.
+    let (three, _) = bjorn.hears("Three").await;
+    bjorn.chat.ask(Ask::Seen(three));
+    anna.message("Three", |message| !message.read.is_empty()).await;
+    bjorn.until("the same", unread(&two)).await;
+
+    // The next time there is nothing new.
+    bjorn.chat.ask(Ask::Close);
+    bjorn.until("no chat", |view| view.open.is_none().then_some(())).await;
+    bjorn.chat.ask(Ask::Open(id));
+    bjorn.hears("Three").await;
+    assert_eq!(bjorn.open().await.unread, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_group_with_comings_and_goings() {
     let Some(servers) = servers() else { return };
     let (anna, bjorn, dora) = tokio::join!(

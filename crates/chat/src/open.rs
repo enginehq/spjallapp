@@ -22,6 +22,7 @@ use matrix_sdk_ui::timeline::{
 };
 use spjallapp_model::{ChatId, Kind, LineId, May, Member, Older, OpenChat, Person, Trust, What};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -127,9 +128,19 @@ impl Here {
         };
         // Not `mark_as_read`: that would take one that comes at this moment for seen.
         if let Some(event) = event {
-            self.timeline().send_single_receipt(ReceiptType::Read, event).await?;
+            // My other devices and the server hear of it all the same.
+            let kind = match self.house().quiet.load(Ordering::Relaxed) {
+                true => ReceiptType::ReadPrivate,
+                false => ReceiptType::Read,
+            };
+            self.timeline().send_single_receipt(kind, event).await?;
         }
         Ok(())
+    }
+
+    /// Makes every line again.
+    pub fn look_again(&self) {
+        self.0.new_people.notify_one();
     }
 
     pub async fn typing(&self, typing: bool) -> Result<()> {
@@ -151,6 +162,8 @@ struct Work {
     house: Arc<House>,
     room: Room,
     timeline: Arc<Timeline>,
+    /// What I had read when it was opened.
+    read: Option<OwnedEventId>,
     items: Mutex<Vector<Arc<TimelineItem>>>,
     shown: Mutex<Shown>,
     people: Mutex<HashMap<OwnedUserId, Person>>,
@@ -209,6 +222,12 @@ impl House {
                 .build()
                 .await?,
         );
+        let me = room.own_user_id();
+        let read = match timeline.latest_user_read_receipt_timeline_event_id(me).await {
+            Some(read) => Some(read),
+            // Further back than what is loaded.
+            None => timeline.latest_user_read_receipt(me).await.map(|(read, _)| read),
+        };
         let draft = room.load_composer_draft(None).await.unwrap_or_else(|error| {
             log::warn!("what was being written: {error}");
             None
@@ -225,6 +244,7 @@ impl House {
                     members: vec![],
                     lines: Arc::default(),
                     older: Older::default(),
+                    unread: None,
                     reached: None,
                     typing: vec![],
                     call: None,
@@ -235,6 +255,7 @@ impl House {
             }),
             room,
             timeline,
+            read,
             items: Mutex::default(),
             people: Mutex::default(),
             changed: Mutex::default(),
@@ -440,8 +461,9 @@ impl Work {
     ) {
         let items = self.items.lock().unwrap().clone();
         let people = self.people.lock().unwrap().clone();
-        let maker =
-            Maker { files: &self.house.files, me: self.room.own_user_id(), people: &people };
+        let me = self.room.own_user_id();
+        let quiet = self.house.quiet.load(Ordering::Relaxed);
+        let maker = Maker { files: &self.house.files, me, people: &people, quiet };
         let lines: HashMap<OwnedEventId, LineId> = items
             .iter()
             .filter_map(|item| {
@@ -450,7 +472,6 @@ impl Work {
             })
             .collect();
         let mut kept = HashMap::with_capacity(items.len());
-        let mut rows = Vec::with_capacity(items.len());
         for item in &items {
             let key = Arc::as_ptr(item).addr();
             let mut line = made.remove(&key).unwrap_or_else(|| maker.line(item));
@@ -466,20 +487,46 @@ impl Work {
                     }
                     self.fetch_quoted(item, asked);
                 }
-                rows.push(line.row.clone());
             }
             kept.insert(key, line);
         }
-        *made = kept;
-        // A "new" mark with nothing after it says nothing.
-        while matches!(rows.last().map(|row| &row.what), Some(What::New)) {
-            rows.pop();
+        // From the newest on: whoever has read that has read what came before it, and so has whoever
+        // wrote it. Also where a line is that is not shown.
+        let (mut readers, mut read) = (HashSet::new(), Arc::new(Vec::new()));
+        for item in items.iter().rev().filter(|_| !quiet) {
+            let Some(event) = item.as_event() else { continue };
+            for id in event.read_receipts().keys().map(|id| &**id).chain([event.sender()]) {
+                if id != me && readers.insert(id) {
+                    Arc::make_mut(&mut read).push(maker.person(id));
+                }
+            }
+            if let Some(Some(line)) = kept.get_mut(&Arc::as_ptr(item).addr())
+                && let What::Message(message) = &mut line.row.what
+                && message.mine
+                && message.read != read
+            {
+                Arc::make_mut(message).read = read.clone();
+            }
         }
+        let shown = |item: &Arc<TimelineItem>| kept.get(&Arc::as_ptr(item).addr())?.as_ref();
+        let rows = items.iter().filter_map(|item| Some(shown(item)?.row.clone())).collect();
+        let is_read = |item: &Arc<TimelineItem>| {
+            let event = item.as_event().and_then(EventTimelineItem::event_id);
+            event.is_some() && event == self.read.as_deref()
+        };
+        let unread = items.iter().position(is_read).and_then(|read| {
+            items.iter().skip(read + 1).filter_map(shown).find_map(|line| match &line.row.what {
+                What::Message(message) if !message.mine => Some(line.row.id.clone()),
+                _ => None,
+            })
+        });
+        *made = kept;
         let wanted = self.wanted.lock().unwrap().clone();
         let reached = wanted
             .and_then(|message| Some((message.as_str().into(), lines.get(&message)?.clone())));
         self.change(|open| {
             open.lines = Arc::new(rows);
+            open.unread = unread;
             open.reached = reached;
         });
     }

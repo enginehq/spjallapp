@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{
-    ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker, WindowHandle,
+    ClipboardContent, ColorScheme, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker,
+    WindowHandle,
 };
 use rune_kit::{ImageZoom, KitTheme, SelectState};
 use spjallapp_model::*;
@@ -18,6 +19,7 @@ use crate::full::{Around, Full, Out};
 use crate::pictures::Pictures;
 use crate::style;
 use crate::welcome::{AllowAsk, May, Need};
+use crate::words::WORDS;
 
 const TYPED: WakeKey = WakeKey::new(1);
 const FIND: WakeKey = WakeKey::new(2);
@@ -45,6 +47,10 @@ pub struct Window {
     /// Whether it was asked by itself that this device be confirmed.
     asked_to_confirm: bool,
     pub(crate) theme: KitTheme,
+    pub(crate) scheme: ColorScheme,
+    on_scheme: Box<dyn Fn(ColorScheme)>,
+    /// Which part of the settings is shown where they do not all fit.
+    pub(crate) part: Part,
     /// For pictures: whatever this is, it looks as it does on a phone.
     pub(crate) as_phone: bool,
     pub(crate) calls: Calls,
@@ -96,6 +102,11 @@ pub struct Window {
     /// The first line there was when older ones were asked for.
     asked_older: Option<LineId>,
     show_new: bool,
+    /// The line above which "new" stands.
+    pub(crate) new_at: Option<LineId>,
+    /// The last line that was read before that. Nothing until the chat has been read to its end:
+    /// what it says itself counts then.
+    read_to: Option<LineId>,
     /// When something was last typed, and in which chat.
     typed: Option<(f64, ChatId)>,
     find: Option<f64>,
@@ -185,6 +196,17 @@ pub enum Sheet {
     },
 }
 
+/// What the settings are divided into in a window that is wide enough.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Part {
+    #[default]
+    Account,
+    General,
+    Privacy,
+    Devices,
+    Calls,
+}
+
 impl Sheet {
     /// It is about the open chat, and means nothing in another one.
     fn of_chat(&self) -> bool {
@@ -224,14 +246,16 @@ pub struct Sign {
 #[derive(Clone)]
 pub struct LineMenu {
     pub line: LineId,
-    pub at: (f32, f32),
+    /// Where it was asked for. Nothing for the button beside the message.
+    pub at: Option<(f32, f32)>,
 }
 
 /// Where a chosen emoji goes, and where its picker stands.
 #[derive(Clone)]
 pub enum EmojiFor {
     Draft,
-    Line(LineId, (f32, f32)),
+    /// The same as in a [`LineMenu`].
+    Line(LineId, Option<(f32, f32)>),
 }
 
 /// The faces for the list of members. The last ones of very many have to do without: they are all
@@ -272,6 +296,9 @@ impl Window {
             greet: false,
             asked_to_confirm: false,
             theme: style::theme(),
+            scheme: ColorScheme::System,
+            on_scheme: Box::new(|_| ()),
+            part: Part::default(),
             as_phone: false,
             calls: Calls::default(),
             call_big: false,
@@ -307,6 +334,8 @@ impl Window {
             listed: Vec::new(),
             asked_older: None,
             show_new: false,
+            new_at: None,
+            read_to: None,
             typed: None,
             find: None,
             search: None,
@@ -357,6 +386,21 @@ impl Window {
         if let Some(look) = &self.look_for_update {
             look();
         }
+    }
+
+    /// Light, dark or as the system is, and what is to be done when that is changed.
+    pub fn on_scheme(mut self, now: ColorScheme, tell: impl Fn(ColorScheme) + 'static) -> Self {
+        (self.scheme, self.on_scheme) = (now, Box::new(tell));
+        self
+    }
+
+    pub fn scheme(&self) -> ColorScheme {
+        self.scheme
+    }
+
+    pub(crate) fn choose_scheme(&mut self, scheme: ColorScheme) {
+        self.scheme = scheme;
+        (self.on_scheme)(scheme);
     }
 
     /// Tells which addresses are links to calls, and on which server. Those are joined here instead
@@ -565,7 +609,19 @@ impl Window {
         self.name_draft();
         self.pictures.refresh(&self.view.media);
         self.want_faces();
+        // It was read on another device.
+        let waits = |view: &View| {
+            let open = view.open.as_ref()?;
+            Some(view.chats.iter().find(|chat| chat.id == open.id)?.unread > 0)
+        };
+        if self.looking_at.is_none() && was == is && waits(&before) == Some(true) {
+            let last = self.view.open.as_ref().and_then(|open| open.lines.last());
+            if waits(&self.view) == Some(false) {
+                self.read_to = last.map(|row| row.id.clone());
+            }
+        }
         self.look_at_lines();
+        self.find_new();
     }
 
     /// Somebody has signed out: nothing of theirs is for whoever comes next.
@@ -582,6 +638,7 @@ impl Window {
         self.on_secret = old.on_secret;
         self.secret = old.secret;
         (self.theme, self.as_phone) = (old.theme, old.as_phone);
+        (self.scheme, self.on_scheme) = (old.scheme, old.on_scheme);
         self.active = old.active;
         self.looking_at = old.looking_at;
         self.sign = old.sign;
@@ -617,6 +674,8 @@ impl Window {
         (self.far_up, self.at_end, self.dropping) = (false, false, false);
         self.lines = 0..0;
         self.show_new = true;
+        self.read_to = None;
+        self.find_new();
         self.leave_chat_sheet();
         self.keep_drafts();
         if let Some(open) = &self.view.open {
@@ -918,6 +977,11 @@ impl Window {
     pub(crate) fn look_at_lines(&mut self) {
         let now = self.looks_at().cloned();
         if self.looking_at != now {
+            // What was new is not any more when somebody comes back to it.
+            if self.looking_at.is_some() && self.seen.is_some() {
+                self.read_to.clone_from(&self.seen);
+                self.find_new();
+            }
             self.looking_at.clone_from(&now);
             (self.on_look)(now);
         }
@@ -948,7 +1012,7 @@ impl Window {
             if let Body::Picture(file) = &message.body {
                 self.want(&file.media);
             }
-            let faces = message.seen.iter().chain(Some(&message.from));
+            let faces = message.seen.iter().map(|reader| &reader.who).chain(Some(&message.from));
             for picture in faces.filter_map(|p| p.picture.as_ref()) {
                 self.want(picture);
             }
@@ -960,9 +1024,35 @@ impl Window {
             && let Some(last) = last
         {
             self.seen = Some(last.clone());
+            // What comes while somebody looks is not new to them.
+            if self.new_at.is_none() {
+                self.read_to = Some(last.clone());
+            }
             self.ask_here(Ask::Seen(last));
         }
         self.let_go();
+    }
+
+    /// Finds out where "new" stands: above the first message that has not been read, until somebody
+    /// answers.
+    fn find_new(&mut self) {
+        let first = self.open().and_then(|open| {
+            let at = |line: &LineId| open.lines.iter().position(|row| row.id == *line);
+            let from = match &self.read_to {
+                Some(read) => at(read)? + 1,
+                None => at(open.unread.as_ref()?)?,
+            };
+            let mut first = None;
+            for row in &open.lines[from..] {
+                match &row.what {
+                    What::Message(message) if message.mine => first = None,
+                    What::Message(_) => first = first.or(Some(&row.id)),
+                    _ => {}
+                }
+            }
+            first.cloned()
+        });
+        self.new_at = first;
     }
 
     /// The pictures that are on the screen or may soon be.
@@ -982,7 +1072,8 @@ impl Window {
                 if let Body::Picture(file) = &message.body {
                     near.insert(file.media.clone());
                 }
-                let faces = message.seen.iter().chain(Some(&message.from));
+                let faces =
+                    message.seen.iter().map(|reader| &reader.who).chain(Some(&message.from));
                 near.extend(faces.filter_map(|person| person.picture.clone()));
             }
         }
@@ -1273,6 +1364,36 @@ impl Window {
 
     // ---- What stands over the window
 
+    /// The settings, whatever else is shown. Nothing before somebody has signed in.
+    pub fn open_settings(&mut self) {
+        if matches!(self.view.stage, Stage::Ready { .. }) {
+            // What needs something done comes first.
+            let waits = self.waits().is_some();
+            self.show_part(if waits { Part::Privacy } else { Part::Account });
+        }
+    }
+
+    pub(crate) fn show_part(&mut self, part: Part) {
+        self.part = part;
+        if self.sheet != Some(Sheet::Settings) {
+            self.show(Sheet::Settings);
+        }
+        // Shown already, so nobody has asked yet.
+        else if part == Part::Calls {
+            self.ask_call(CallAsk::FindDevices);
+        }
+    }
+
+    /// What is missing for messages to be safe.
+    pub(crate) fn waits(&self) -> Option<&'static str> {
+        let safety = &self.view.safety;
+        if safety.device == Device::Unconfirmed {
+            Some(WORDS.not_confirmed)
+        } else {
+            (safety.backup == Backup::Off).then_some(WORDS.no_key)
+        }
+    }
+
     pub(crate) fn show(&mut self, sheet: Sheet) {
         // Nothing is begun any more that the account may be gone for.
         if self.leaving == Leaving::Waiting {
@@ -1292,6 +1413,9 @@ impl Window {
                     self.form.name = TextEdit::new(&*me.name);
                 }
                 self.ask(Ask::MyDevices);
+                if self.part == Part::Calls && !self.touch.get() {
+                    self.ask_call(CallAsk::FindDevices);
+                }
             }
             Sheet::Confirm => {
                 self.form.name = field("");
@@ -1454,6 +1578,9 @@ impl Window {
         } else if key.is_command('n') {
             self.show(Sheet::NewChat { group: false });
             true
+        } else if key.is_command(',') {
+            self.open_settings();
+            true
         } else if key.key == Key::Escape && self.full.is_some() {
             self.set_full(None);
             true
@@ -1510,13 +1637,10 @@ impl Window {
             self.flash = None;
             changed = true;
         }
-        if self.show_new
-            && let Some(open) = self.open()
-        {
+        if self.show_new && self.open().is_some() {
             // Begin at what is new, with a little of what came before it. Too few new lines to
             // fill the window end up at the bottom as usual.
-            let new = open.lines.iter().find(|row| row.what == What::New).map(|row| row.id.clone());
-            if let Some(line) = new {
+            if let Some(line) = &self.new_at {
                 tx.scroll_key_to(line.to_string(), 72.0);
             }
             self.show_new = false;

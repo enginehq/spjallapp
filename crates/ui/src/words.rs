@@ -92,6 +92,10 @@ words! {
     edited: "edited";
     sending: "Sending…";
     not_sent: "Not sent";
+    sent: "Sent";
+    read: "Read";
+    read_by_all: "Read by everybody";
+    read_so_far: "Read this far";
     chat_gone_not_sent: "Not sent, in a chat that you are no longer in";
     change_not_sent: "Change not sent";
     let_be: "Discard";
@@ -161,6 +165,19 @@ words! {
     leave_yes: "Leave";
 
     // Settings
+    account: "Account";
+    general: "General";
+    privacy: "Privacy";
+    my_devices: "Devices";
+    calls: "Calls";
+    theme: "Theme";
+    theme_system: "System";
+    theme_light: "Light";
+    theme_dark: "Dark";
+    show_read: "Show when messages are read";
+    show_read_help: "Others see when you have read what they wrote, and you see when they have. Turn it off and neither is shown.";
+    no_key: "No recovery key";
+    not_confirmed: "Not confirmed";
     your_name: "Your name";
     change_picture: "Change picture";
     safety: "Safety";
@@ -348,8 +365,8 @@ impl Words {
         }
     }
 
-    pub fn seen(&self, names: &[Arc<str>]) -> String {
-        format!("Seen by {}", self.list(names))
+    pub fn read_by(&self, names: &[Arc<str>]) -> String {
+        format!("Read by {}", self.list(names))
     }
 
     pub fn invites_you(&self, who: Option<&str>) -> String {

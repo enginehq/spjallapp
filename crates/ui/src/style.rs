@@ -68,6 +68,9 @@ fn kit(env: &KitEnv) -> Kit {
     k.c.icon_contrast = on_accent;
     k.c.submit_fg = on_accent;
     k.c.submit_icon = on_accent;
+    // The kit's knob is in the colour of the text when it is on, which is dark in the light theme.
+    k.c.knob = Color::WHITE;
+    k.c.knob_on = Color::WHITE;
     k.c.danger.fg = if env.dark { c(0xFF9C8A) } else { c(0xA92A14) };
     k.c.danger.icon = k.c.danger.fg;
     k.c.warning.fg = if env.dark { c(0xEBC177) } else { c(0x7A5200) };

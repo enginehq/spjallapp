@@ -9,7 +9,7 @@ use crate::call::{AllDevices, Calls, Current, Device, Devices, MyLink, Ringing, 
 use crate::full::{Full, Out};
 use crate::site;
 use crate::welcome::{May, Need};
-use crate::window::{EmojiFor, LineMenu, Sheet, Window};
+use crate::window::{EmojiFor, LineMenu, Part, Sheet, Window};
 
 /// For `AppSpec::scenes`.
 pub const ALL: &[(&str, fn(&mut Window))] = &[
@@ -41,7 +41,17 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("menu", |s| {
         s.set_view(view());
-        s.menu = Some(LineMenu { line: "m10".into(), at: (880.0, 330.0) });
+        s.menu = Some(LineMenu { line: "m10".into(), at: None });
+    }),
+    ("emoji-line", |s| {
+        s.set_view(view());
+        s.emoji = Some(EmojiFor::Line("m12".into(), None));
+    }),
+    ("new", |s| s.set_view(read())),
+    ("private", |s| s.set_view(private())),
+    ("private-menu", |s| {
+        s.set_view(private());
+        s.menu = Some(LineMenu { line: "p1".into(), at: None });
     }),
     ("emoji", |s| {
         s.set_view(view());
@@ -100,6 +110,24 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     ("settings", |s| {
         s.set_view(view());
         s.show(Sheet::Settings);
+    }),
+    ("settings-general", |s| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_update(|| ());
+        s.set_view(view());
+        s.show_part(Part::General);
+    }),
+    ("settings-privacy", |s| {
+        s.set_view(view());
+        s.show_part(Part::Privacy);
+    }),
+    ("settings-devices", |s| {
+        s.set_view(view());
+        s.show_part(Part::Devices);
+    }),
+    ("settings-calls", |s| {
+        s.set_view(view());
+        s.set_needs(needs([May::Yes; 3]), false);
+        s.show_part(Part::Calls);
     }),
     ("welcome", |s| {
         s.set_view(view());
@@ -355,6 +383,55 @@ pub fn unconfirmed(alone: bool) -> View {
     view
 }
 
+/// Two that I have not read.
+pub fn read() -> View {
+    let mut view = view();
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    Arc::make_mut(&mut open.lines).retain(|row| !["m13", "m14"].contains(&&*row.id.0));
+    view
+}
+
+/// Two people, and all that can be between a message and its being read.
+pub fn private() -> View {
+    let mut view = view();
+    let (chats, open) = (&view.chats, Arc::make_mut(view.open.as_mut().unwrap()));
+    let bjorn = open.members[1].person.clone();
+    (open.id, open.name) = (chats[2].id.clone(), bjorn.name.clone());
+    open.kind = Kind::Private;
+    open.members.truncate(2);
+    open.typing.clear();
+    open.unread = None;
+    let from = |row: &Row| match &row.what {
+        What::Message(m) => ["Anna", "Bjorn"].contains(&&*m.from.name),
+        _ => true,
+    };
+    let mut lines: Vec<_> = open.lines.iter().filter(|row| from(row)).cloned().collect();
+    let words = ["See you at six", "Bring the ladder", "And lunch"];
+    let last = lines.last().unwrap().clone();
+    lines.truncate(8);
+    for (i, words) in words.into_iter().enumerate() {
+        let mut row = last.clone();
+        row.id = format!("p{i}").as_str().into();
+        if let What::Message(message) = &mut row.what {
+            let message = Arc::make_mut(message);
+            (message.body, message.sent) = (Body::Text(words.into()), Sent::Yes);
+            message.at += 60_000 * i as u64;
+        }
+        lines.push(row);
+    }
+    let end = lines.len() - 1;
+    for (i, row) in lines.iter_mut().enumerate() {
+        if let What::Message(message) = &mut row.what
+            && message.mine
+            && i < end
+        {
+            Arc::make_mut(message).read = Arc::new(vec![bjorn.clone()]);
+        }
+    }
+    open.lines = Arc::new(lines);
+    view
+}
+
 /// A chat with as many lines as nobody reads.
 pub fn long(n: usize) -> View {
     let mut view = view();
@@ -372,6 +449,7 @@ pub fn long(n: usize) -> View {
     });
     open.lines = Arc::new(lines.collect());
     open.older = Older::More;
+    open.unread = None;
     view
 }
 

@@ -10,7 +10,7 @@ use spjallapp_model::*;
 use crate::call::{AllDevices, CallAsk, Calls, Device, DeviceKind, Devices};
 use crate::scenes;
 use crate::welcome::{AllowAsk, May, Need};
-use crate::window::{Sheet, Window};
+use crate::window::{Part, Sheet, Window};
 
 struct App {
     rt: Runtime<Window>,
@@ -597,6 +597,148 @@ fn a_right_click_opens_the_menu_of_that_message() {
 }
 
 #[test]
+fn what_a_button_opens_is_beside_it() {
+    for by_key in [false, true] {
+        for (button, opens) in [("react-m12", "emoji-all"), ("more-m12-trigger", "menu-reply")] {
+            let mut app = App::wide();
+            let [x, y, _, _] = rect(&app, button);
+            if by_key {
+                app.rt.update(|_, tx| tx.focus(button, true));
+                app.wait(0.1);
+                app.key(Key::Enter);
+                app.wait(0.4);
+            } else {
+                app.press(button);
+            }
+            let [left, top, w, h] = rect(&app, opens);
+            assert!(left - 30.0 < x && x < left + w + 30.0, "{button}: {x}, and {left} {w}");
+            let near = (top - y).abs().min((top + h - y).abs());
+            assert!(near < 130.0, "{button}: {y}, and {top} {h}");
+        }
+    }
+}
+
+/// Above which line "new" stands.
+fn new_at(app: &App) -> Option<&str> {
+    app.rt.state.new_at.as_ref().map(|line| &*line.0)
+}
+
+fn mine(view: &mut View, id: &str) {
+    add(view, id);
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    if let What::Message(message) = &mut Arc::make_mut(&mut open.lines).last_mut().unwrap().what {
+        Arc::make_mut(message).mine = true;
+    }
+}
+
+#[test]
+fn what_was_new_is_not_when_i_answer_or_come_back() {
+    let mut app = App::new(scenes::read(), (1080.0, 760.0));
+    assert_eq!(new_at(&app), Some("m11"));
+    // It stays while I read, and goes when I answer.
+    app.change(|view| add(view, "x1"));
+    assert_eq!(new_at(&app), Some("m11"));
+    app.change(|view| mine(view, "y1"));
+    assert_eq!(new_at(&app), None);
+    // What comes while I look is not new.
+    app.change(|view| add(view, "x2"));
+    app.change(|view| add(view, "x3"));
+    assert_eq!(new_at(&app), None);
+    // What comes while I am away is, from the first.
+    app.rt.window_focus(false);
+    app.wait(0.2);
+    app.change(|view| add(view, "x4"));
+    app.change(|view| add(view, "x5"));
+    assert_eq!(new_at(&app), Some("x4"));
+    app.rt.window_focus(true);
+    app.wait(0.3);
+    assert_eq!(new_at(&app), Some("x4"));
+    // I have seen it, so the next time it is only what came since.
+    app.rt.window_focus(false);
+    app.wait(0.2);
+    assert_eq!(new_at(&app), None);
+    app.change(|view| add(view, "x6"));
+    assert_eq!(new_at(&app), Some("x6"));
+    // I answered from my phone, and they did again.
+    app.change(|view| mine(view, "y2"));
+    assert_eq!(new_at(&app), None);
+    app.change(|view| add(view, "x7"));
+    assert_eq!(new_at(&app), Some("x7"));
+}
+
+#[test]
+fn what_was_read_on_another_device_is_not_new() {
+    let count = |view: &mut View, n| {
+        let id = view.open.as_ref().unwrap().id.clone();
+        let chats = Arc::make_mut(&mut view.chats);
+        chats.iter_mut().find(|chat| chat.id == id).unwrap().unread = n;
+    };
+    let mut app = App::wide();
+    app.rt.window_focus(false);
+    app.wait(0.2);
+    app.change(|view| {
+        add(view, "x1");
+        count(view, 1);
+    });
+    assert_eq!(new_at(&app), Some("x1"));
+    app.change(|view| count(view, 0));
+    assert_eq!(new_at(&app), None);
+}
+
+#[test]
+fn a_message_says_whether_it_was_read() {
+    let app = App::new(scenes::private(), (1080.0, 760.0));
+    let ticks = |app: &App| {
+        let all = app.rt.elements();
+        let ticks = all.iter().filter(|e| e.key.as_deref() == Some("tick"));
+        ticks.map(|e| e.label.clone().unwrap_or_default().to_string()).collect::<Vec<_>>()
+    };
+    let all = ticks(&app);
+    assert_eq!(all.last().map(|tick| &**tick), Some("Sent"));
+    assert!(all.len() > 2 && all[..all.len() - 1].iter().all(|tick| tick == "Read"), "{all:?}");
+    // In a group it is read when everybody has.
+    let mut view = scenes::read();
+    view.open = view.open.map(|mut open| {
+        Arc::make_mut(&mut open).members.truncate(3);
+        open
+    });
+    assert!(ticks(&App::new(view, (1080.0, 1400.0))).contains(&"Read".into()));
+    assert!(!ticks(&App::new(scenes::read(), (1080.0, 760.0))).contains(&"Read".into()));
+}
+
+#[test]
+fn others_are_not_told_what_is_read_when_i_say_so() {
+    let mut app = App::wide();
+    app.command(',');
+    app.press("part-privacy");
+    app.press("show-read");
+    assert!(app.asks.borrow().contains(&Ask::ReadQuietly(true)));
+    app.change(|view| view.reads_quietly = true);
+    app.press("show-read");
+    assert!(app.asks.borrow().contains(&Ask::ReadQuietly(false)));
+}
+
+#[test]
+fn light_or_dark_is_chosen_in_the_settings() {
+    use rune::ColorScheme::{Dark, System};
+    let mut app = App::wide();
+    let told = Rc::new(RefCell::new(vec![]));
+    let to = told.clone();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ()))
+            .on_scheme(Dark, move |scheme| to.borrow_mut().push(scheme));
+        s.show_part(Part::General);
+    });
+    app.wait(0.6);
+    assert!(app.rt.state.scheme() == Dark);
+    app.press("theme-system");
+    assert_eq!(*told.borrow(), [System]);
+    // Whoever signs in next finds it so too.
+    app.change(|view| view.stage = Stage::SignedOut { busy: false, why: None });
+    assert!(app.rt.state.scheme() == System);
+}
+
+#[test]
 fn ringing_does_not_take_the_keyboard() {
     let mut app = App::wide();
     app.press("write");
@@ -765,7 +907,8 @@ fn a_call_link_is_asked_about_before_it_is_joined() {
 
 fn add(view: &mut View, id: &str) {
     let open = Arc::make_mut(view.open.as_mut().unwrap());
-    let mut row = open.lines[0].clone();
+    let said = |row: &&Row| matches!(row.what, What::Message(_));
+    let mut row = open.lines.iter().find(said).unwrap().clone();
     row.id = id.into();
     Arc::make_mut(&mut open.lines).push(row);
 }
@@ -1240,8 +1383,8 @@ fn a_spoilt_picture_is_fetched_once_more() {
 #[test]
 fn a_device_is_removed_only_with_the_password() {
     let mut app = App::wide();
-    app.rt.update(|s, _| s.show(Sheet::Settings));
-    app.wait(0.4);
+    app.command(',');
+    app.press("part-devices");
     app.press("remove-device-1");
     app.press("yes");
     assert!(!app.asks.borrow().iter().any(|ask| matches!(ask, Ask::RemoveDevice { .. })));
@@ -1398,8 +1541,8 @@ fn what_is_opened_from_the_settings_leads_back_to_them() {
 
 #[test]
 fn only_a_copy_that_updates_itself_offers_to_look() {
-    let mut app = App::new(scenes::view(), (1080.0, 1400.0));
-    app.rt.update(|s, _| s.show(Sheet::Settings));
+    let mut app = App::wide();
+    app.rt.update(|s, _| s.show_part(Part::General));
     assert!(!app.rt.state.updates_itself());
     app.wait(0.6);
     assert!(app.rt.find("check-updates").is_none());
@@ -1465,13 +1608,7 @@ fn what_the_system_asks_about_is_shown_once_and_can_be_skipped() {
     app.rt.update(|s, _| s.set_needs(some, false));
     app.wait(0.3);
     assert!(app.rt.find("go-on").is_none());
-    app.rt.update(|s, _| s.show(Sheet::Settings));
-    app.wait(0.3);
-    // They are far down.
-    for _ in 0..20 {
-        app.rt.wheel(540.0, 380.0, -120.0);
-        app.wait(0.02);
-    }
+    app.rt.update(|s, _| s.show_part(Part::Calls));
     app.wait(0.5);
     app.press("permissions");
     assert!(app.rt.find("need-microphone-allow").is_some());

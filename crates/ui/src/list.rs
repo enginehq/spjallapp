@@ -238,12 +238,22 @@ fn matching(s: &Window) -> Vec<usize> {
 
 /// Me, at the bottom, where the settings are.
 fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
-    let safe = s.view.safety.backup != spjallapp_model::Backup::Off
-        && s.view.safety.device != spjallapp_model::Device::Unconfirmed;
-    let mut row = row()
+    let waits = s.waits();
+    let c = &look.k.c;
+    // Quiet, but there until it is seen to.
+    let waiting = waits.map(|words| {
+        row()
+            .gap(4.0)
+            .items_center()
+            .child(look.icon(&icons::WARNING, look.k.text_size(14.0), c.warning.icon).a11y_hidden())
+            .child(look.small(words).color(c.warning.fg).truncate().shrink())
+    });
+    row()
         .key("me")
         .role("button")
-        .label(look.w.settings)
+        .label(
+            waits.map_or(look.w.settings.into(), |words| format!("{}: {words}", look.w.settings)),
+        )
         .focusable(true)
         .press_on_return()
         .ml(8.0 + edges.left)
@@ -257,14 +267,17 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
         .radius(look.k.radius.md)
         .hover(look.k.c.hover)
         .press(look.k.c.pressed)
-        .on_press(|s: &mut Window| s.show(Sheet::Settings))
+        .on_press(|s: &mut Window| s.open_settings())
         .child(look.person(s, me, 30.0))
-        .child(look.strong(&*me.name).truncate().grow(1.0).shrink());
-    if !safe {
-        // Quiet, but there until it is seen to.
-        row = row.child(look.icon(&icons::SHIELD, 20.0, look.k.c.warning.icon).a11y_hidden());
-    }
-    row.child(look.icon(&icons::SETTINGS, 20.0, look.k.c.icon_muted).a11y_hidden())
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(look.strong(&*me.name).truncate())
+                .children(waiting),
+        )
+        .child(look.icon(&icons::SETTINGS, 20.0, c.icon_muted).a11y_hidden())
 }
 
 fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f32)) -> El {

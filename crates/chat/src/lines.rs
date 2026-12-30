@@ -15,7 +15,7 @@ use matrix_sdk_ui::timeline::{
     VirtualTimelineItem,
 };
 use spjallapp_model::{
-    Body, File, LineId, Message, Millis, Person, Quote, Reaction, Row, Sent, What,
+    Body, File, LineId, Message, Millis, Person, Quote, Reaction, Reader, Row, Sent, What,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,6 +25,8 @@ pub struct Maker<'a> {
     pub me: &'a UserId,
     /// Everybody who is or was in the chat, as far as known.
     pub people: &'a HashMap<OwnedUserId, Person>,
+    /// Who has read what is not shown.
+    pub quiet: bool,
 }
 
 /// A line, and the message it answers if it does.
@@ -78,8 +80,10 @@ impl Maker<'_> {
             TimelineItemKind::Virtual(VirtualTimelineItem::DateDivider(at)) => {
                 What::Day(at.get().into())
             }
-            TimelineItemKind::Virtual(VirtualTimelineItem::ReadMarker) => What::New,
-            TimelineItemKind::Virtual(VirtualTimelineItem::TimelineStart) => return None,
+            // Where the new ones begin is said by `OpenChat::unread`: this one never goes away.
+            TimelineItemKind::Virtual(
+                VirtualTimelineItem::ReadMarker | VirtualTimelineItem::TimelineStart,
+            ) => return None,
             TimelineItemKind::Event(event) => match event.content() {
                 TimelineItemContent::MsgLike(content) => {
                     answers = content.in_reply_to.as_ref().map(|reply| reply.event_id.clone());
@@ -95,7 +99,7 @@ impl Maker<'_> {
         Some(Made { row, answers })
     }
 
-    fn person(&self, id: &UserId) -> Person {
+    pub fn person(&self, id: &UserId) -> Person {
         self.people.get(id).cloned().unwrap_or_else(|| Person {
             id: id.as_str().into(),
             name: id.localpart().into(),
@@ -148,9 +152,12 @@ impl Maker<'_> {
             .collect();
         let seen = event
             .read_receipts()
-            .keys()
-            .filter(|id| *id != self.me && *id != event.sender())
-            .map(|id| self.person(id))
+            .iter()
+            .filter(|(id, _)| !self.quiet && *id != self.me && *id != event.sender())
+            .map(|(id, receipt)| Reader {
+                who: self.person(id),
+                at: receipt.ts.map(|at| at.get().into()),
+            })
             .collect();
         let gone = matches!(body, Body::Deleted);
         Some(Message {
@@ -163,6 +170,7 @@ impl Maker<'_> {
             edited,
             sent: self.sent(event),
             seen,
+            read: Arc::default(),
             doubt: self.doubt(event, &body),
             can_edit: event.is_editable(),
             can_delete: event.is_own() && !gone,

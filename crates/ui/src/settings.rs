@@ -1,14 +1,201 @@
-//! My name and picture, and how well my messages are protected.
+//! My name and picture, how the app looks, and how well my messages are protected.
 
-use rune::{El, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune::{ColorScheme, El, ScrollSpec, Tx, col, row};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, SegmentedControl, Switch, TextInput};
 use spjallapp_model::{Ask, Backup, Device, Person};
 
 use crate::icons;
+use crate::sheets::device_fields;
 use crate::style::Look;
-use crate::window::{Sheet, Window};
+use crate::window::{Part, Sheet, Window};
+
+/// The parts and what is in the chosen one stand beside each other from this width and height on.
+const BESIDE: (f32, f32) = (720.0, 480.0);
+const NAMES: f32 = 190.0;
 
 pub fn view(s: &Window, look: &Look, me: &Person, server: &str, width: f32, over: &mut Vec<El>) {
+    if fits_beside(look) {
+        return beside(s, look, me, over);
+    }
+    // A phone has its own ways to choose.
+    let devices_of_calls = (!look.touch).then(|| {
+        look.leads(&icons::MIC, look.w.call_devices, false, |s| s.show(Sheet::CallDevices))
+            .key("call-devices")
+    });
+    let more = devices_of_calls.into_iter().chain(permissions(s, look));
+    let more = more.chain([password(look)]).chain(update(s, look));
+    let body = col()
+        .w_full()
+        .gap(24.0)
+        .child(col().w_full().gap(12.0).child(picture(s, look, me)).child(name(s, look, me)))
+        .child(look.group([theme(s, look), reading(s, look)]))
+        .child(part(look, look.w.safety, look.group([device(s, look), backup(s, look)])))
+        .children(devices(s, look).map(|list| part(look, look.w.devices, list)))
+        .child(look.group(more))
+        .child(look.group([sign_out(look)]))
+        .child(row().w_full().justify_center().child(look.small(server).truncate().shrink()));
+    look.sheet("settings", look.w.settings, width.min(460.0), Some(Window::hide))
+        .page()
+        .child(body)
+        .build(&look.k, over);
+}
+
+fn fits_beside(look: &Look) -> bool {
+    !look.phone && look.window.0 >= BESIDE.0 && look.window.1 >= BESIDE.1
+}
+
+fn beside(s: &Window, look: &Look, me: &Person, over: &mut Vec<El>) {
+    let (k, w, c) = (&look.k, look.w, &look.k.c);
+    let parts = [
+        (Part::Account, "part-account", &icons::PERSON, w.account),
+        (Part::General, "part-general", &icons::SETTINGS, w.general),
+        (Part::Privacy, "part-privacy", &icons::SHIELD_CHECK, w.privacy),
+        (Part::Devices, "part-devices", &icons::DEVICES, w.my_devices),
+        (Part::Calls, "part-calls", &icons::PHONE, w.calls),
+    ];
+    let title = parts.iter().find(|(part, ..)| *part == s.part).map_or("", |(.., name)| name);
+    let names = parts.map(|(part, key, icon, name)| {
+        let on = part == s.part;
+        let line = row()
+            .key(key)
+            .role("tab")
+            .label(name)
+            .a11y_selected(on)
+            .focusable(true)
+            .press_on_return()
+            .w_full()
+            .h(34.0)
+            .px(10.0)
+            .gap(10.0)
+            .items_center()
+            .radius(k.radius.md)
+            .hover(c.hover)
+            .press(c.pressed)
+            .on_press(move |s: &mut Window| s.show_part(part))
+            .child(
+                look.icon(icon, 18.0, if on { c.text_accent } else { c.icon_muted }).a11y_hidden(),
+            )
+            .child(
+                if on { look.strong(name) } else { look.body(name) }.truncate().grow(1.0).shrink(),
+            );
+        // What it is about is said there.
+        let waits = (part == Part::Privacy && s.waits().is_some())
+            .then(|| look.icon(&icons::WARNING, 16.0, c.warning.icon).a11y_hidden());
+        let line = line.children(waits);
+        if on { line.fill(look.bubble(true)) } else { line }
+    });
+    let names = col()
+        .role("tablist")
+        .label(w.settings)
+        .w(NAMES)
+        .h_full()
+        .px(10.0)
+        .pt(16.0)
+        .gap(2.0)
+        .fill(c.bg_deep)
+        .child(look.title(w.settings).px(10.0).pb(12.0).role("heading").level(2))
+        .children(names);
+
+    // Lists that stand over the settings come after them.
+    let mut lists = Vec::new();
+    let inside = col().w_full().gap(24.0);
+    let inside = match s.part {
+        Part::Account => {
+            let words = col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(look.title(&*me.name).truncate())
+                .child(look.small(&*me.id.0).truncate_middle());
+            let who = row().w_full().gap(16.0).items_center();
+            let who = who.child(look.person(s, me, 72.0)).child(words).child(change_picture(look));
+            inside
+                .child(who)
+                .child(name(s, look, me))
+                .child(look.group([password(look)]))
+                .child(look.group([sign_out(look)]))
+        }
+        Part::General => {
+            let update = update(s, look).map(|line| look.group([line]));
+            inside.child(look.group([theme(s, look)])).children(update)
+        }
+        Part::Privacy => inside.child(look.group([reading(s, look)])).child(part(
+            look,
+            w.safety,
+            look.group([device(s, look), backup(s, look)]),
+        )),
+        Part::Devices => inside.children(devices(s, look)),
+        Part::Calls => inside
+            .child(device_fields(s, look, &mut lists))
+            .children(permissions(s, look).map(|line| look.group([line]))),
+    };
+    let close = look
+        .icon_button(&icons::CLOSE, w.close)
+        .control_size(ControlSize::Small)
+        .on_press(Window::hide)
+        .build(k)
+        .key("sheet-close");
+    let top = row()
+        .w_full()
+        .pl(24.0)
+        .pr(12.0)
+        .pt(12.0)
+        .pb(8.0)
+        .items_center()
+        .child(look.title(title).grow(1.0).shrink().role("heading").level(3))
+        .child(close);
+    let shown = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .child(top)
+        // Another part begins at its own top.
+        .child(
+            col()
+                .key(format!("in {title}"))
+                .role("tabpanel")
+                .label(title)
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(inside.px(24.0).pt(8.0).pb(24.0)),
+        );
+    let high = (look.window.1 - 80.0).min(540.0);
+    Dialog::new("settings", w.settings)
+        .open(true)
+        .width(740.0_f32.min(look.window.0 - 48.0))
+        .height(high)
+        .header(false)
+        .body_padded(false)
+        .click_outside(true)
+        .on_close(Window::hide)
+        .child(row().w_full().h(high).clip_rounded(k.radius.lg).child(names).child(shown))
+        .build(k, over);
+    over.append(&mut lists);
+}
+
+fn picture(s: &Window, look: &Look, me: &Person) -> El {
+    col()
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .child(look.person(s, me, if look.phone { 88.0 } else { 72.0 }))
+        .child(change_picture(look))
+}
+
+fn change_picture(look: &Look) -> El {
+    let title = look.w.change_picture;
+    look.button(title)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_my_picture(title, tx))
+        .build(&look.k)
+        .key("my-picture")
+}
+
+fn name(s: &Window, look: &Look, me: &Person) -> El {
     let (k, w) = (&look.k, look.w);
     let changed = {
         let name = s.form.name.text.trim();
@@ -26,62 +213,75 @@ pub fn view(s: &Window, look: &Look, me: &Person, server: &str, width: f32, over
         .on_submit(move |s: &mut Window, _| call_me(s))
         .build(k)
         .key("my-name");
-    let title = w.change_picture;
-    let who = col()
-        .w_full()
-        .items_center()
-        .gap(4.0)
-        .child(look.person(s, me, if look.phone { 88.0 } else { 72.0 }))
-        .child(
-            look.button(title)
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.choose_my_picture(title, tx))
-                .build(k)
-                .key("my-picture"),
-        );
     // Nothing to press until there is something to save.
     let save = changed.then(|| look.primary(w.save).on_press(call_me).build(k).key("save-name"));
-    let name = look
-        .labelled(
-            w.your_name,
-            row().w_full().gap(8.0).child(name.grow(1.0).shrink().min_w(0.0)).children(save),
-        )
-        .child(look.small(&*me.id.0).truncate_middle());
+    let name = look.labelled(
+        w.your_name,
+        row().w_full().gap(8.0).child(name.grow(1.0).shrink().min_w(0.0)).children(save),
+    );
+    // Said beside the picture where there is room for it.
+    if fits_beside(look) {
+        return name;
+    }
+    name.child(look.small(&*me.id.0).truncate_middle())
+}
 
-    // A phone has its own ways to choose.
-    let devices_of_calls = (!look.touch).then(|| {
-        look.leads(&icons::MIC, w.call_devices, false, |s| s.show(Sheet::CallDevices))
-            .key("call-devices")
-    });
-    let permissions = (!s.needs.is_empty()).then(|| {
-        look.leads(&icons::SHIELD_CHECK, w.permissions, false, |s| s.show(Sheet::Welcome))
-            .key("permissions")
-    });
-    let password = look
-        .leads(&icons::LOCK, w.change_password, false, |s| s.show(Sheet::ChangePassword))
-        .key("change-password");
-    let update = s.updates_itself().then(|| {
-        look.leads(&icons::SAVE, w.check_updates, false, |s| s.update()).key("check-updates")
-    });
-    let more = [devices_of_calls, permissions, Some(password), update];
-    let leave =
-        look.leads(&icons::LEAVE, w.sign_out, true, |s| s.show(Sheet::SignOut)).key("sign-out");
+fn theme(s: &Window, look: &Look) -> El {
+    const ALL: [ColorScheme; 3] = [ColorScheme::System, ColorScheme::Light, ColorScheme::Dark];
+    let w = look.w;
+    let names = [w.theme_system, w.theme_light, w.theme_dark];
+    let choice = SegmentedControl::new(&names, ALL.iter().position(|one| *one == s.scheme))
+        .key("theme")
+        .label(w.theme)
+        .segment_key(0, "theme-system")
+        .segment_key(1, "theme-light")
+        .segment_key(2, "theme-dark")
+        .fit()
+        .on_pick(|s: &mut Window, i, _| s.choose_scheme(ALL[i]))
+        .build(&look.k);
+    look.row().flex_wrap().child(look.body(w.theme).grow(1.0).a11y_hidden()).child(choice)
+}
 
-    let safety = look.group([device(s, look), backup(s, look)]);
-    let body = col()
-        .w_full()
-        .gap(24.0)
-        .child(col().w_full().gap(12.0).child(who).child(name))
-        .child(part(look, w.safety, safety))
-        .children(devices(s, look))
-        .child(look.group(more.into_iter().flatten()))
-        .child(look.group([leave]))
-        .child(row().w_full().justify_center().child(look.small(server).truncate().shrink()));
-    look.sheet("settings", w.settings, width.min(460.0), Some(Window::hide))
-        .page()
-        .child(body)
-        .build(k, over);
+/// Whether others see what I have read, and I what they have.
+fn reading(s: &Window, look: &Look) -> El {
+    let (w, quiet) = (look.w, s.view.reads_quietly);
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(2.0)
+        .a11y_hidden()
+        .child(look.body(w.show_read).wrap())
+        .child(look.small(w.show_read_help).wrap());
+    look.row().child(words).child(
+        Switch::new(!quiet)
+            .on_toggle(move |s: &mut Window| s.ask(Ask::ReadQuietly(!quiet)))
+            .build(&look.k)
+            .label(w.show_read)
+            .key("show-read"),
+    )
+}
+
+fn permissions(s: &Window, look: &Look) -> Option<El> {
+    let shown = |s: &mut Window| s.show(Sheet::Welcome);
+    (!s.needs.is_empty()).then(|| {
+        look.leads(&icons::SHIELD_CHECK, look.w.permissions, false, shown).key("permissions")
+    })
+}
+
+fn password(look: &Look) -> El {
+    look.leads(&icons::LOCK, look.w.change_password, false, |s| s.show(Sheet::ChangePassword))
+        .key("change-password")
+}
+
+fn update(s: &Window, look: &Look) -> Option<El> {
+    s.updates_itself().then(|| {
+        look.leads(&icons::SAVE, look.w.check_updates, false, |s| s.update()).key("check-updates")
+    })
+}
+
+fn sign_out(look: &Look) -> El {
+    look.leads(&icons::LEAVE, look.w.sign_out, true, |s| s.show(Sheet::SignOut)).key("sign-out")
 }
 
 /// A group with its name above it.
@@ -142,7 +342,7 @@ fn device(s: &Window, look: &Look) -> El {
     )
 }
 
-/// Where else I am signed in. Nothing until the server has said.
+/// Where I am signed in. Nothing until the server has said.
 fn devices(s: &Window, look: &Look) -> Option<El> {
     let (k, w) = (&look.k, look.w);
     let rows = s.view.safety.devices.iter().enumerate().map(|(i, device)| {
@@ -175,7 +375,7 @@ fn devices(s: &Window, look: &Look) -> Option<El> {
                 .key(format!("remove-device-{i}")),
         )
     });
-    (rows.len() > 0).then(|| part(look, w.devices, look.group(rows).role("list")))
+    (rows.len() > 0).then(|| look.group(rows).role("list").label(w.devices))
 }
 
 fn backup(s: &Window, look: &Look) -> El {

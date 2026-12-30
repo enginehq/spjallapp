@@ -10,6 +10,7 @@ use rune_kit::{
 };
 use spjallapp_model::*;
 
+use crate::emoji::react_button;
 use crate::style::Look;
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};
 use crate::{icons, time};
@@ -29,6 +30,22 @@ pub fn view(
     (left, right): (f32, f32),
 ) -> El {
     let line = &open.lines[i];
+    let new = s.new_at.as_ref() == Some(&line.id);
+    let mark = new.then(|| divider(look, look.w.new.into(), true).key("new").pl(left + 20.0));
+    let one = one(s, look, open, i, width, (left, right), new).key("one");
+    col().w_full().children(mark.map(|mark| mark.pr(right + 20.0))).child(one)
+}
+
+fn one(
+    s: &Window,
+    look: &Look,
+    open: &OpenChat,
+    i: usize,
+    width: f32,
+    (left, right): (f32, f32),
+    new: bool,
+) -> El {
+    let line = &open.lines[i];
     let lit = s.flash.as_ref().is_some_and(|(id, _)| *id == line.id);
     let place = el().w_full().pl(left).pr(right).fill(if lit {
         look.k.c.bg_accent.alpha(0.13)
@@ -38,7 +55,6 @@ pub fn view(
     let width = width - left - right;
     place.child(match &line.what {
         What::Day(at) => divider(look, look.now.day(*at, look.w), false),
-        What::New => divider(look, look.w.new.into(), true),
         What::Event { at, text } => {
             row().w_full().px(24.0).py(6.0).justify_center().child(
                 look.small(&**text).wrap().align(rune::Align::Center).help(look.now.clock(*at)),
@@ -59,7 +75,7 @@ pub fn view(
                 Some(What::Message(o)) => o.from.id == m.from.id && o.at.abs_diff(m.at) < TOGETHER,
                 _ => false,
             };
-            let first = i == 0 || !near(open.lines.get(i - 1));
+            let first = new || i == 0 || !near(open.lines.get(i - 1));
             Shown { s, look, open, id: &line.id, m, first, width }.view()
         }
     })
@@ -142,13 +158,20 @@ impl Shown<'_> {
             .key("bubble")
             .max_w(wide)
             .on_secondary_press(move |s: &mut Window, at: PointerPress, _: &mut Tx| {
-                s.menu = Some(LineMenu { line: menu.clone(), at: (at.x, at.y) });
+                s.menu = Some(LineMenu { line: menu.clone(), at: Some((at.x, at.y)) });
             })
             .long_press_pointer_kinds([PointerKind::Touch])
             .on_long_press(move |s: &mut Window, at: PointerEvent, _: &mut Tx| {
-                s.menu = Some(LineMenu { line: held.clone(), at: (at.window_x, at.window_y) });
+                let at = Some((at.window_x, at.window_y));
+                s.menu = Some(LineMenu { line: held.clone(), at });
             })
             .child(self.body(wide));
+        let bubble = if m.mine {
+            // In the room at the side, so that the bubbles stand where the others' would.
+            el().child(bubble).children(self.tick())
+        } else {
+            bubble
+        };
         let bubble = match (look.touch, m.mine) {
             (true, _) => bubble,
             (false, true) => {
@@ -206,7 +229,14 @@ impl Shown<'_> {
     /// Reply, react and the rest, beside the bubble while the pointer is on the line.
     fn tools(&self) -> El {
         let (look, m) = (self.look, self.m);
-        let tools = row().key("tools").w(76.0).items_center().group_opacity(0.0, 1.0);
+        // There as long as something stands beside them.
+        let open = match (&self.s.menu, &self.s.emoji) {
+            (Some(menu), _) => menu.line == *self.id && menu.at.is_none(),
+            (_, Some(EmojiFor::Line(line, None))) => line == self.id,
+            _ => false,
+        };
+        let rest = if open { 1.0 } else { 0.0 };
+        let tools = row().key("tools").w(76.0).items_center().group_opacity(rest, 1.0);
         let tools = if m.mine { tools.justify_end() } else { tools };
         if !can_answer(m) {
             return tools;
@@ -219,17 +249,17 @@ impl Shown<'_> {
                 .build(&look.k)
                 .key("reply"),
             small(&icons::SMILE, look.w.react)
-                .on_press(move |s: &mut Window, tx: &mut Tx| {
-                    s.emoji = Some(EmojiFor::Line(react.clone(), pressed_at(tx)));
+                .on_press(move |s: &mut Window| {
+                    s.emoji = Some(EmojiFor::Line(react.clone(), None));
                 })
                 .build(&look.k)
-                .key("react"),
+                .key(react_button(self.id)),
             small(&icons::MORE, look.w.more)
-                .on_press(move |s: &mut Window, tx: &mut Tx| {
-                    s.menu = Some(LineMenu { line: more.clone(), at: pressed_at(tx) });
+                .on_press(move |s: &mut Window| {
+                    s.menu = Some(LineMenu { line: more.clone(), at: None });
                 })
                 .build(&look.k)
-                .key("more"),
+                .key(format!("{}-trigger", menu_name(self.id))),
         ];
         tools.children(buttons)
     }
@@ -588,19 +618,51 @@ impl Shown<'_> {
         }
     }
 
+    /// Whether it has been sent and read.
+    fn tick(&self) -> Option<El> {
+        if self.m.sent != Sent::Yes || matches!(self.m.body, Body::Deleted) {
+            return None;
+        }
+        let (look, c) = (self.look, &self.look.k.c);
+        let (icon, words, color) = match read(self.open, self.m) {
+            Read::All => (&icons::CHECKS, look.w.read, c.text_accent),
+            _ => (&icons::CHECK, look.w.sent, c.icon_muted),
+        };
+        Some(
+            el().key("tick")
+                .role("img")
+                .label(words)
+                .help(sent_and_read(self.s, look, self.m).join("\n"))
+                .pin(None, None, Some(-15.0), Some(1.0))
+                .child(look.icon(icon, 14.0, color)),
+        )
+    }
+
     fn seen(&self) -> Option<El> {
         let who = &self.m.seen;
         if who.is_empty() {
             return None;
         }
-        let names: Vec<_> = who.iter().map(|p| p.name.clone()).collect();
-        let words = self.look.w.seen(&names);
+        // There is only one it can be, and what they wrote since says it already.
+        if self.open.kind == Kind::Private {
+            let last = self.open.lines.iter().rev().find_map(|row| match &row.what {
+                What::Message(m) => Some((&row.id, m.mine)),
+                _ => None,
+            });
+            let at = who[0].at.filter(|_| last == Some((self.id, true)))?;
+            let words = format!("{} {}", self.look.w.read, self.look.now.at(at, self.look.w));
+            return Some(row().key("seen").role("note").px(2.0).child(self.look.small(words)));
+        }
+        let words = who.iter().map(|reader| match reader.at {
+            Some(at) => format!("{} {}", reader.who.name, self.look.now.at(at, self.look.w)),
+            None => reader.who.name.to_string(),
+        });
+        let words =
+            format!("{}\n{}", self.look.w.read_so_far, words.collect::<Vec<_>>().join("\n"));
         // Beside each other, over each other's edges.
-        let faces = who
-            .iter()
-            .take(6)
-            .enumerate()
-            .map(|(i, p)| self.look.person(self.s, p, 16.0).ml(if i > 0 { -4.0 } else { 0.0 }));
+        let faces = who.iter().take(6).enumerate().map(|(i, p)| {
+            self.look.person(self.s, &p.who, 16.0).ml(if i > 0 { -4.0 } else { 0.0 })
+        });
         let more = who.len().saturating_sub(6);
         let more = (more > 0).then(|| self.look.small(format!("+{more}")).ml(4.0));
         Some(
@@ -618,8 +680,43 @@ impl Shown<'_> {
     }
 }
 
-fn pressed_at(tx: &Tx) -> (f32, f32) {
-    tx.press_point().map_or((0.0, 0.0), |at| (at.x, at.y))
+/// The menu of a message. It opens at the button that is called this and "-trigger".
+fn menu_name(line: &LineId) -> String {
+    format!("more-{line}")
+}
+
+/// By how many of the others.
+#[derive(PartialEq)]
+enum Read {
+    Nobody,
+    Some,
+    All,
+}
+
+fn read(open: &OpenChat, m: &Message) -> Read {
+    let mut others = open.members.iter().filter(|who| !who.invited && who.person.id != m.from.id);
+    match m.read.len() {
+        0 => Read::Nobody,
+        _ if others.all(|who| m.read.iter().any(|p| p.id == who.person.id)) => Read::All,
+        _ => Read::Some,
+    }
+}
+
+/// When it was sent, and who has read it.
+fn sent_and_read(s: &Window, look: &Look, m: &Message) -> Vec<String> {
+    let w = look.w;
+    let mut words = vec![format!("{} {}", w.sent, look.now.at(m.at, w))];
+    let Some(open) = s.open().filter(|_| !m.read.is_empty()) else { return words };
+    let names: Vec<_> = m.read.iter().map(|who| who.name.clone()).collect();
+    // When they came further than this, it is not known when they were here.
+    let at = m.seen.iter().find_map(|reader| reader.at).filter(|_| open.kind == Kind::Private);
+    words.push(match (open.kind, at) {
+        (Kind::Private, Some(at)) => format!("{} {}", w.read, look.now.at(at, w)),
+        (Kind::Private, None) => w.read.into(),
+        (Kind::Group, _) if read(open, m) == Read::All => w.read_by_all.into(),
+        (Kind::Group, _) => w.read_by(&names),
+    });
+    words
 }
 
 /// Something that can be answered: it is there, and it is on the server.
@@ -666,12 +763,19 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
     let Some(m) = s.message(line) else { return };
     let w = look.w;
     let item = |label: &str, icon| MenuItem::new(label).icon(icon);
-    let mut menu = Menu::new("line-menu")
+    let mut menu = Menu::new(menu_name(line))
         .label(w.more)
         .open(true)
-        .at(at.0, at.1)
         .min_width(190.0)
         .on_close(|s: &mut Window| s.menu = None);
+    if let Some((x, y)) = *at {
+        menu = menu.at(x, y);
+    }
+    if m.mine && m.sent == Sent::Yes {
+        for words in sent_and_read(s, look, m) {
+            menu = menu.group_label(words);
+        }
+    }
     if can_answer(m) {
         let (reply, react, at) = (line.clone(), line.clone(), *at);
         menu = menu

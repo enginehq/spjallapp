@@ -25,7 +25,7 @@ Sparkle in it and does not update itself.
        scripts/publish-mac.sh "What changed" --dry-run
        scripts/publish-mac.sh "What changed"
 
-Installed apps look once a day, or when somebody chooses "Check for updates" in the settings, and ask
+Installed apps look once a day, or when somebody chooses "Check for Updates…" in the menu, and ask
 before they change anything. Publishing refuses a build that is not notarized, is older than what is
 out, or was not made of what `main` holds.
 

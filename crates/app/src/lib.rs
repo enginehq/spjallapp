@@ -17,6 +17,7 @@ mod ringing;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod secrets;
 mod tell;
+mod theme;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
 #[cfg(target_os = "macos")]
@@ -138,6 +139,8 @@ fn run(mut args: Args) -> Result<()> {
     let _alone = alone(&home)?;
     let choice = home.join("devices");
     let welcome = home.join("welcome");
+    let theme = theme::Chosen::new(home.join("theme"));
+    let scheme = theme.first;
 
     #[cfg(target_os = "ios")]
     let name = args.account.clone();
@@ -231,6 +234,7 @@ fn run(mut args: Args) -> Result<()> {
     let others = Arc::new(Mutex::new(Vec::<rune::WindowHandle>::new()));
     // It is there before what answers it, which needs the window.
     let allowed = Arc::new(OnceLock::<Allowed>::new());
+    let shown = Arc::new(OnceLock::<AppHandle<Window>>::new());
     let window = Window::new({
         let (chat, meet) = (chat.clone(), meet.clone());
         let by_link = by_link.clone();
@@ -264,6 +268,13 @@ fn run(mut args: Args) -> Result<()> {
         move |windows| *others.lock().unwrap() = windows
     })
     .reads_link(links::server)
+    .on_scheme(scheme, {
+        let handle = shown.clone();
+        move |scheme| {
+            theme.keep(scheme);
+            look(handle.get(), scheme);
+        }
+    })
     .on_look({
         let (read, changed) = (read.clone(), changed.clone());
         move |chat| {
@@ -318,6 +329,8 @@ fn run(mut args: Args) -> Result<()> {
             // draws none. What comes meanwhile would count as seen.
             window.became_active(on);
             iphone::cover(!on && window.shows_secret());
+            // There may not have been a window before.
+            iphone::look(window.scheme());
             if let Some((focused, changed)) = TELLS.get() {
                 focused.store(on, Ordering::Relaxed);
                 changed.notify_one();
@@ -334,7 +347,10 @@ fn run(mut args: Args) -> Result<()> {
     }
     // It goes on without its window, or nobody could call. The Dock brings it back.
     #[cfg(target_os = "macos")]
-    let app = app.standard_menus().keep_running().on_ready(|_| updates::start());
+    let app = {
+        let app = app.standard_menus().keep_running().on_ready(|_| updates::start());
+        menu(app)
+    };
     #[cfg(any(windows, target_os = "linux"))]
     let tray = tray::show(app.handle());
     #[cfg(any(windows, target_os = "linux"))]
@@ -347,6 +363,8 @@ fn run(mut args: Args) -> Result<()> {
     };
 
     let handle = app.handle();
+    let _ = shown.set(handle.clone());
+    look(Some(&handle), scheme);
     // Tests use nothing of the system's, so there is nothing to ask about.
     if !args.made_up {
         let handle = handle.clone();
@@ -428,6 +446,35 @@ fn run(mut args: Args) -> Result<()> {
     #[cfg(not(target_os = "android"))]
     bye(Duration::from_secs(12));
     Ok(())
+}
+
+/// Has everything of the app be light, dark or as the system is.
+fn look(app: Option<&AppHandle<Window>>, scheme: rune::ColorScheme) {
+    #[cfg(target_os = "ios")]
+    let _ = (app, iphone::look(scheme));
+    #[cfg(not(target_os = "ios"))]
+    if let Some(app) = app {
+        app.set_color_scheme(scheme);
+    }
+}
+
+/// What people look for in the menu that has the app's name.
+#[cfg(target_os = "macos")]
+fn menu(app: rune::App<Window>) -> rune::App<Window> {
+    use rune::MenuItem;
+    let app = if updates::here() {
+        let look = MenuItem::new(words::updates(), |window: &mut Window, _| window.update());
+        app.menu_item(look.id("updates")).menu_item(MenuItem::separator())
+    } else {
+        app
+    };
+    let handle = app.handle();
+    let settings = MenuItem::with_action(words::settings(), move |window: &mut Window, _| {
+        window.open_settings();
+        // The app goes on without its window.
+        handle.open();
+    });
+    app.menu_item(settings.id("settings").key_equivalent("cmd+,".parse().expect("a shortcut")))
 }
 
 /// A window that only says why there is no other.

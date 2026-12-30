@@ -6,7 +6,7 @@ use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
 use crate::words;
-use crate::{Desk, files::Files, list, peek, people, safety, search, woken};
+use crate::{Desk, files::Files, list, peek, people, reading, safety, search, woken};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -25,7 +25,7 @@ use matrix_sdk_ui::sync_service::{State, SyncService};
 use spjallapp_model::{Ask, Backup, ChatId, Line, NewAccount, Person, Stage, Unsent};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Handle;
@@ -63,6 +63,8 @@ pub struct House {
     pub unsent: Kept,
     /// In which chats something is on its way to the line of what is to be sent, and how much.
     coming: std::sync::Mutex<HashMap<ChatId, usize>>,
+    /// Nobody is told what I read, see `reading.rs`.
+    pub quiet: AtomicBool,
     /// Which chats I am leaving: nothing is written there any more.
     pub leaving: std::sync::Mutex<HashSet<ChatId>>,
     /// The most bytes that the server takes in one file, once it has said so.
@@ -457,6 +459,7 @@ impl House {
             key: key.clone(),
             unsent: Kept::default(),
             coming: std::sync::Mutex::default(),
+            quiet: AtomicBool::default(),
             leaving: std::sync::Mutex::default(),
             largest: OnceLock::new(),
             folder,
@@ -482,6 +485,7 @@ impl House {
         house.run(list::watch(house.clone()));
         house.run(people::get_to_know(house.clone()));
         safety::watch(&house).await;
+        reading::watch(&house).await;
         house.sync.start().await;
         house.run(search::look_back(house.clone()));
         *desk.house.lock().unwrap() = Arc::downgrade(&house);
@@ -774,6 +778,7 @@ impl House {
         match ask {
             Ask::Older => here?.older().await,
             Ask::Seen(line) => here?.seen(&line).await,
+            Ask::ReadQuietly(quiet) => self.read_quietly(quiet).await,
             Ask::Typing(typing) => here?.typing(typing).await,
             Ask::React { line, key } => here?.react(&line, &key).await,
             Ask::Delete(line) => here?.delete(&line).await,

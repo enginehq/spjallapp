@@ -76,30 +76,66 @@ pub fn cover(on: bool) {
     // SAFETY: called where Rune calls the app, which is the main thread, with the methods as UIKit's
     // headers have them.
     unsafe {
-        let (Some(app), Some(view), Some(color)) =
-            (AnyClass::get(c"UIApplication"), AnyClass::get(c"UIView"), AnyClass::get(c"UIColor"))
+        let (Some(view), Some(color)) = (AnyClass::get(c"UIView"), AnyClass::get(c"UIColor"))
         else {
             return;
         };
-        let app: Retained<AnyObject> = msg_send![app, sharedApplication];
-        let scenes: Retained<NSSet<AnyObject>> = msg_send![&*app, connectedScenes];
-        for scene in scenes.iter() {
-            let windows: Retained<NSArray<AnyObject>> = msg_send![&*scene, windows];
-            for window in windows.iter() {
-                let old: Option<Retained<AnyObject>> = msg_send![&*window, viewWithTag: TAG];
-                if let Some(old) = old {
-                    let () = msg_send![&*old, removeFromSuperview];
-                }
-                if on {
-                    let all: CGRect = msg_send![&*window, bounds];
-                    let new: Retained<AnyObject> = msg_send![view, new];
-                    let color: Retained<AnyObject> = msg_send![color, systemBackgroundColor];
-                    let () = msg_send![&*new, setFrame: all];
-                    let () = msg_send![&*new, setBackgroundColor: &*color];
-                    let () = msg_send![&*new, setTag: TAG];
-                    let () = msg_send![&*window, addSubview: &*new];
-                }
+        for window in windows() {
+            let old: Option<Retained<AnyObject>> = msg_send![&*window, viewWithTag: TAG];
+            if let Some(old) = old {
+                let () = msg_send![&*old, removeFromSuperview];
+            }
+            if on {
+                let all: CGRect = msg_send![&*window, bounds];
+                let new: Retained<AnyObject> = msg_send![view, new];
+                let color: Retained<AnyObject> = msg_send![color, systemBackgroundColor];
+                let () = msg_send![&*new, setFrame: all];
+                let () = msg_send![&*new, setBackgroundColor: &*color];
+                let () = msg_send![&*new, setTag: TAG];
+                let () = msg_send![&*window, addSubview: &*new];
             }
         }
     }
+}
+
+/// Light, dark or as the system is. Rune sees it as what the system says, and so do the clock above
+/// the app and the keyboard.
+pub fn look(scheme: rune::ColorScheme) {
+    // `UIUserInterfaceStyle`.
+    let style: isize = match scheme {
+        rune::ColorScheme::System => 0,
+        rune::ColorScheme::Light => 1,
+        rune::ColorScheme::Dark => 2,
+    };
+    // SAFETY: as in `cover`.
+    unsafe {
+        for window in windows() {
+            let now: isize = msg_send![&*window, overrideUserInterfaceStyle];
+            if now != style {
+                let () = msg_send![&*window, setOverrideUserInterfaceStyle: style];
+            }
+        }
+    }
+}
+
+/// The app's own.
+///
+/// # Safety
+///
+/// Only on the main thread.
+unsafe fn windows() -> Vec<Retained<AnyObject>> {
+    let Some(app) = AnyClass::get(c"UIApplication") else { return Vec::new() };
+    let mut all = Vec::new();
+    // SAFETY: documented methods with the types they are documented with.
+    unsafe {
+        // Nothing before the app runs.
+        let app: Option<Retained<AnyObject>> = msg_send![app, sharedApplication];
+        let Some(app) = app else { return all };
+        let scenes: Retained<NSSet<AnyObject>> = msg_send![&*app, connectedScenes];
+        for scene in scenes.iter() {
+            let windows: Retained<NSArray<AnyObject>> = msg_send![&*scene, windows];
+            all.extend(windows.iter());
+        }
+    }
+    all
 }
