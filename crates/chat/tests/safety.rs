@@ -776,10 +776,60 @@ async fn everything_is_lost_and_bjorn_starts_over() {
         .await;
     // It goes by itself after that.
     bjorn.hears("Is it you?").await;
+    // And what he said before that can be read.
+    anna.hears("I have lost everything").await;
     bjorn.say("Yes");
     bjorn.message("Yes", |message| message.sent == Sent::Yes).await;
     let (_, yes) = anna.hears("Yes").await;
     assert_eq!(yes.doubt, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_came_before_a_change_was_accepted_can_be_read_after_it() {
+    accepted_late(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_chat_shows_what_came_before_a_change_was_accepted() {
+    accepted_late(false).await;
+}
+
+async fn accepted_late(open: bool) {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn, id) = a_chat(&servers).await;
+    let who = bjorn.id();
+    anna.chat.ask(Ask::CheckPerson(who.clone()));
+    same_pictures(&anna, &bjorn).await;
+    drop(bjorn);
+    let bjorn = Device::sign_in("bjorn", &servers).await;
+    state(&bjorn, spjallapp_model::Device::Unconfirmed).await;
+    bjorn.chat.ask(Ask::StartOver { password: PASSWORD.into() });
+    state(&bjorn, spjallapp_model::Device::Trusted).await;
+    opened(&bjorn, &id).await;
+    // No chat is open when the app has just started.
+    let anna = if open { anna } else { anna.restart().await };
+    bjorn.say("It is me");
+    bjorn.hears("It is me").await;
+    if open {
+        anna.until("a locked message", |view| {
+            together::find(view, |message| matches!(message.body, Body::Locked(_)))
+        })
+        .await;
+    }
+    // Longer than it is tried again by itself: people do not answer at once.
+    tokio::time::sleep(Duration::from_secs(22)).await;
+    anna.chat.ask(Ask::AcceptChange(who));
+    let read = async {
+        anna.until("the message in the list", |view| {
+            let chat = view.chats.iter().find(|chat| chat.id == id)?;
+            (&*chat.last.as_ref()?.text == "It is me").then_some(())
+        })
+        .await;
+        if open {
+            anna.hears("It is me").await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read).await.expect("the message soon after that");
 }
 
 #[tokio::test(flavor = "multi_thread")]

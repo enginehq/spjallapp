@@ -6,7 +6,7 @@ use crate::words;
 use anyhow::{Context, Result, ensure};
 use futures_util::stream::{FuturesUnordered, select};
 use futures_util::{StreamExt, pin_mut};
-use matrix_sdk::SqliteStoreConfig;
+use matrix_sdk::deserialized_responses::TimelineEventKind;
 use matrix_sdk::encryption::VerificationState;
 use matrix_sdk::encryption::backups::BackupState;
 use matrix_sdk::encryption::identities::UserIdentity;
@@ -16,22 +16,26 @@ use matrix_sdk::encryption::verification::{
     CancelInfo, SasState, SasVerification, Verification, VerificationRequest,
     VerificationRequestState,
 };
+use matrix_sdk::event_cache::DecryptionRetryRequest;
 use matrix_sdk::ruma::api::client::backup::get_latest_backup_info;
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::key::verification::VerificationMethod;
 use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
+use matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent;
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId, UserId};
 use matrix_sdk::send_queue::LocalEchoContent;
+use matrix_sdk::{Room, SqliteStoreConfig};
 use matrix_sdk_base::crypto::secret_storage::SecretStorageKey;
 use matrix_sdk_base::crypto::store::CryptoStore;
 use matrix_sdk_base::store::QueueWedgeError;
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use serde::{Deserialize, Serialize};
 use spjallapp_model::{Backup, CheckStep, Checking, Device, Person, PersonId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::task::JoinSet;
 
 /// The comparing of pictures that is going on.
 #[derive(Default)]
@@ -83,6 +87,7 @@ const HOW: [VerificationMethod; 1] = [VerificationMethod::SasV1];
 pub async fn watch(house: &Arc<House>) {
     house.run(watch_device(house.clone()));
     house.run(watch_backup(house.clone()));
+    house.run(watch_locked(house.clone()));
     house.run(fetch_keys(house.clone()));
     if !matches!(house.get::<NewKey>(NEW_KEY).await, Ok(None)) {
         let alone = house.making_key.clone().lock_owned().await;
@@ -105,6 +110,38 @@ pub async fn watch(house: &Arc<House>) {
             });
         }
     });
+}
+
+/// Locked messages in chats that are not open. The open one looks after its own, see `open.rs`.
+async fn watch_locked(house: Arc<House>) {
+    let (tell, mut came) = tokio::sync::mpsc::unbounded_channel();
+    // What could be decrypted is not of this kind any more.
+    house.client.add_event_handler(async move |_: OriginalSyncRoomEncryptedEvent, room: Room| {
+        let _ = tell.send(room.room_id().to_owned());
+    });
+    // It may have been closed right after somebody was accepted.
+    for room in house.client.joined_rooms() {
+        house.unlock(&room).await;
+    }
+    let mut trying = JoinSet::new();
+    let mut chats = HashMap::new();
+    while let Some(chat) = came.recv().await {
+        let Some(room) = house.client.get_room(&chat) else { continue };
+        while trying.try_join_next().is_some() {}
+        let home = house.clone();
+        let tries = trying.spawn(async move {
+            for wait in [1, 4, 15, 60] {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                if !home.unlock(&room).await {
+                    return;
+                }
+            }
+        });
+        // From the beginning for the newest, which takes the others along.
+        if let Some(before) = chats.insert(chat, tries) {
+            before.abort();
+        }
+    }
 }
 
 async fn watch_device(house: Arc<House>) {
@@ -267,6 +304,49 @@ impl House {
             return false;
         };
         matches!(self.client.encryption().get_user_identity(me).await, Ok(Some(_)))
+    }
+
+    async fn unlock_from(&self, who: &UserId) {
+        for room in self.client.joined_rooms() {
+            if matches!(room.get_member_no_sync(who).await, Ok(Some(_))) {
+                self.unlock(&room).await;
+            }
+        }
+    }
+
+    /// Tries the locked ones of the newest messages again, whether the chat is open or not. What the
+    /// list says of a chat depends on them. Tells whether there are any.
+    async fn unlock(&self, room: &Room) -> bool {
+        let Some(cache) = self.client.event_cache() else {
+            return false;
+        };
+        let events = match cache.room(room.room_id()).await {
+            Ok((newest, _guards)) => newest.events().await,
+            Err(error) => Err(error),
+        };
+        let events = match events {
+            Ok(events) => events,
+            Err(error) => {
+                log::warn!("locked messages: {error}");
+                return false;
+            }
+        };
+        let sessions: BTreeSet<_> = events
+            .into_iter()
+            .filter_map(|event| match event.kind {
+                TimelineEventKind::UnableToDecrypt { utd_info, .. } => utd_info.session_id,
+                _ => None,
+            })
+            .collect();
+        if sessions.is_empty() {
+            return false;
+        }
+        cache.request_decryption(DecryptionRetryRequest {
+            room_id: room.room_id().to_owned(),
+            utd_session_ids: sessions,
+            refresh_info_session_ids: BTreeSet::new(),
+        });
+        true
     }
 
     /// Messages that could not go because it was not certain who somebody is, or who I am. The ones
@@ -542,6 +622,8 @@ impl House {
         identity.pin().await?;
         self.send_held_back().await;
         self.client.send_queue().set_enabled(true).await;
+        // And what they said in the meantime can be read.
+        self.unlock_from(identity.user_id()).await;
         Ok(())
     }
 
@@ -677,6 +759,7 @@ impl House {
                     let over = over(request);
                     let _ = tokio::time::timeout(Duration::from_secs(5), over).await;
                     self.step(requests, CheckStep::Done);
+                    self.unlock_from(request.other_user_id()).await;
                     return Ok(());
                 }
                 SasState::Cancelled(why) => {
