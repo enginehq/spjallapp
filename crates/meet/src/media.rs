@@ -4,7 +4,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use anyhow::Result;
-use livekit::webrtc::audio_source::RtcAudioSource;
+use spjallapp_call::webrtc::audio_source::RtcAudioSource;
 use spjallapp_call::{Ended, VideoFeed, VideoKind, Wanted};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -90,8 +90,8 @@ pub(crate) mod phones {
     use super::*;
     use crate::devices::{Device, record};
     use anyhow::{Context, anyhow};
-    use livekit::prelude::PlatformAudio;
     use spjallapp_call::phone;
+    use spjallapp_call::sound::Audio;
     use std::sync::{Mutex, Weak};
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -131,7 +131,7 @@ pub(crate) mod phones {
     pub(crate) struct Playing {
         /// WebRTC plays and records with it. Without it, it does neither, and the call goes on. The
         /// sound ends before the call does, so it comes first.
-        audio: Option<PlatformAudio>,
+        audio: Option<Audio>,
         /// Somebody is to hear us.
         listening: bool,
         /// It was said that there is no sound.
@@ -154,7 +154,7 @@ pub(crate) mod phones {
                 )));
             }
             if self.audio.is_none() {
-                let audio = PlatformAudio::new().context("the sound does not start");
+                let audio = Audio::new().context("the sound does not start");
                 let audio = audio.map_err(Broken::Speaker)?;
                 // By itself it may record as soon as it is there.
                 let recording = record(&audio, self.listening);

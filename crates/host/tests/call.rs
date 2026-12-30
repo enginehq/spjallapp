@@ -3,19 +3,19 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use livekit::options::TrackPublishOptions;
-use livekit::prelude::*;
-use livekit::webrtc::prelude::*;
-use livekit::webrtc::video_source::native::NativeVideoSource;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rcgen::{CertificateParams, KeyPair};
+use spjallapp_call::webrtc::stats::RtcStats;
+use spjallapp_call::webrtc::video_codec::VideoCodec;
+use spjallapp_call::webrtc::video_frame::I420Buffer;
+use spjallapp_call::webrtc::video_stream::native::NativeVideoStream;
+use spjallapp_call::{Call, Keys, Profile, Seat, Track, VideoFeed, VideoKind, now_us};
 use spjallapp_host::{Authority, Host, Settings};
 
 const SECRET: &str = "a secret that is long enough for this";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_gets_through() {
-    // LiveKit's client brings another one, and then neither is chosen by itself.
+    // There are two in here, and then neither is chosen by itself.
     rustls::crypto::aws_lc_rs::default_provider().install_default().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let state = folder.path().join("state");
@@ -30,7 +30,7 @@ async fn a_call_gets_through() {
         .unwrap();
     let trusted = folder.path().join("trusted.pem");
     std::fs::write(&trusted, &certificate).unwrap();
-    // LiveKit reads it when it first connects, and this is the only test in this program.
+    // It is read when a call is joined, and this is the only test in this program.
     unsafe { std::env::set_var("SSL_CERT_FILE", &trusted) };
     let page = folder.path().join("page");
     std::fs::create_dir_all(&page).unwrap();
@@ -83,53 +83,50 @@ async fn a_call_gets_through() {
 async fn call(port: u16, kind: &str) {
     let room = made_room(port).await;
     let url = format!("wss://localhost:{port}/calls");
-    let token = |who: &str| spjallapp_relay::permission("key", SECRET, &room, who).unwrap();
-    let (anna, _events) =
-        Room::connect(&url, &token("anna"), RoomOptions::default()).await.expect("anna");
-    let (bjorn, mut events) =
-        Room::connect(&url, &token("bjorn"), RoomOptions::default()).await.expect("bjorn");
-    let source = NativeVideoSource::new(VideoResolution { width: 320, height: 240 }, false);
-    let track =
-        LocalVideoTrack::create_video_track("picture", RtcVideoSource::Native(source.clone()));
+    let sit = async |who: &str| {
+        let token = spjallapp_relay::permission("key", SECRET, &room, who).unwrap();
+        let keys = Keys::new();
+        keys.set("anna", 0, b"a key that is long enough for it".to_vec());
+        let sat = Call::sit(Seat { url: url.clone(), token, keys }).await;
+        sat.unwrap_or_else(|error| panic!("{who}: {error:#}"))
+    };
+    let ((anna, _), (bjorn, mut scenes)) = tokio::join!(sit("anna"), sit("bjorn"));
+    bjorn.let_in(["anna".to_owned()].into());
+    let feed = VideoFeed::new(320, 240, VideoKind::Camera);
+    anna.sends(vec![Track::video(&feed, VideoKind::Camera, Profile::Tuned(VideoCodec::VP8))]);
     let sending = tokio::spawn(async move {
         for i in 0u32.. {
             let mut buffer = I420Buffer::new(320, 240);
             buffer.data_mut().0.fill(i as u8);
-            source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+            feed.push(buffer, now_us());
             tokio::time::sleep(Duration::from_millis(33)).await;
         }
     });
-    anna.local_participant()
-        .publish_track(LocalTrack::Video(track), TrackPublishOptions::default())
-        .await
-        .unwrap();
     let seen = async {
-        loop {
-            if let RoomEvent::TrackSubscribed { track: RemoteTrack::Video(track), .. } =
-                events.recv().await.expect("bjorn is still in the call")
-            {
-                let mut pictures = NativeVideoStream::new(track.rtc_track());
-                for _ in 0..30 {
-                    futures_util::StreamExt::next(&mut pictures).await.expect("another picture");
-                }
-                return track;
-            }
+        let is_there = |scene: &spjallapp_call::Scene| {
+            scene.members.first().is_some_and(|anna| anna.camera.is_some())
+        };
+        let scene = scenes.wait_for(is_there).await.expect("bjorn is still in the call");
+        let video = scene.members[0].camera.clone().unwrap();
+        drop(scene);
+        let mut pictures = NativeVideoStream::new(video.track.clone());
+        for _ in 0..30 {
+            futures_util::StreamExt::next(&mut pictures).await.expect("another picture");
         }
+        video
     };
-    let track = tokio::time::timeout(Duration::from_secs(20), seen)
+    let video = tokio::time::timeout(Duration::from_secs(20), seen)
         .await
         .unwrap_or_else(|_| panic!("nothing is seen over {kind}"));
-    let stats = track.get_stats().await.unwrap();
+    let stats = video.receiver.get_stats().await.unwrap();
     let line = stats.iter().find_map(|one| match one {
-        livekit::webrtc::stats::RtcStats::RemoteCandidate(one) => {
-            Some(one.remote_candidate.protocol.clone())
-        }
+        RtcStats::RemoteCandidate(one) => Some(one.remote_candidate.protocol.clone()),
         _ => None,
     });
     assert_eq!(line.as_deref(), Some(kind));
     sending.abort();
-    anna.close().await.unwrap();
-    bjorn.close().await.unwrap();
+    anna.leave().await;
+    bjorn.leave().await;
 }
 
 /// Only somebody who may do so makes rooms, which is what the chat server does.

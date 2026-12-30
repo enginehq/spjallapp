@@ -15,8 +15,6 @@ pub struct Section {
     /// The client sends in it.
     pub sends: bool,
     pub receives: bool,
-    /// What the client calls that which it sends.
-    pub track: Option<String>,
     /// The numbers and the names of the streams that it sends it as.
     pub ssrcs: Vec<u32>,
     pub rids: Vec<String>,
@@ -42,7 +40,6 @@ pub fn sections(offer: &str) -> Result<Vec<Section>> {
                     audio,
                     sends: true,
                     receives: true,
-                    track: None,
                     ssrcs: Vec::new(),
                     rids: Vec::new(),
                 });
@@ -57,8 +54,6 @@ pub fn sections(offer: &str) -> Result<Vec<Section>> {
             _ => {
                 if let Some(mid) = line.strip_prefix("a=mid:") {
                     section.mid = mid.into();
-                } else if let Some(msid) = line.strip_prefix("a=msid:") {
-                    section.track = msid.split_whitespace().nth(1).map(str::to_owned);
                 } else if let Some(ssrc) = line.strip_prefix("a=ssrc:") {
                     let ssrc = ssrc.split(' ').next().and_then(|ssrc| ssrc.parse().ok());
                     section.ssrcs.extend(ssrc.filter(|ssrc| !section.ssrcs.contains(ssrc)));
@@ -100,21 +95,15 @@ pub fn readable(offer: &str) -> String {
     all
 }
 
-/// What is sent to the client in one section, or nothing yet.
+/// What is in a section that the client receives in.
 pub struct Filled {
     pub mid: String,
-    pub with: Option<Named>,
+    /// What comes in one group is played in step, like a voice and a face. Nothing comes without.
+    pub group: Option<String>,
 }
 
-pub struct Named {
-    pub who: String,
-    /// What they send together, like a voice and a camera, has one name, and is played in step.
-    pub group: String,
-    pub track: String,
-}
-
-/// The answer with those names in it, which tell the client what it gets where. A section that is
-/// only kept for later says that nothing comes.
+/// The answer with those groups in it. A section that is only kept for later says that nothing
+/// comes.
 pub fn fill(answer: &str, filled: &[Filled]) -> String {
     let (head, sections) = split(answer);
     let mut out = String::with_capacity(answer.len() + 256);
@@ -123,29 +112,22 @@ pub fn fill(answer: &str, filled: &[Filled]) -> String {
         out += "\r\n";
     }
     for section in sections {
-        let mid = section.iter().find_map(|line| line.strip_prefix("a=mid:"));
-        let ours = filled.iter().find(|one| Some(one.mid.as_str()) == mid);
+        let mid = section.iter().find_map(|line| line.strip_prefix("a=mid:")).unwrap_or_default();
+        let ours = filled.iter().find(|one| one.mid == mid);
         for line in section {
-            let Some(ours) = ours else {
-                out += line;
-                out += "\r\n";
-                continue;
-            };
             let names = line.starts_with("a=msid:") || line.contains(" msid:");
-            match &ours.with {
-                None if names || line.starts_with("a=ssrc") => continue,
-                None if line == "a=sendonly" || line == "a=sendrecv" => out += "a=inactive",
-                Some(Named { who, group, track }) if names => {
+            match ours.map(|ours| &ours.group) {
+                Some(None) if names || line.starts_with("a=ssrc") => continue,
+                Some(None) if line == "a=sendonly" || line == "a=sendrecv" => out += "a=inactive",
+                Some(Some(group)) if names => {
                     let start = line.find("msid:").expect("it has one") + "msid:".len();
                     out += &line[..start];
-                    out += &format!("{who}|{group} {track}");
+                    out += &format!("{group} {mid}");
                 }
-                Some(Named { who, .. })
-                    if line.starts_with("a=ssrc:") && line.contains(" cname:") =>
-                {
+                Some(Some(group)) if line.starts_with("a=ssrc:") && line.contains(" cname:") => {
                     let start = line.find(" cname:").expect("it has one") + " cname:".len();
                     out += &line[..start];
-                    out += who;
+                    out += group;
                 }
                 _ => out += line,
             }
@@ -181,19 +163,18 @@ mod tests {
 
     #[test]
     fn sections_say_who_sends() {
-        let section = |mid: &str, audio, sends, receives, track: Option<&str>| Section {
+        let section = |mid: &str, audio, sends, receives| Section {
             mid: mid.into(),
             audio,
             sends,
             receives,
-            track: track.map(str::to_owned),
             ssrcs: Vec::new(),
             rids: Vec::new(),
         };
         let mut all = [
-            section("1", true, false, true, None),
-            section("2", false, true, false, Some("mine")),
-            section("3", false, false, false, None),
+            section("1", true, false, true),
+            section("2", false, true, false),
+            section("3", false, false, false),
         ];
         all[1].ssrcs = vec![7, 8, 9];
         assert_eq!(sections(OFFER).unwrap(), all);
@@ -224,25 +205,24 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_names_what_is_in_it() {
+    fn an_answer_says_what_is_in_it() {
         let answer = "v=0\r\na=msid-semantic: WMS x\r\n\
             m=audio 9 X 111\r\na=mid:1\r\na=sendonly\r\na=msid:x y\r\n\
             a=ssrc-group:FID 1 2\r\na=ssrc:1 cname:x\r\na=ssrc:1 msid:x y\r\n\
             m=video 9 X 96\r\na=mid:2\r\na=recvonly\r\n\
             m=video 9 X 96\r\na=mid:3\r\na=sendonly\r\na=msid:x z\r\na=ssrc:3 cname:x\r\n";
-        let named = Named { who: "PA_a".into(), group: "camera".into(), track: "TR_b".into() };
         let filled = fill(
             answer,
             &[
-                Filled { mid: "1".into(), with: Some(named) },
-                Filled { mid: "3".into(), with: None },
+                Filled { mid: "1".into(), group: Some("a".into()) },
+                Filled { mid: "3".into(), group: None },
             ],
         );
         assert_eq!(
             filled,
             "v=0\r\na=msid-semantic: WMS *\r\n\
-            m=audio 9 X 111\r\na=mid:1\r\na=sendonly\r\na=msid:PA_a|camera TR_b\r\n\
-            a=ssrc-group:FID 1 2\r\na=ssrc:1 cname:PA_a\r\na=ssrc:1 msid:PA_a|camera TR_b\r\n\
+            m=audio 9 X 111\r\na=mid:1\r\na=sendonly\r\na=msid:a 1\r\n\
+            a=ssrc-group:FID 1 2\r\na=ssrc:1 cname:a\r\na=ssrc:1 msid:a 1\r\n\
             m=video 9 X 96\r\na=mid:2\r\na=recvonly\r\n\
             m=video 9 X 96\r\na=mid:3\r\na=inactive\r\n"
         );

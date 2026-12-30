@@ -11,7 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use jni::objects::{GlobalRef, JByteBuffer, JClass, JObject, JObjectArray, JString};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, JavaVM};
-use livekit::webrtc::video_frame::I420Buffer;
+use libwebrtc::video_frame::I420Buffer;
 
 use crate::publish::{VideoFeed, VideoKind};
 use crate::{Ended, Ending, May, Use, Wanted};
@@ -36,7 +36,7 @@ pub unsafe fn begin(vm: *mut c_void, context: *mut c_void) -> Result<()> {
     // SAFETY: as this function asks.
     let (vm, context) =
         unsafe { (JavaVM::from_raw(vm.cast())?, JObject::from_raw(context.cast())) };
-    if !livekit::webrtc::android::initialize_android_context(&vm, &context) {
+    if !libwebrtc::android::initialize_android_context(&vm, &context) {
         bail!("WebRTC did not start");
     }
     let mut env = vm.attach_current_thread_permanently()?;
@@ -377,7 +377,7 @@ pub unsafe extern "system" fn Java_app_spjall_Camera_ended(
     }
 }
 
-// SAFETY: as libyuv's headers have it; WebRTC's library, which LiveKit links, contains it.
+// SAFETY: as libyuv's headers have it; WebRTC's library, which is linked anyway, contains it.
 unsafe extern "C" {
     /// Turns a picture as Android's cameras give it, by 0, 90, 180 or 270 degrees.
     fn Android420ToI420Rotate(

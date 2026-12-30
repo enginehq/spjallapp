@@ -1,18 +1,21 @@
 //! An end-to-end encrypted call: joining, publishing and receiving. It has no UI, and nothing
-//! outside this crate needs to know how LiveKit is set up.
+//! outside this crate needs to know how WebRTC is set up.
 
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple;
+mod call;
 pub mod codecs;
+mod connection;
+mod engine;
 #[cfg(any(windows, target_os = "linux", test))]
 mod frames;
 #[cfg(windows)]
 mod hdr;
 #[cfg(target_os = "ios")]
 pub mod iphone;
-pub mod keyed;
+mod keys;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod low_light;
@@ -21,19 +24,23 @@ pub mod mac;
 pub mod publish;
 #[cfg(any(target_os = "linux", test))]
 mod raw;
-pub mod room;
+pub mod sound;
 pub mod test_screen;
 #[cfg(windows)]
 pub mod windows;
 
 #[cfg(target_os = "android")]
 pub use android as phone;
+pub use call::{Call, Line, Member, RemoteVideo, RemoteVoice, Scene, Seat};
 pub use codecs::Codecs;
+pub use connection::Sent;
 #[cfg(target_os = "ios")]
 pub use iphone as phone;
-pub use keyed::{Keys, Line, Member, Scene, Seat};
-pub use publish::{Profile, Sent, Track, VideoFeed, VideoKind};
-pub use room::{Call, CallEvent, Join, RemoteVideo};
+pub use keys::Keys;
+/// What makes and shows pictures, for whoever does that.
+pub use libwebrtc as webrtc;
+pub use publish::{Profile, Track, VideoFeed, VideoKind};
+pub use spjallapp_wire::{Kind, Why};
 
 /// Told once when pictures stop coming before their capture was dropped: with what went wrong, or
 /// with nothing when somebody stopped them in a window of the system.

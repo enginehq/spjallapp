@@ -15,9 +15,6 @@ use anyhow::{Context, Result, bail};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use futures_util::future::BoxFuture;
 use hkdf::Hkdf;
-use livekit::DisconnectReason;
-use livekit::prelude::RoomEvent;
-use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use matrix_sdk::Client;
 use matrix_sdk::reqwest;
 use matrix_sdk::ruma::api::client::account::request_openid_token;
@@ -263,10 +260,6 @@ struct Shared {
 
 impl LinkCall {
     pub fn join(runtime: &Handle, link: CallLink, options: LinkOptions) -> Self {
-        // It must be said before the first call of the app.
-        if let Err(error) = livekit::webrtc::enable_zero_playout_delay() {
-            log::warn!("playback keeps its buffer: {error}");
-        }
         let LinkOptions { name, muted, camera, media, wake } = options;
         let shared = Arc::new(Shared {
             view: Mutex::default(),
@@ -354,18 +347,15 @@ impl Shared {
 struct Line {
     call: Arc<Call>,
     scene: watch::Receiver<Scene>,
-    events: mpsc::UnboundedReceiver<RoomEvent>,
     keys: Keys,
     /// Whose keys are in.
     known: HashSet<String>,
-    /// Whose sound or picture could be decrypted.
-    read: HashSet<String>,
     /// Since when the others are sending something of which nothing could be decrypted.
     unread: BTreeMap<String, Instant>,
 }
 
-/// After so long without a single thing that could be decrypted, they have another key. LiveKit
-/// says nothing about a key that was wrong from the start.
+/// After so long without a single thing that could be decrypted, they have another key. What
+/// decrypts says nothing about a key that was wrong from the start.
 const UNREAD: Duration = Duration::from_secs(5);
 
 /// When the link ends, from the first time that the server let us in.
@@ -403,11 +393,6 @@ impl Ends {
 }
 
 type Until = Arc<watch::Sender<Option<Ends>>>;
-
-enum News {
-    Scene,
-    Event(Option<RoomEvent>),
-}
 
 struct Going {
     shared: Arc<Shared>,
@@ -450,11 +435,8 @@ impl Going {
             };
             let news = async {
                 match &mut self.line {
-                    Some(line) => tokio::select! {
-                        // Fails when the call was closed, which the scene says as well.
-                        _ = line.scene.changed() => News::Scene,
-                        event = line.events.recv() => News::Event(event),
-                    },
+                    // Fails when the call is over, which the scene says as well.
+                    Some(line) => _ = line.scene.changed().await,
                     None => std::future::pending().await,
                 }
             };
@@ -484,12 +466,8 @@ impl Going {
                         Err(why) => return why,
                     }
                 }
-                news = news => match news {
-                    News::Scene => self.scene(),
-                    News::Event(Some(RoomEvent::Disconnected { reason: DisconnectReason::RoomDeleted })) => {
-                        return LinkWhy::Over;
-                    }
-                    News::Event(event) => self.event(event),
+                () = news => if let Some(over) = self.scene() {
+                    return over;
                 },
                 () = async { tokio::time::sleep_until(look_again.unwrap()).await }, if look_again.is_some() => {}
                 // The server ends it as well, but it may not be there to do so.
@@ -513,25 +491,13 @@ impl Going {
     fn meet(&mut self) {
         let Some(line) = &mut self.line else { return };
         let mut there = HashSet::new();
-        for who in line.call.room().remote_participants().into_keys() {
-            let who = who.to_string();
+        for (who, _) in &line.scene.borrow().there {
             if line.known.insert(who.clone()) {
-                line.keys.set(&who, 0, self.link.key_of(&who).to_vec());
+                line.keys.set(who, 0, self.link.key_of(who).to_vec());
             }
-            there.insert(who);
+            there.insert(who.clone());
         }
         line.call.let_in(there);
-    }
-
-    fn event(&mut self, event: Option<RoomEvent>) {
-        let Some(line) = &mut self.line else { return };
-        match event {
-            Some(RoomEvent::ParticipantConnected(_) | RoomEvent::Reconnected) => self.meet(),
-            Some(RoomEvent::E2eeStateChanged { participant, state: EncryptionState::Ok }) => {
-                line.read.insert(participant.identity().to_string());
-            }
-            _ => {}
-        }
     }
 
     /// Notes who cannot be read, and says when to look again.
@@ -539,8 +505,7 @@ impl Going {
         let line = self.line.as_mut()?;
         let scene = line.scene.borrow();
         let silent = |them: &&spjallapp_call::Member| {
-            !line.read.contains(&them.who)
-                && (!them.muted || them.camera.is_some() || them.screen.is_some())
+            !them.read && (!them.muted || them.camera.is_some() || them.screen.is_some())
         };
         let now = Instant::now();
         let before = std::mem::take(&mut line.unread);
@@ -550,15 +515,23 @@ impl Going {
         line.unread.values().map(|since| *since + UNREAD).filter(|then| *then > now).min()
     }
 
-    fn scene(&mut self) {
-        let Some(line) = &mut self.line else { return };
-        if let spjallapp_call::Line::Ended(why) = &line.scene.borrow_and_update().line {
-            log::warn!("the call's server is gone: {why}");
-        } else {
-            return;
+    fn scene(&mut self) -> Option<LinkWhy> {
+        let line = self.line.as_mut()?;
+        let ended = match &line.scene.borrow_and_update().line {
+            spjallapp_call::Line::Ended(why) => Some(*why),
+            _ => None,
+        };
+        let Some(why) = ended else {
+            self.meet();
+            return None;
+        };
+        log::warn!("the call's server is gone: {why}");
+        if why == spjallapp_call::Why::Closed {
+            return Some(LinkWhy::Over);
         }
         self.line = None;
         self.ours.disconnected();
+        None
     }
 
     fn hush(&mut self) {
@@ -590,8 +563,8 @@ impl Going {
         let mut names = BTreeMap::from([(me.person.clone(), Arc::from(self.name.as_str()))]);
         let mut people = vec![me];
         if let Some(line) = &self.line {
-            for (who, person) in line.call.room().remote_participants() {
-                let name: String = person.name().chars().take(NAME).collect();
+            for (who, name) in scene.there {
+                let name: String = name.chars().take(NAME).collect();
                 names.insert(who.as_str().into(), name.into());
             }
             for them in scene.members {
@@ -599,7 +572,7 @@ impl Going {
                     || line.unread.get(&them.who).is_some_and(|since| since.elapsed() >= UNREAD);
                 let theirs = |video: Option<spjallapp_call::RemoteVideo>| {
                     let video = video.filter(|_| !locked)?;
-                    Some(Video { id: video.id().into(), track: video.track.rtc_track() })
+                    Some(Video { id: video.id.into(), track: video.track })
                 };
                 people.push(Somebody {
                     id: them.who.as_str().into(),
@@ -686,21 +659,12 @@ async fn sit(link: &CallLink, name: &str, ends: &Until) -> Result<Line, LinkWhy>
     keys.set(&who, 0, link.key_of(&who).to_vec());
     let seat = Seat { url: url.to_string(), token, keys: keys.clone() };
     let (call, scene) = Call::sit(seat).await?;
-    if call.local().identity().as_str() != who {
+    if call.me() != who {
         // What we send would have the key of somebody else.
         call.leave().await;
         return Err(LinkWhy::Failed("the call's server has another name for us".into()));
     }
-    let events = call.room().subscribe();
-    Ok(Line {
-        call: Arc::new(call),
-        scene,
-        events,
-        keys,
-        known: HashSet::new(),
-        read: HashSet::new(),
-        unread: BTreeMap::new(),
-    })
+    Ok(Line { call: Arc::new(call), scene, keys, known: HashSet::new(), unread: BTreeMap::new() })
 }
 
 #[cfg(test)]
@@ -731,7 +695,7 @@ mod tests {
             assert_eq!((&link.id, link.address()), (&known.id, known.link));
             let key = link.key_of(&known.who);
             assert_eq!(hex(&key), known.key);
-            // What LiveKit makes of it, for the frames themselves.
+            // What is made of it for the frames themselves.
             let mut frames = [0; 16];
             let salt = b"LKFrameEncryptionKey";
             Hkdf::<Sha256>::new(Some(salt), &key).expand(&[0; 128], &mut frames).unwrap();

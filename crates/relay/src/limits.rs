@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::proto::{AddTrackRequest, Request};
+use spjallapp_wire::{Ask, Offer, SIZES};
 
 /// An offer with every section that there can be, in the words of a browser, is half of that.
 pub const MESSAGE: usize = 1 << 20;
@@ -20,31 +20,25 @@ pub const ROOMS: usize = 1000;
 /// Names of everything: of people, of rooms, and of what they send.
 pub const NAME: usize = 256;
 
-/// Whether that is something that a client of ours could ask for.
-pub fn fits(request: &Request) -> bool {
-    const MANY: usize = PEOPLE * TRACKS_EACH;
-    match request {
-        Request::AddTrack(track) => track_fits(track),
-        Request::Subscription(change) => {
-            let of_people = change.participant_tracks.iter().map(|one| one.track_sids.len());
-            change.participant_tracks.len() <= MANY
-                && change.track_sids.len() + of_people.sum::<usize>() <= MANY
-        }
-        Request::TrackSetting(setting) => setting.track_sids.len() <= MANY,
-        _ => true,
-    }
-}
+/// The name of a section, which str0m has little room for, and of a kind of video.
+const SHORT: usize = 16;
 
-/// Everything in it is kept, and told to everybody again and again.
-pub fn track_fits(track: &AddTrackRequest) -> bool {
-    const FEW: usize = 16;
-    [&track.cid, &track.name, &track.stream].iter().all(|text| text.len() <= NAME)
-        && track.layers.len() <= FEW
-        && track.layers.iter().all(|layer| layer.rid.len() <= FEW)
-        && track.simulcast_codecs.len() <= FEW
-        && track.simulcast_codecs.iter().all(|one| one.codec.len() <= 32 && one.cid.len() <= NAME)
-        && track.audio_features.len() <= FEW
-        && track.packet_trailer_features.len() <= FEW
+/// Whether that is something that a client of ours could ask for. Everything in it is kept, and some
+/// of it told to everybody again and again.
+pub fn fits(ask: &Ask) -> bool {
+    let short = |name: &String| name.len() <= SHORT && name.bytes().all(|b| b.is_ascii_graphic());
+    match ask {
+        Ask::Join { can, .. } => can.len() <= SHORT && can.iter().all(short),
+        Ask::Offer(Offer { sends, gets, .. }) => {
+            sends.len() <= SECTIONS
+                && gets.len() <= SECTIONS
+                && sends.keys().chain(gets.keys()).all(short)
+                && sends.values().all(|one| one.sizes.len() <= SIZES.len())
+        }
+        Ask::Look { sizes } => sizes.len() <= SECTIONS && sizes.keys().all(short),
+        Ask::Mute { mid, .. } => short(mid),
+        Ask::Ping | Ask::Leave => true,
+    }
 }
 
 /// Lets a good deal through at once, and then only so much. Whoever asks for more waits.

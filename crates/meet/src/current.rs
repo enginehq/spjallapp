@@ -711,7 +711,7 @@ impl Live {
         let (camera, screen) = self.ours.seen();
         let theirs = |video: Option<spjallapp_call::RemoteVideo>| {
             let video = video?;
-            Some(Video { id: video.id().into(), track: video.track.rtc_track() })
+            Some(Video { id: video.id.into(), track: video.track })
         };
         let me = Somebody {
             id: self.call.member_id().into(),

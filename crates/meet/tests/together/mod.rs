@@ -10,16 +10,15 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use futures_util::StreamExt;
-use livekit::prelude::ConnectionState;
-use livekit::webrtc::audio_stream::native::NativeAudioStream;
-use livekit::webrtc::audio_track::RtcAudioTrack;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use matrix_sdk::Client;
 use matrix_sdk_ui::sync_service::SyncService;
 use spjallapp_chat::{Chat, InFile};
 use spjallapp_meet::call::mac::Picture;
 use spjallapp_meet::call::test_screen::Screen;
-use spjallapp_meet::call::{VideoKind, Wanted};
+use spjallapp_meet::call::webrtc::audio_stream::native::NativeAudioStream;
+use spjallapp_meet::call::webrtc::audio_track::RtcAudioTrack;
+use spjallapp_meet::call::webrtc::video_stream::native::NativeVideoStream;
+use spjallapp_meet::call::{Call, Kind, Line as Connection, Sent, VideoKind, Wanted};
 use spjallapp_meet::*;
 use spjallapp_model::{
     Ask, ChatId, Device, Line, NewAccount, PersonId, Stage as Signed, Standing, View,
@@ -39,8 +38,8 @@ fn screen() -> &'static Screen {
     SCREEN.get_or_init(|| Screen::new(SIZE.0, SIZE.1))
 }
 
-/// The servers of one test, which has them and LiveKit for itself: LiveKit keeps one runtime for
-/// the whole process, and with every test bringing its own the calls would wait for each other.
+/// The servers of one test, which has them for itself: there is one WebRTC for the whole process,
+/// and with several tests at once the calls would wait for each other.
 pub struct Alone {
     servers: Servers,
     _turn: MutexGuard<'static, ()>,
@@ -234,66 +233,59 @@ impl Media for Stubborn {
 
 /// Has a call make its connection from scratch, and waits until it has. `meanwhile` is done when
 /// the old one has just gone.
-pub async fn connects_anew(call: &spjallapp_meet::call::Call, meanwhile: impl FnOnce()) {
-    use livekit::SimulateScenario::FullReconnect;
-    let sent = || -> std::collections::HashSet<_> {
-        call.local().track_publications().into_keys().collect()
+pub async fn connects_anew(call: &Call, meanwhile: impl FnOnce()) {
+    let before = call.connections();
+    let sends = async {
+        while call.sent().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     };
-    let before = sent();
-    assert!(!before.is_empty());
-    call.room().simulate_scenario(FullReconnect).await.unwrap();
-    let is = async |state: ConnectionState| {
-        while call.room().connection_state() != state {
+    tokio::time::timeout(PATIENCE, sends).await.expect("something to be sent");
+    call.begin_anew();
+    let is = async |line: Connection| {
+        while call.scene().line != line {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
     let done = async {
-        is(ConnectionState::Reconnecting).await;
+        is(Connection::Down).await;
         meanwhile();
-        is(ConnectionState::Connected).await;
+        is(Connection::Up).await;
     };
     tokio::time::timeout(PATIENCE, done).await.expect("a new connection");
-    assert!(before.is_disjoint(&sent()), "it was not made from scratch");
+    assert_eq!(call.connections(), before + 1, "it was not made from scratch");
     // Everything is sent again, or a test that nothing comes of it says nothing. A camera that was
     // turned off in between need not be.
     let again = async {
-        while !sent().iter().any(|sid| is_microphone(call, sid)) {
+        while microphone(call).is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
     tokio::time::timeout(PATIENCE, again).await.expect("the microphone to be sent again");
 }
 
-fn is_microphone(call: &spjallapp_meet::call::Call, sid: &livekit::prelude::TrackSid) -> bool {
-    let sent = call.local().get_track_publication(sid);
-    sent.is_some_and(|one| one.source() == livekit::prelude::TrackSource::Microphone)
+fn microphone(call: &Call) -> Option<Sent> {
+    call.sent().into_iter().find(|sent| sent.kind() == Kind::Microphone)
 }
 
-/// How many cameras and screens are sent. LiveKit has the same again after a new connection.
-pub fn videos(call: &spjallapp_meet::call::Call) -> usize {
-    let sent = call.local().track_publications().into_values();
-    sent.filter(|one| one.source() != livekit::prelude::TrackSource::Microphone).count()
+/// How many cameras and screens the server has.
+pub fn videos(call: &Call) -> usize {
+    call.sent().iter().filter(|sent| sent.kind() != Kind::Microphone).count()
 }
 
-/// The microphone of `ours` as it comes to `theirs`, on or off. After a new connection it is another
-/// one, and this is never the one before.
-pub async fn arrives(
-    theirs: &spjallapp_meet::call::Call,
-    ours: &spjallapp_meet::call::Call,
-) -> RtcAudioTrack {
-    let find = || {
-        let sent = ours.local().track_publications().into_keys();
-        let sid = sent.into_iter().find(|sid| is_microphone(ours, sid))?;
-        let there = theirs.room().remote_participants();
-        let publication = there.get(&ours.local().identity())?.get_track_publication(&sid)?;
-        match publication.track()? {
-            livekit::prelude::RemoteTrack::Audio(track) => Some(track.rtc_track()),
-            livekit::prelude::RemoteTrack::Video(_) => None,
-        }
+/// The microphone of `ours` as it comes to `theirs`, on or off, after `ours` was connected anew:
+/// never the one from before that, which has come to nothing by then.
+pub async fn arrives(theirs: &Call, ours: &Call) -> RtcAudioTrack {
+    let find = async || {
+        let scene = theirs.scene();
+        let voice = scene.members.into_iter().find(|member| member.who == ours.me())?.voice?;
+        let before = voice.bytes().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        (voice.bytes().await > before).then_some(voice.track)
     };
     let found = async {
         loop {
-            if let Some(found) = find() {
+            if let Some(found) = find().await {
                 return found;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -314,15 +306,9 @@ pub async fn is_silent(voice: &RtcAudioTrack) {
 }
 
 /// The microphone that is sent is switched off, whatever is said of it.
-pub fn is_off(call: &spjallapp_meet::call::Call) -> bool {
-    use livekit::prelude::{LocalTrack, TrackSource};
-    let sent = call.local().track_publications().into_values();
-    let mut voices = sent.filter(|one| one.source() == TrackSource::Microphone).peekable();
-    assert!(voices.peek().is_some(), "no microphone is sent, so this says nothing");
-    voices.all(|one| {
-        let off = matches!(one.track(), Some(LocalTrack::Audio(track)) if !track.is_enabled());
-        off && one.is_muted()
-    })
+pub fn is_off(call: &Call) -> bool {
+    let sent = microphone(call).expect("no microphone is sent, so this says nothing");
+    sent.track.is_silent() && !sent.sender.track().expect("it sends something").enabled()
 }
 
 /// Waits for the made-up camera that shows negatives, or for the other one.
@@ -592,7 +578,9 @@ impl Person {
         self.sees(&format!("{} to be heard", other.name), |view| {
             let current = view.current.as_ref()?;
             let them = current.people.iter().find(|somebody| somebody.person == who)?;
-            (them.link == Link::Ok && !them.muted).then(|| self.meet.sound_of(&them.id))?
+            let voice =
+                (them.link == Link::Ok && !them.muted).then(|| self.meet.sound_of(&them.id))?;
+            Some(voice?.track)
         })
         .await
     }
@@ -729,8 +717,7 @@ impl Stranger {
                 if let Some(ended) = view.ended {
                     panic!("the stranger is not in a call: {ended:?}");
                 }
-                let me = view.current.as_ref().and_then(|current| current.people.first());
-                if me.is_some_and(|me| me.camera.is_some()) {
+                if self.meet.call().is_some_and(|call| videos(&call) > 0) {
                     return;
                 }
                 self.calls.notified().await;

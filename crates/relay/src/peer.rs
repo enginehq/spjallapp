@@ -1,12 +1,12 @@
 //! One person in a call: their connection, what they are sent, and what it is sent in.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use prost::Message;
+use spjallapp_wire::{Kind, Size, Tell};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
 use str0m::format::PayloadParams;
@@ -19,11 +19,7 @@ use tokio::sync::mpsc;
 use crate::forward::{Forward, Packet};
 use crate::limits::Pace;
 use crate::net::{self, Arrived, Net, Path, PeerId};
-use crate::proto::{
-    MediaSectionsRequirement, ParticipantInfo, Permission, Response, SessionDescription,
-    SignalResponse, Source, State,
-};
-use crate::sdp::{self, Filled, Named, Section};
+use crate::sdp::{self, Filled, Section};
 use crate::token::Claims;
 
 /// Most lines carry this, and it is soon known better.
@@ -32,14 +28,14 @@ const FIRST_GUESS: Bitrate = Bitrate::mbps(5);
 /// A web connection. Somebody whose connection breaks comes back with another one.
 pub struct Signal {
     pub id: u64,
-    to: mpsc::Sender<Vec<u8>>,
+    to: mpsc::Sender<String>,
     /// Bytes.
     waiting: Arc<AtomicUsize>,
 }
 
 /// The other end of it.
 pub struct Messages {
-    from: mpsc::Receiver<Vec<u8>>,
+    from: mpsc::Receiver<String>,
     waiting: Arc<AtomicUsize>,
     last: usize,
 }
@@ -56,7 +52,7 @@ impl Signal {
     }
 
     /// Whether they are there and not too far behind.
-    pub fn say(&self, message: Vec<u8>) -> bool {
+    pub fn say(&self, message: String) -> bool {
         let length = message.len();
         let before = self.waiting.load(Relaxed);
         // One that is large by itself is not their fault.
@@ -70,7 +66,7 @@ impl Signal {
 
 impl Messages {
     /// The one before counts until it is sent, which is when somebody wants the next.
-    pub async fn next(&mut self) -> Option<Vec<u8>> {
+    pub async fn next(&mut self) -> Option<String> {
         self.waiting.fetch_sub(std::mem::take(&mut self.last), Relaxed);
         let message = self.from.recv().await?;
         self.last = message.len();
@@ -88,30 +84,31 @@ const PLACE_LASTS: Duration = Duration::from_secs(10);
 
 pub struct Peer {
     pub id: PeerId,
-    pub sid: String,
+    /// With this they can come back to all of this.
+    pub session: String,
     pub claims: Claims,
-    pub state: State,
+    /// The kinds of video that they can decode.
+    pub can: Vec<String>,
+    /// Voice and video found a way at some point.
+    pub connected: bool,
     pub joined: u64,
-    /// Goes up with everything that others are told about them.
-    pub version: u32,
-    pub wants_all: bool,
     pub signal: Option<Signal>,
     /// The last time that anything of theirs came over the network, or when they joined.
     pub heard: Instant,
     /// When their web connection broke.
     pub silent: Option<Instant>,
     /// Which stream has which track in it.
-    pub streams: HashMap<Ssrc, String>,
-    pub wants: BTreeMap<String, Want>,
-    slots: Vec<Slot>,
-    /// They were asked for an offer, which has not come yet.
-    asked: bool,
+    pub streams: HashMap<Ssrc, u64>,
+    /// What they get, by the number of the track.
+    pub wants: BTreeMap<u64, Want>,
+    /// How large they show what is in each section, by what they said last.
+    pub look: BTreeMap<String, Size>,
+    /// Sections that something was in once, whose numbers must not go on.
+    used: HashSet<Mid>,
     /// The sections of the last offer.
     sending: Vec<Section>,
     /// How much gets through to them, in bits per second.
     pub estimate: Option<u64>,
-    /// Everybody was told that they speak.
-    pub speaking: bool,
     /// Since when they get less than they want.
     pub less_since: Option<Instant>,
     /// How much later it is here than on their clock when their packets come, in seconds.
@@ -128,21 +125,13 @@ pub struct Peer {
     packets: mpsc::Sender<Arrived>,
 }
 
-/// Something of somebody else that they want to see or hear.
+/// Something of somebody else that they get.
 pub struct Want {
     pub audio: bool,
-    /// Whose it is.
-    pub of: String,
-    pub stream: String,
-    /// In what it is sent, once there is a place for it.
-    pub mid: Option<Mid>,
-    /// Their client knows of it.
-    told: bool,
-    /// They do not look at it now.
-    pub hidden: bool,
-    /// 0 to 2.
-    pub quality: i32,
-    pub size: (u32, u32),
+    /// In what it is sent.
+    pub mid: Mid,
+    /// What is played in step with it.
+    group: String,
     pub forward: Forward,
     /// Since when their line has too little room for the size that they get.
     pub short_since: Option<Instant>,
@@ -151,38 +140,9 @@ pub struct Want {
 }
 
 impl Want {
-    pub fn new(audio: bool, of: &str, stream: &str) -> Self {
-        Self {
-            audio,
-            of: of.into(),
-            stream: stream.into(),
-            mid: None,
-            told: false,
-            hidden: false,
-            quality: 2,
-            size: (0, 0),
-            forward: Forward::default(),
-            short_since: None,
-            codec: None,
-        }
+    pub fn new(audio: bool, mid: Mid, group: String) -> Self {
+        Self { audio, mid, group, forward: Forward::default(), short_since: None, codec: None }
     }
-}
-
-/// A section of the connection that they receive in.
-struct Slot {
-    mid: Mid,
-    audio: bool,
-    used: Used,
-    /// Something was in it once, whose numbers must not go on.
-    before: bool,
-}
-
-#[derive(PartialEq)]
-enum Used {
-    Free,
-    By(String),
-    /// Until their client knows that nothing comes any more. Only then something else can.
-    Leaving,
 }
 
 /// Makes room for something else in a section: with the next answer it gets another stream, with
@@ -208,9 +168,9 @@ impl Peer {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: PeerId,
-        sid: String,
+        session: String,
         claims: Claims,
-        wants_all: bool,
+        can: Vec<String>,
         signal: Signal,
         net: Arc<Net>,
         packets: mpsc::Sender<Arrived>,
@@ -242,22 +202,20 @@ impl Peer {
         }
         Self {
             id,
-            sid,
+            session,
             claims,
-            state: State::Joined,
+            can,
+            connected: false,
             joined: crate::token::now(),
-            version: 1,
-            wants_all,
             signal: Some(signal),
             heard: now,
             silent: None,
             streams: HashMap::new(),
             wants: BTreeMap::new(),
-            slots: Vec::new(),
-            asked: false,
+            look: BTreeMap::new(),
+            used: HashSet::new(),
             sending: Vec::new(),
             estimate: None,
-            speaking: false,
             less_since: None,
             clock: None,
             rtc,
@@ -270,14 +228,12 @@ impl Peer {
         }
     }
 
-    pub fn may_send(&self, source: i32) -> bool {
+    pub fn may_send(&self, kind: Kind) -> bool {
         let grant = &self.claims.video;
-        let name = match Source::try_from(source) {
-            Ok(Source::Camera) => "camera",
-            Ok(Source::Microphone) => "microphone",
-            Ok(Source::ScreenShare) => "screen_share",
-            Ok(Source::ScreenShareAudio) => "screen_share_audio",
-            _ => "unknown",
+        let name = match kind {
+            Kind::Camera => "camera",
+            Kind::Microphone => "microphone",
+            Kind::Screen => "screen_share",
         };
         let sources = &grant.can_publish_sources;
         grant.can_publish.unwrap_or(true)
@@ -288,88 +244,47 @@ impl Peer {
         self.claims.video.can_subscribe.unwrap_or(true)
     }
 
-    /// What everybody is told of them, but for what they send.
-    pub fn info(&self) -> ParticipantInfo {
-        let grant = &self.claims.video;
-        let sources = [
-            (Source::Camera, "camera"),
-            (Source::Microphone, "microphone"),
-            (Source::ScreenShare, "screen_share"),
-            (Source::ScreenShareAudio, "screen_share_audio"),
-        ];
-        ParticipantInfo {
-            sid: self.sid.clone(),
-            identity: self.claims.sub.clone(),
-            state: self.state as i32,
-            metadata: self.claims.metadata.clone(),
-            joined_at: self.joined as i64,
-            name: self.claims.name.clone(),
-            version: self.version,
-            permission: Some(Permission {
-                can_subscribe: self.may_receive(),
-                can_publish: grant.can_publish.unwrap_or(true),
-                can_publish_data: false,
-                can_publish_sources: sources
-                    .iter()
-                    .filter(|(_, name)| {
-                        grant.can_publish_sources.iter().any(|one| one.eq_ignore_ascii_case(name))
-                    })
-                    .map(|(source, _)| *source as i32)
-                    .collect(),
-            }),
-            attributes: self.claims.attributes.clone(),
-            ..ParticipantInfo::default()
-        }
-    }
-
-    pub fn tell(&mut self, message: Response) {
+    pub fn tell(&mut self, message: &Tell) {
         let Some(signal) = &self.signal else { return };
-        if !signal.say(SignalResponse { message: Some(message) }.encode_to_vec()) {
+        let message = serde_json::to_string(message).expect("everything in it can be written");
+        if !signal.say(message) {
             // Far behind, or gone. They can come back and are told everything again.
             self.signal = None;
             self.silent = Some(Instant::now());
         }
     }
 
-    // What they are offered.
+    /// Their client has a new web connection, and may have missed something on the old one.
+    pub fn came_back(&mut self, signal: Signal) {
+        self.signal = Some(signal);
+        self.silent = None;
+    }
 
-    /// Takes what their client offers, and answers. `mine` says which of their tracks is in which
-    /// section, for the log only.
-    pub fn answer(&mut self, offer: &SessionDescription, sections: &[Section]) -> Result<()> {
-        self.asked = false;
-        for section in sections.iter().filter(|section| section.receives && !section.sends) {
-            let mid = Mid::from(section.mid.as_str());
-            if !self.slots.iter().any(|slot| slot.mid == mid) {
-                let audio = section.audio;
-                self.slots.push(Slot { mid, audio, used: Used::Free, before: false });
-            }
-        }
-        self.slots.retain(|slot| {
-            sections.iter().any(|one| Mid::from(one.mid.as_str()) == slot.mid && !one.sends)
-        });
-        for (sid, want) in &mut self.wants {
-            if want.mid.is_some_and(|mid| !self.slots.iter().any(|slot| slot.mid == mid)) {
-                want.mid = None;
-            }
-            if want.mid.is_some() {
-                continue;
-            }
-            let free = self
-                .slots
-                .iter_mut()
-                .find(|slot| slot.audio == want.audio && slot.used == Used::Free);
-            let Some(slot) = free else { continue };
-            slot.used = Used::By(sid.clone());
-            want.mid = Some(slot.mid);
-            want.told = false;
-            if std::mem::replace(&mut slot.before, true) {
-                forget_sent(&mut self.rtc, slot.mid);
-            }
-        }
+    // What they offer.
 
+    /// How large they show what is in a section, or `None` for as large as it comes.
+    pub fn look(&self, mid: Mid) -> Option<Size> {
+        self.look.get(&*mid).copied()
+    }
+
+    /// Whether they do not look at it now.
+    pub fn is_hidden(&self, want: &Want) -> bool {
+        self.look(want.mid) == Some([0, 0])
+    }
+
+    /// From the next answer on.
+    pub fn want(&mut self, number: u64, want: Want) {
+        if !self.used.insert(want.mid) {
+            forget_sent(&mut self.rtc, want.mid);
+        }
+        self.wants.insert(number, want);
+    }
+
+    /// Takes what their client offers. What they want is what is in the answer.
+    pub fn answer(&mut self, number: u32, sdp: &str, sections: &[Section]) -> Result<Tell> {
+        self.used.retain(|mid| sections.iter().any(|one| *one.mid == **mid && !one.sends));
         self.forget_stopped(sections);
-        let theirs =
-            SdpOffer::from_sdp_string(&sdp::readable(&offer.sdp)).context("reading an offer")?;
+        let theirs = SdpOffer::from_sdp_string(&sdp::readable(sdp)).context("reading an offer")?;
         let answer = self.rtc.sdp_api().accept_offer(theirs).context("an offer")?;
         let name = self.rtc.direct_api().local_ice_credentials().ufrag;
         if self.name.as_ref() != Some(&name) {
@@ -381,41 +296,16 @@ impl Peer {
             }
             self.forget_paths(PLACE_LASTS);
         }
-
-        let filled: Vec<_> = self
-            .slots
-            .iter()
-            .map(|slot| Filled {
-                mid: slot.mid.to_string(),
-                with: match &slot.used {
-                    Used::By(sid) => self.wants.get(sid).map(|want| {
-                        let group = if want.stream.is_empty() { sid } else { &want.stream };
-                        Named { who: want.of.clone(), group: group.clone(), track: sid.clone() }
-                    }),
-                    _ => None,
-                },
+        let theirs = sections.iter().filter(|section| !section.sends);
+        let filled: Vec<_> = theirs
+            .map(|section| {
+                let want = self.wants.values().find(|want| *want.mid == *section.mid);
+                Filled { mid: section.mid.clone(), group: want.map(|want| want.group.clone()) }
             })
             .collect();
-        let mid_to_track_id = filled
-            .iter()
-            .filter_map(|one| Some((one.mid.clone(), one.with.as_ref()?.track.clone())))
-            .collect();
         let sdp = sdp::fill(&answer.to_sdp_string(), &filled);
-        self.tell(Response::Answer(SessionDescription {
-            kind: "answer".into(),
-            sdp,
-            id: offer.id,
-            mid_to_track_id,
-        }));
-        for want in self.wants.values_mut() {
-            want.told = want.mid.is_some();
-        }
-        for slot in &mut self.slots {
-            if slot.used == Used::Leaving {
-                slot.used = Used::Free;
-            }
-        }
-        Ok(())
+        let gets = filled.into_iter().filter(|one| one.group.is_some()).map(|one| one.mid);
+        Ok(Tell::Answer { number, sdp, gets: gets.collect(), refused: Vec::new() })
     }
 
     /// Forgets the streams that a section no longer has. str0m keeps them, and may go on to report
@@ -437,49 +327,8 @@ impl Peer {
         }
     }
 
-    /// Asks their client for an offer, when something has to change. This side cannot make one.
-    pub fn ask(&mut self) {
-        let leaving = self.slots.iter().any(|slot| slot.used == Used::Leaving);
-        if self.asked || !(leaving || self.wants.values().any(|want| !want.told)) {
-            return;
-        }
-        let missing = |audio: bool| {
-            let waiting =
-                self.wants.values().filter(|want| want.audio == audio && want.mid.is_none());
-            let free = self
-                .slots
-                .iter()
-                .filter(|slot| slot.audio == audio && !matches!(slot.used, Used::By(_)));
-            waiting.count().saturating_sub(free.count()) as u32
-        };
-        let message =
-            MediaSectionsRequirement { num_audios: missing(true), num_videos: missing(false) };
-        self.tell(Response::MediaSections(message));
-        self.asked = self.signal.is_some();
-    }
-
-    /// Their client is new to this server's messages again, and may have missed some.
-    pub fn came_back(&mut self, signal: Signal) {
-        self.signal = Some(signal);
-        self.silent = None;
-        self.asked = false;
-        for want in self.wants.values_mut() {
-            want.told = false;
-        }
-    }
-
-    pub fn unwant(&mut self, sid: &str) -> Option<Want> {
-        let want = self.wants.remove(sid)?;
-        for slot in &mut self.slots {
-            if slot.used == Used::By(sid.into()) {
-                slot.used = Used::Leaving;
-            }
-        }
-        Some(want)
-    }
-
-    pub fn wanted_in(&self, mid: Mid) -> Option<&str> {
-        self.wants.iter().find(|(_, want)| want.mid == Some(mid)).map(|(sid, _)| sid.as_str())
+    pub fn wanted_in(&self, mid: Mid) -> Option<u64> {
+        self.wants.iter().find(|(_, want)| want.mid == mid).map(|(number, _)| *number)
     }
 
     // The network.
@@ -556,9 +405,9 @@ impl Peer {
     }
 
     /// Passes on a packet of somebody else.
-    pub fn pass(&mut self, sid: &str, packet: &RtpPacket, codec: &PayloadParams, at: Instant) {
-        let Some(want) = self.wants.get_mut(sid) else { return };
-        let Some(mid) = want.mid.filter(|_| want.told && !want.hidden) else { return };
+    pub fn pass(&mut self, number: u64, packet: &RtpPacket, codec: &PayloadParams, at: Instant) {
+        let Some(want) = self.wants.get_mut(&number) else { return };
+        let mid = want.mid;
         let spec = codec.spec();
         let theirs = match want.codec {
             Some((from, to)) if from == codec.pt() => to,
@@ -663,7 +512,7 @@ mod tests {
     #[tokio::test]
     async fn whoever_does_not_listen_is_let_go() {
         let (signal, mut messages) = Signal::new(1);
-        let say = |length| signal.say(vec![0; length]);
+        let say = |length| signal.say("x".repeat(length));
         assert!(say(BYTES + 1), "one that is large by itself");
         assert!(!say(1));
         assert_eq!(messages.next().await.map(|message| message.len()), Some(BYTES + 1));

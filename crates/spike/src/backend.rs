@@ -6,17 +6,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use livekit::options::VideoCodec;
-use livekit::prelude::{LocalTrackPublication, PlatformAudio};
-use livekit::webrtc::prelude::*;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Transfer, macos::PixelBuffer};
 use rune::{NativeSurface, Waker};
 use spjallapp_call::mac::{
     Camera, CameraCapture, CameraOptions, Display, Picture, PicturePool, Preview, ScreenCapture,
 };
+use spjallapp_call::sound::Audio;
 use spjallapp_call::test_screen::Screen;
-use spjallapp_call::{Call, CallEvent, Join, Profile, RemoteVideo, VideoFeed, VideoKind};
+use spjallapp_call::webrtc::video_codec::VideoCodec;
+use spjallapp_call::webrtc::video_frame::VideoBuffer;
+use spjallapp_call::webrtc::video_stream::native::NativeVideoStream;
+use spjallapp_call::{Call, Keys, Line, Profile, RemoteVideo, Seat, Track, VideoFeed, VideoKind};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::Args;
@@ -227,13 +227,13 @@ pub fn start(args: Args, key: String, waker: Waker) -> (Shared, UnboundedSender<
 
 /// Something of ours that is being sent.
 struct Sending {
-    publication: LocalTrackPublication,
+    track: Track,
     /// Stops the capture when dropped.
     _capture: Capture,
 }
 
 enum Capture {
-    Microphone(#[allow(dead_code)] PlatformAudio),
+    Microphone(#[allow(dead_code)] Audio),
     Camera(#[allow(dead_code)] CameraCapture),
     Screen(#[allow(dead_code)] ScreenCapture),
     MadeUp(Arc<AtomicBool>),
@@ -253,15 +253,26 @@ async fn run(
     shared: &Shared,
     mut wishes: UnboundedReceiver<Wish>,
 ) -> Result<String> {
-    livekit::webrtc::enable_zero_playout_delay()?;
     // Before joining, so that the others are heard: this is the speaker as well.
-    let audio = PlatformAudio::new().context("the sound devices")?;
+    let audio = Audio::new().context("the sound devices")?;
     let token =
         spjallapp_relay::permission(&args.api_key, &args.api_secret, &args.room, &args.name)?;
-    let (call, mut events) = Call::join(Join { url: args.url.clone(), token, key }).await?;
+    // Everybody sends under the same one.
+    let keys = Keys::new();
+    keys.set(&args.name, 0, key.clone().into_bytes());
+    let seat = Seat { url: args.url.clone(), token, keys: keys.clone() };
+    let (call, mut scenes) = Call::sit(seat).await?;
+    scenes.mark_changed();
     shared.change(|s| s.status = Status::In);
 
-    let mut me = Me { call, audio, args, shared: shared.clone(), sending: HashMap::new() };
+    let mut me = Me {
+        call,
+        audio,
+        args,
+        shared: shared.clone(),
+        watched: Vec::new(),
+        sending: HashMap::new(),
+    };
     if me.args.made_up {
         me.wish(Wish::Screen(true)).await;
     }
@@ -276,11 +287,17 @@ async fn run(
                 }
                 Some(wish) => me.wish(wish).await,
             },
-            event = events.recv() => match event {
-                Some(CallEvent::Ended(why)) => return Ok(format!("The call ended ({why}).")),
-                None => return Ok("The call ended.".into()),
-                Some(event) => me.heard(event),
-            },
+            _ = scenes.changed() => {
+                let scene = scenes.borrow_and_update().clone();
+                if let Line::Ended(why) = scene.line {
+                    return Ok(format!("The call ended ({why})."));
+                }
+                for (who, _) in &scene.there {
+                    keys.set(who, 0, key.clone().into_bytes());
+                }
+                me.call.let_in(scene.there.iter().map(|(who, _)| who.clone()).collect());
+                me.sees(scene);
+            }
             _ = second.tick() => {
                 if me.args.figures {
                     me.print_figures();
@@ -294,9 +311,11 @@ async fn run(
 
 struct Me {
     call: Call,
-    audio: PlatformAudio,
+    audio: Audio,
     args: Args,
     shared: Shared,
+    /// The videos of the others that are in the window.
+    watched: Vec<RemoteVideo>,
     sending: HashMap<&'static str, Sending>,
 }
 
@@ -310,12 +329,10 @@ impl Me {
         };
         let mut problem = None;
         if !on {
-            if let Some(sending) = self.sending.remove(what) {
-                self.call.stop_sending(&sending.publication).await;
-            }
+            self.sending.remove(what);
         } else if !self.sending.contains_key(what) {
             let started = match what {
-                "microphone" => self.send_microphone().await,
+                "microphone" => Ok(self.send_microphone()),
                 "camera" => self.send_camera().await,
                 _ => self.send_screen().await,
             };
@@ -329,6 +346,7 @@ impl Me {
                 }
             }
         }
+        self.call.sends(self.sending.values().map(|sending| sending.track.clone()).collect());
         let on = |what| self.sending.contains_key(what);
         self.shared.change(|s| {
             (s.microphone, s.camera, s.screen) = (on("microphone"), on("camera"), on("screen"));
@@ -339,9 +357,9 @@ impl Me {
         });
     }
 
-    async fn send_microphone(&self) -> Result<Sending> {
-        let publication = self.call.send_microphone(&self.audio).await?;
-        Ok(Sending { publication, _capture: Capture::Microphone(self.audio.clone()) })
+    fn send_microphone(&self) -> Sending {
+        let track = Track::microphone(self.audio.source());
+        Sending { track, _capture: Capture::Microphone(self.audio.clone()) }
     }
 
     async fn send_camera(&self) -> Result<Sending> {
@@ -358,9 +376,9 @@ impl Me {
             .await??
         };
         tile.device = Some(name);
-        let publication = self.send(&feed, VideoKind::Camera, VideoCodec::H265).await?;
+        let track = Track::video(&feed, VideoKind::Camera, Profile::Tuned(VideoCodec::H265));
         self.shared.change(|s| s.tiles.push(tile));
-        Ok(Sending { publication, _capture: Capture::Camera(camera) })
+        Ok(Sending { track, _capture: Capture::Camera(camera) })
     }
 
     async fn send_screen(&self) -> Result<Sending> {
@@ -392,42 +410,44 @@ impl Me {
             })
             .await??
         };
-        let publication = self.send(&feed, VideoKind::Screen, VideoCodec::H265).await?;
+        let track = Track::video(&feed, VideoKind::Screen, Profile::Tuned(VideoCodec::H265));
         self.shared.change(|s| s.tiles.push(tile));
-        Ok(Sending { publication, _capture: capture })
-    }
-
-    async fn send(
-        &self,
-        feed: &VideoFeed,
-        kind: VideoKind,
-        codec: VideoCodec,
-    ) -> Result<LocalTrackPublication> {
-        self.call.send_video(feed, kind, Profile::Tuned(codec)).await
+        Ok(Sending { track, _capture: capture })
     }
 
     fn my_tile(&self, kind: VideoKind) -> Tile {
         Tile::new(self.args.name.clone(), kind, true, &self.shared.waker)
     }
 
-    fn heard(&mut self, event: CallEvent) {
-        match event {
-            CallEvent::Joined(who) => self.shared.change(|s| s.people.push(who)),
-            CallEvent::Left(who) => self.shared.change(|s| {
-                s.people.retain(|p| *p != who);
-                s.tiles.retain(|t| t.mine || t.who != who);
-                s.locked.retain(|p| *p != who);
-            }),
-            CallEvent::Video(video) => {
+    /// Has a tile for every video there is.
+    fn sees(&mut self, scene: spjallapp_call::Scene) {
+        let locked = scene.members.iter().filter(|them| !them.has_key);
+        let locked = locked.map(|them| them.who.clone()).collect();
+        let now: Vec<_> = scene
+            .members
+            .into_iter()
+            .flat_map(|them| [them.camera, them.screen])
+            .flatten()
+            .collect();
+        let new: Vec<_> = (now.iter().filter(|video| !self.watched.contains(video)))
+            .map(|video| {
                 let tile = Tile::new(video.who.clone(), video.kind, false, &self.shared.waker);
-                self.shared.change(|s| s.tiles.push(tile.clone()));
-                tokio::spawn(watch(video, tile, self.shared.clone()));
-            }
-            CallEvent::VideoEnded { who, kind } => {
-                self.shared.change(|s| s.tiles.retain(|t| t.mine || t.who != who || t.kind != kind))
-            }
-            CallEvent::Encryption { who, ok } => self.shared.lock(&who, !ok),
-            CallEvent::Ended(_) => {}
+                (video.clone(), tile)
+            })
+            .collect();
+        self.shared.change(|s| {
+            s.people = scene.there.into_iter().map(|(who, _)| who).collect();
+            s.locked = locked;
+            s.tiles.retain(|tile| {
+                let shows =
+                    |video: &RemoteVideo| (&video.who, video.kind) == (&tile.who, tile.kind);
+                tile.mine || now.iter().any(shows) && !new.iter().any(|(video, _)| shows(video))
+            });
+            s.tiles.extend(new.iter().map(|(_, tile)| tile.clone()));
+        });
+        self.watched = now;
+        for (video, tile) in new {
+            tokio::spawn(watch(video, tile, self.shared.clone()));
         }
     }
 
@@ -456,12 +476,12 @@ const LOCKED_BYTES: u64 = 30_000;
 /// Draws someone's video until it ends.
 async fn watch(video: RemoteVideo, tile: Tile, shared: Shared) {
     use futures_util::StreamExt;
-    let mut frames = NativeVideoStream::new(video.track.rtc_track());
+    let mut frames = NativeVideoStream::new(video.track.clone());
     let mut count = 0;
     loop {
         let next = tokio::time::timeout(LOCKED_AFTER, frames.next()).await;
         let Ok(next) = next else {
-            // LiveKit does not tell when a key is wrong; data without pictures does.
+            // Nothing tells when a key is wrong; data without pictures does.
             if count == 0 && video.bytes().await > LOCKED_BYTES {
                 shared.lock(&video.who, true);
             }

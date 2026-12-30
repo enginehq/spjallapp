@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 # For the tests of this crate only: gives out keys.
-testing = []
+testing = ["spjallapp-call/testing"]
 
 [dependencies]
 spjallapp-call.workspace = true
@@ -19,7 +19,6 @@ base64 = "0.22"
 futures-util.workspace = true
 getrandom = "0.3"
 hkdf = "0.13"
-livekit.workspace = true
 log.workspace = true
 matrix-rtc-call.workspace = true
 matrix-rtc-core.workspace = true
@@ -34,8 +33,6 @@ tokio.workspace = true
 url = "2"
 
 [dev-dependencies]
-livekit-protocol = "0.13"
-prost = "0.14"
 tokio = { workspace = true, features = ["test-util"] }
 matrix-sdk-ui.workspace = true
 spjallapp-meet = { path = ".", features = ["testing"] }

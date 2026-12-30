@@ -103,15 +103,12 @@ fn files(folder: &Path) -> Result<HashMap<String, File>> {
 /// Nothing from other hosts, nothing written into the page itself, nobody around it.
 fn headers(calls: &str) -> Result<HeaderMap> {
     let url = reqwest::Url::parse(calls).with_context(|| format!("{calls:?} is no address"))?;
-    let http = match url.scheme() {
-        "wss" => "https",
-        "ws" => "http",
-        _ => bail!("{calls:?} must begin with wss://"),
-    };
+    if !matches!(url.scheme(), "wss" | "ws") {
+        bail!("{calls:?} must begin with wss://");
+    }
     let host = url.host_str().context("the call server has no name")?;
     let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
-    // The call server is asked in both ways: first for a line, and why there is none after that.
-    let calls = format!("{}://{host}{port} {http}://{host}{port}", url.scheme());
+    let calls = format!("{}://{host}{port}", url.scheme());
     let policy = format!(
         "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; \
          img-src 'self'; connect-src 'self' {calls}; base-uri 'none'; form-action 'none'; \

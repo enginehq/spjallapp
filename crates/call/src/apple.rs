@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail, ensure};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use livekit::webrtc::video_frame::native::NativeBuffer;
+use libwebrtc::video_frame::native::NativeBuffer;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};

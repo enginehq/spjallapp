@@ -389,7 +389,7 @@ async fn the_page() {
     assert_eq!(page.status(), 200);
     let policy = page.headers()["content-security-policy"].to_str().unwrap();
     assert!(policy.starts_with("default-src 'none'; script-src 'self'; "), "{policy}");
-    assert!(policy.contains("connect-src 'self' wss://calls.test https://calls.test;"), "{policy}");
+    assert!(policy.contains("connect-src 'self' wss://calls.test;"), "{policy}");
     assert!(!policy.contains("unsafe"));
     assert_eq!(page.headers()["referrer-policy"], "no-referrer");
     assert_eq!(page.text().await.unwrap(), "<!doctype html>");

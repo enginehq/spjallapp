@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use livekit::webrtc::audio_frame::AudioFrame;
-use livekit::webrtc::audio_source::native::NativeAudioSource;
-use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
-use livekit::webrtc::video_frame::I420Buffer;
 use spjallapp_call::test_screen::Screen;
+use spjallapp_call::webrtc::audio_frame::AudioFrame;
+use spjallapp_call::webrtc::audio_source::native::NativeAudioSource;
+use spjallapp_call::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use spjallapp_call::webrtc::video_frame::I420Buffer;
 use spjallapp_call::{VideoFeed, VideoKind, now_us};
 
 use crate::{Captured, Chosen, Device, Found, Media, Sound};

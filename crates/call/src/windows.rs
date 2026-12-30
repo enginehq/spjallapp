@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use livekit::webrtc::video_frame::NV12Buffer;
+use libwebrtc::video_frame::NV12Buffer;
 use tokio::sync::oneshot;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{

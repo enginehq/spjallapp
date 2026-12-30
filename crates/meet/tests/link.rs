@@ -6,22 +6,20 @@ mod together;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::prelude::{BASE64_STANDARD, Engine};
 use browser::{Browser, Page};
 use futures_util::StreamExt;
-use livekit::prelude::*;
-use livekit::webrtc::prelude::{
-    I420Buffer, VideoBuffer, VideoFrame, VideoResolution, VideoRotation,
-};
-use livekit::webrtc::video_source::RtcVideoSource;
-use livekit::webrtc::video_source::native::NativeVideoSource;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use matrix_sdk::reqwest;
 use serde_json::{Value, json};
-use spjallapp_meet::call::VideoKind;
 use spjallapp_meet::call::test_screen::Screen;
+use spjallapp_meet::call::webrtc::video_codec::VideoCodec;
+use spjallapp_meet::call::webrtc::video_frame::{I420Buffer, VideoBuffer};
+use spjallapp_meet::call::webrtc::video_stream::native::NativeVideoStream;
+use spjallapp_meet::call::{
+    Call, Keys, Profile, RemoteVoice, Seat, Track, VideoFeed, VideoKind, now_us,
+};
 use spjallapp_meet::link::*;
 use spjallapp_meet::*;
 use together::{
@@ -110,8 +108,8 @@ impl Guest {
     async fn listens(&self, who: &str) -> Vec<f32> {
         self.finds(who, "the voice", |them| (!them.muted && them.link == Link::Ok).then_some(()))
             .await;
-        let voice = voice(self.call.call().unwrap().room(), who).expect("a track with the voice");
-        let sound = listen(voice.rtc_track(), Duration::from_secs(3)).await;
+        let voice = voice(&self.call.call().unwrap(), who).expect("a track with the voice");
+        let sound = listen(voice.track, Duration::from_secs(3)).await;
         assert!(sound.len() > 2 * 48_000, "only {} samples of {who} came", sound.len());
         sound
     }
@@ -126,12 +124,12 @@ impl Guest {
         let line = self.line().await;
         let heard = async {
             loop {
-                let voice = voice(line.room(), who);
+                let voice = voice(&line, who);
                 let Some(voice) = voice else {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     continue;
                 };
-                let sound = listen(voice.rtc_track(), Duration::from_millis(700)).await;
+                let sound = listen(voice.track, Duration::from_millis(700)).await;
                 if loudness(&sound) > 0.05 && tone(&sound) > 0.9 {
                     return;
                 }
@@ -143,8 +141,8 @@ impl Guest {
 
     /// Nothing comes out of the microphone of `who`, whatever is said of it.
     async fn hears_nothing(&self, who: &str) {
-        let voice = voice(self.call.call().unwrap().room(), who).expect("a track with the voice");
-        is_silent(&voice.rtc_track()).await;
+        let voice = voice(&self.call.call().unwrap(), who).expect("a track with the voice");
+        is_silent(&voice.track).await;
     }
 
     /// What they are told of their own microphone.
@@ -154,12 +152,14 @@ impl Guest {
     }
 }
 
-fn voice(room: &Room, who: &str) -> Option<RemoteAudioTrack> {
-    let person = room.remote_participants().into_values().find(|person| person.name() == who)?;
-    person.track_publications().into_values().find_map(|one| match one.track() {
-        Some(RemoteTrack::Audio(track)) => Some(track),
-        _ => None,
-    })
+fn voice(call: &Call, who: &str) -> Option<RemoteVoice> {
+    of(call, who)?.voice
+}
+
+fn of(call: &Call, who: &str) -> Option<spjallapp_meet::call::Member> {
+    let scene = call.scene();
+    let (who, _) = scene.there.into_iter().find(|(_, name)| name == who)?;
+    scene.members.into_iter().find(|member| member.who == who)
 }
 
 /// The tone of `MadeUp`.
@@ -228,78 +228,75 @@ async fn it_runs_out() {
     assert!((0..8000).contains(&late), "{late} ms");
 }
 
-/// Somebody who got a permission and does not encrypt, as an app would be that wants to be heard
-/// by those who think that nobody else can be in the call.
-async fn plain(
-    link: &CallLink,
-    servers: &Alone,
-) -> (Room, tokio::sync::mpsc::UnboundedReceiver<RoomEvent>) {
+/// A permission to be in the call, for whoever has the link.
+async fn permission(link: &CallLink, servers: &Alone, name: &str) -> String {
     let id = link.address();
     let id = id.split("/call/").nth(1).unwrap().split('#').next().unwrap();
     let got = reqwest::Client::new()
         .post(format!("{}/call/api/join", servers.links))
         .header("content-type", "application/json")
-        .body(json!({ "id": id, "name": "Loki" }).to_string())
+        .body(json!({ "id": id, "name": name }).to_string())
         .send()
         .await
         .unwrap();
     let got: Value = serde_json::from_slice(&got.bytes().await.unwrap()).unwrap();
-    let token = got["token"].as_str().unwrap();
-    let (room, events) =
-        Room::connect(&servers.calls, token, RoomOptions::default()).await.unwrap();
+    got["token"].as_str().unwrap().to_owned()
+}
+
+/// Somebody who got a permission and does not encrypt, as an app would be that wants to be heard
+/// by those who think that nobody else can be in the call.
+async fn plain(link: &CallLink, servers: &Alone) -> Arc<Call> {
+    let token = permission(link, servers, "Loki").await;
+    let seat = Seat { url: servers.calls.clone(), token, keys: Keys::new() };
+    let (call, mut scenes) = Call::sit_in_the_open(seat).await.unwrap();
+    let call = Arc::new(call);
+    let listens = Arc::downgrade(&call);
+    tokio::spawn(async move {
+        while let Some(call) = listens.upgrade() {
+            call.let_in(call.scene().there.into_iter().map(|(who, _)| who).collect());
+            drop(call);
+            if scenes.changed().await.is_err() {
+                return;
+            }
+        }
+    });
     let sound = MadeUp::default().sound().unwrap();
-    let source = |source| livekit::options::TrackPublishOptions { source, ..Default::default() };
-    let voice = LocalAudioTrack::create_audio_track("microphone", sound.source.clone());
-    let me = room.local_participant();
-    me.publish_track(LocalTrack::Audio(voice), source(TrackSource::Microphone)).await.unwrap();
-    let pictures = NativeVideoSource::new(VideoResolution { width: 640, height: 360 }, false);
-    let source_of = RtcVideoSource::Native(pictures.clone());
-    let picture = LocalVideoTrack::create_video_track("camera", source_of);
+    let voice = Track::microphone(sound.source.clone());
+    let feed = VideoFeed::new(640, 360, VideoKind::Camera);
+    let picture = Track::video(&feed, VideoKind::Camera, Profile::Tuned(VideoCodec::VP8));
     tokio::spawn(async move {
         for i in 0u32.. {
             let mut buffer = I420Buffer::new(640, 360);
             buffer.data_mut().0.fill(i as u8);
-            pictures.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+            feed.push(buffer, now_us());
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     });
-    me.publish_track(LocalTrack::Video(picture), source(TrackSource::Camera)).await.unwrap();
+    call.sends(vec![voice, picture]);
     // It is sent for as long as the test takes.
     std::mem::forget(sound);
-    // More than was given is refused. The server says nothing about data: see who gets it.
-    let data = DataPacket { payload: b"hello".to_vec(), reliable: true, ..Default::default() };
-    me.publish_data(data).await.expect("data on its way to the server");
-    let second =
-        LocalAudioTrack::create_audio_track("else", MadeUp::default().sound().unwrap().source);
-    let other = me.publish_track(LocalTrack::Audio(second), source(TrackSource::ScreenshareAudio));
-    let other = tokio::time::timeout(PATIENCE, other).await.expect("an answer from the server");
-    let no = other.expect_err("it may send something it was not given").to_string();
-    println!("a second sound: {no}");
-    assert!(no.contains("NOT_ALLOWED"), "{no}");
-    (room, events)
+    let sent = async {
+        while call.sent().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, sent).await.expect("Loki to send");
+    assert!(call.sent().iter().all(|sent| !sent.is_encrypted()));
+    call
 }
 
 /// How many pictures of `who` come out that `show` what was sent, and how much comes in. The first
 /// bytes of a VP8 picture are not encrypted, so now and then a decoder takes the rest for a picture
 /// too, and makes noise of it.
 async fn watch_plain(
-    room: &Room,
+    call: &Call,
     who: &str,
     wait: Duration,
     shows: impl Fn(&I420Buffer) -> bool,
 ) -> (usize, u64) {
-    let track = room
-        .remote_participants()
-        .into_values()
-        .find(|person| person.name() == who)
-        .and_then(|person| {
-            person.track_publications().into_values().find_map(|one| match one.track() {
-                Some(RemoteTrack::Video(track)) => Some(track),
-                _ => None,
-            })
-        })
-        .expect("a track with the picture");
-    let mut frames = NativeVideoStream::new(track.rtc_track());
+    let video = of(call, who).and_then(|them| them.camera.or(them.screen));
+    let video = video.expect("a track with the picture");
+    let mut frames = NativeVideoStream::new(video.track.clone());
     let mut seen = 0;
     let _ = tokio::time::timeout(wait, async {
         while let Some(frame) = frames.next().await {
@@ -307,15 +304,7 @@ async fn watch_plain(
         }
     })
     .await;
-    (seen, received(track.get_stats().await.unwrap()))
-}
-
-fn received(stats: Vec<livekit::webrtc::stats::RtcStats>) -> u64 {
-    let bytes = stats.into_iter().map(|one| match one {
-        livekit::webrtc::stats::RtcStats::InboundRtp(r) => r.inbound.bytes_received,
-        _ => 0,
-    });
-    bytes.sum()
+    (seen, video.bytes().await)
 }
 
 /// How like the page of `MadeUp` a picture of any size is, wherever that page had scrolled to: 1 is
@@ -372,16 +361,14 @@ async fn without_the_secret_nothing_is_heard_or_seen() {
     let Some((servers, _anna, _links, link)) = anna_makes_a_link().await else { return };
     let anna = Guest::new("Anna", &link, false, true);
     let guesser = Guest::new("Guesser", &guess(&link), false, true);
-    let mut news = anna.line().await.room().subscribe();
-    let (loki, _events) = plain(&link, &servers).await;
+    let loki = plain(&link, &servers).await;
 
     guesser
         .finds("Anna", "the lock", |them| (them.link == Link::WaitingForKey).then_some(()))
         .await;
     anna.finds("Guesser", "the lock", |them| (them.link == Link::WaitingForKey).then_some(()))
         .await;
-    anna.finds("Loki", "being there", |them| (them.camera.is_none() && them.muted).then_some(()))
-        .await;
+    anna.finds("Loki", "the lock", |them| (them.link == Link::WaitingForKey).then_some(())).await;
 
     // With the link it is what Anna sends.
     let bjorn = Guest::new("Björn", &link, true, false);
@@ -399,15 +386,14 @@ async fn without_the_secret_nothing_is_heard_or_seen() {
     assert!(bytes > 50_000, "nothing came, so this says nothing");
     assert_eq!(seen, 0);
     let heard = voice(&loki, "Anna").expect("a track with the voice");
-    let before = received(heard.get_stats().await.unwrap());
-    let sound = listen(heard.rtc_track(), Duration::from_secs(3)).await;
-    let bytes = received(heard.get_stats().await.unwrap()) - before;
+    let before = heard.bytes().await;
+    let sound = listen(heard.track.clone(), Duration::from_secs(3)).await;
+    let bytes = heard.bytes().await - before;
     println!("without a key: {bytes} bytes of sound came, and {} samples", sound.len());
     assert!(bytes > 3_000, "nothing came, so this says nothing");
     assert!(tone(&sound) < 0.2, "the voice can be heard");
     let (seen, bytes) =
-        watch_plain(guesser.call.call().unwrap().room(), "Anna", Duration::from_secs(6), shows)
-            .await;
+        watch_plain(&guesser.call.call().unwrap(), "Anna", Duration::from_secs(6), shows).await;
     assert!(bytes > 50_000 && seen == 0, "{bytes} {seen}");
     // And the other way around, although all of Loki's could be played as it is.
     let view = anna.call.view();
@@ -416,13 +402,9 @@ async fn without_the_secret_nothing_is_heard_or_seen() {
     {
         assert!(person.camera.is_none() && !person.speaking, "{person:?}");
     }
-    // By now what Loki sent beside that would have come.
-    while let Ok(event) = news.try_recv() {
-        assert!(!matches!(event, RoomEvent::DataReceived { .. }), "{event:?}");
-    }
 }
 
-/// When the connection has to be made from scratch, LiveKit sends everything anew.
+/// When the connection has to be made from scratch, everything is sent anew.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_microphone_obeys_after_a_new_connection() {
     let Some((_servers, _anna, _links, link)) = anna_makes_a_link().await else { return };
@@ -463,7 +445,7 @@ async fn the_microphone_obeys_after_a_new_connection() {
     connects_anew(&line, || anna.call.ask(CallAsk::Camera(false))).await;
     bjorn.finds("Anna", "no camera", |them| them.camera.is_none().then_some(())).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(line.local().track_publications().len(), 1, "only the microphone");
+    assert_eq!(line.sent().len(), 1, "only the microphone");
     anna.call.ask(CallAsk::Camera(true));
     is_sharp("Björn", &bjorn.video("Anna", VideoKind::Camera).await).await;
 }
@@ -508,114 +490,39 @@ async fn another_camera_in_the_middle_of_a_call() {
     is_negative("Björn", &new, true).await;
 }
 
-/// Stands between somebody and the call's server, and notes in which order they ask for tracks.
-/// The first of what they ask is kept from the server: LiveKit 1.14.1 now and then stops listening
-/// to somebody who changes their mind some hundred times in half a second.
-async fn listens_in(calls: &str, kept: usize) -> (String, Arc<std::sync::Mutex<Vec<bool>>>) {
-    use livekit_protocol::{SignalRequest, signal_request};
-    use prost::Message as _;
-    use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-    let place = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("ws://{}", place.local_addr().unwrap());
-    let (calls, asked) = (calls.to_owned(), Arc::new(std::sync::Mutex::new(Vec::new())));
-    let noted = asked.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = place.accept().await {
-            let mut on = None;
-            #[allow(clippy::result_large_err)]
-            let look = |request: &Request, answer: Response| -> Result<Response, ErrorResponse> {
-                let mut next = format!("{calls}{}", request.uri()).into_client_request().unwrap();
-                if let Some(who) = request.headers().get("authorization") {
-                    next.headers_mut().insert("authorization", who.clone());
-                }
-                on = Some(next);
-                Ok(answer)
-            };
-            let Ok(here) = tokio_tungstenite::accept_hdr_async(stream, look).await else {
-                continue;
-            };
-            let (there, _) = tokio_tungstenite::connect_async(on.unwrap()).await.unwrap();
-            let ((to_here, from_here), (to_there, from_there)) = (here.split(), there.split());
-            let noted = noted.clone();
-            let from_here = from_here.filter(move |message| {
-                let mut pass = true;
-                if let Ok(Message::Binary(bytes)) = message {
-                    let request = SignalRequest::decode(&**bytes).unwrap();
-                    if let Some(signal_request::Message::Subscription(what)) = request.message {
-                        let mut noted = noted.lock().unwrap();
-                        noted.push(what.subscribe);
-                        pass = noted.len() > kept;
-                    }
-                }
-                std::future::ready(pass)
-            });
-            tokio::spawn(from_here.forward(to_there));
-            tokio::spawn(from_there.forward(to_here));
-        }
-    });
-    (address, asked)
-}
-
-/// A track that does not come is given up and asked for anew. The other way around the last word
-/// would be that it is not wanted.
+/// Whoever is let in and put out again many times at once is heard and seen in the end, and what
+/// comes then is theirs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn what_is_said_of_a_track_is_said_in_order() {
-    let Some((mut servers, _anna, _links, link)) = anna_makes_a_link().await else { return };
-    let (loki, _events) = plain(&link, &servers).await;
-    let token = {
-        // Another place in the same call.
-        let id = link.address();
-        let id = id.split("/call/").nth(1).unwrap().split('#').next().unwrap().to_owned();
-        let got = reqwest::Client::new()
-            .post(format!("{}/call/api/join", servers.links))
-            .header("content-type", "application/json")
-            .body(json!({ "id": id, "name": "Dora" }).to_string())
-            .send();
-        let got: Value =
-            serde_json::from_slice(&got.await.unwrap().bytes().await.unwrap()).unwrap();
-        got["token"].as_str().unwrap().to_owned()
-    };
-    servers.stop_links();
-    // Two tracks, off and on. Of the last round the server hears.
-    const ROUNDS: usize = 200;
-    let (address, asked) = listens_in(&servers.calls, (ROUNDS - 1) * 4).await;
-    let mut options = RoomOptions::default();
-    options.auto_subscribe = false;
-    let (room, _news) = Room::connect(&address, &token, options).await.unwrap();
-    let there = room.remote_participants();
-    let theirs = there.get(&loki.local_participant().identity()).expect("Loki");
-    let both = async {
-        while theirs.track_publications().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+async fn who_is_let_in_last_is_heard() {
+    let Some((servers, _anna, _links, link)) = anna_makes_a_link().await else { return };
+    let loki = plain(&link, &servers).await;
+    let token = permission(&link, &servers, "Dora").await;
+    let seat = Seat { url: servers.calls.clone(), token, keys: Keys::new() };
+    let (dora, mut scenes) = Call::sit_in_the_open(seat).await.unwrap();
+    let there = |scene: &spjallapp_meet::call::Scene| !scene.there.is_empty();
+    tokio::time::timeout(PATIENCE, scenes.wait_for(there)).await.expect("Loki").unwrap();
+    for round in 0..200 {
+        dora.let_in(Default::default());
+        if round % 3 == 0 {
+            tokio::time::sleep(Duration::from_millis(round % 7)).await;
         }
-    };
-    tokio::time::timeout(PATIENCE, both).await.expect("the tracks of Loki");
-    let tracks: Vec<_> = theirs.track_publications().into_values().collect();
-    let mut said = Vec::new();
-    for _ in 0..ROUNDS {
-        for wanted in [false, true] {
-            // One after the other, as one person is told of both.
-            for track in &tracks {
-                track.set_subscribed(wanted);
-                said.push(wanted);
-            }
+        dora.let_in([loki.me().to_owned()].into());
+        if round % 5 == 0 {
+            tokio::time::sleep(Duration::from_millis(round % 11)).await;
         }
     }
-    let all = async {
-        while asked.lock().unwrap().len() < said.len() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    tokio::time::timeout(PATIENCE, all).await.expect("everything to be said");
-    assert!(*asked.lock().unwrap() == said, "it was said in another order");
-    // And then both come.
     let come = async {
-        while !tracks.iter().all(|track| track.track().is_some()) {
+        loop {
+            if let Some(voice) = voice(&dora, "Loki")
+                && tone(&listen(voice.track, Duration::from_millis(700)).await) > 0.9
+                && watch_plain(&dora, "Loki", Duration::from_millis(500), |_| true).await.0 > 5
+            {
+                return;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    tokio::time::timeout(PATIENCE, come).await.expect("the tracks");
+    tokio::time::timeout(PATIENCE, come).await.expect("the voice and the picture");
 }
 
 /// What a browser says of the first voice that is played: how loud it is, and which tone.
@@ -805,7 +712,8 @@ async fn the_app_and_a_browser() {
     assert_eq!(page.complaints, Vec::<String>::new());
 
     links.end(&link).await.unwrap();
-    page.until("the end", "document.querySelector('h1').textContent === 'This link is over'").await;
+    page.until("the end", "document.querySelector('h1')?.textContent === 'This link is over'")
+        .await;
     page.picture("over-light").await;
     assert_eq!(anna.ended().await, LinkWhy::Over);
 }
@@ -817,18 +725,24 @@ async fn a_browser_among_strangers() {
     let (mut dora, mut einar) = (browser.page().await, browser.page().await);
     dora.looks(390, 780, "is-IS,is;q=0.9", "dark").await;
     einar.looks(1100, 760, "en-GB", "dark").await;
+    // Einar's browser hands over the frames as Firefox and Safari do.
+    let newer = "delete RTCRtpSender.prototype.createEncodedStreams; \
+        const Made = window.RTCRtpScriptTransform; window.made = 0; \
+        window.RTCRtpScriptTransform = class extends Made { \
+            constructor(...how) { super(...how); made++; } };";
+    einar.tell("Page.addScriptToEvaluateOnNewDocument", json!({ "source": newer })).await;
 
     // A link that lost its end, and one that never was.
     dora.open(link.address().split('#').next().unwrap()).await;
     dora.until(
         "the reason",
-        "document.querySelector('h1').textContent === 'This link is not whole'",
+        "document.querySelector('h1')?.textContent === 'This link is not whole'",
     )
     .await;
     let place = link.address().split("/call/").next().unwrap().to_owned();
     let never = format!("{place}/call/{}#{}", "A".repeat(22), "A".repeat(43));
     dora.open(&never).await;
-    dora.until("the reason", "document.querySelector('h1').textContent === 'This link is over'")
+    dora.until("the reason", "document.querySelector('h1')?.textContent === 'This link is over'")
         .await;
     dora.picture("over-phone-dark").await;
 
@@ -850,9 +764,10 @@ async fn a_browser_among_strangers() {
     einar
         .until("Dora", "document.querySelector('[aria-label=\"Dóra\"] video')?.videoWidth > 0")
         .await;
+    assert!(einar.run("made").await.as_u64() > Some(6));
 
     let guesser = Guest::new("Guesser", &guess(&link), false, true);
-    let (loki, _events) = plain(&link, &servers).await;
+    let loki = plain(&link, &servers).await;
     let locked = |who: &str| {
         format!("document.querySelector('[aria-label*=\"{who}\"][aria-label*=\"Cannot be read\"]')")
     };
@@ -885,7 +800,8 @@ async fn a_browser_among_strangers() {
     dora.picture("call-phone-dark").await;
 
     dora.press("Leave call").await;
-    dora.until("the end", "document.querySelector('h1').textContent === 'You left the call'").await;
+    dora.until("the end", "document.querySelector('h1')?.textContent === 'You left the call'")
+        .await;
     anna.sees("Dora to be gone", |view| (view.current.as_ref()?.people.len() == 3).then_some(()))
         .await;
     // Whoever is left gets the room, although they stand in the same order.
@@ -910,7 +826,7 @@ async fn a_browser_that_cannot_encrypt_does_not_stay() {
     let keep = "const Made = Worker; window.Worker = class extends Made { \
         constructor(file, how) { super(window.missing ?? file, how); window.made = this; } };";
     page.tell("Page.addScriptToEvaluateOnNewDocument", json!({ "source": keep })).await;
-    let says = |what: &str| format!("document.querySelector('h1').textContent === '{what}'");
+    let says = |what: &str| format!("document.querySelector('h1')?.textContent === '{what}'");
 
     // It does not begin.
     page.open(&link.address()).await;
@@ -987,7 +903,8 @@ async fn no_device_stays_on_in_a_browser() {
     .await;
     assert_eq!(page.run(live).await, 2);
     page.press("Leave call").await;
-    page.until("the end", "document.querySelector('h1').textContent === 'You left the call'").await;
+    page.until("the end", "document.querySelector('h1')?.textContent === 'You left the call'")
+        .await;
     assert_eq!(page.run(live).await, 0, "something is still on");
 
     // Allowed only after leaving.
@@ -999,9 +916,62 @@ async fn no_device_stays_on_in_a_browser() {
     page.run("window.may = new Promise((yes) => (window.allow = yes)); 0").await;
     page.press("Turn camera on").await;
     page.press("Leave call").await;
-    page.until("the end", "document.querySelector('h1').textContent === 'You left the call'").await;
+    page.until("the end", "document.querySelector('h1')?.textContent === 'You left the call'")
+        .await;
     let before = page.run("opened.length").await;
     page.run("allow(); 0").await;
     page.until("the camera", &format!("opened.length > {before}")).await;
     page.until("it to be off", &format!("{live} === 0")).await;
+}
+
+/// A browser whose web socket breaks goes on as if nothing had happened, and one that the server
+/// forgot connects from scratch with everything that was on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_browser_comes_back() {
+    let Some((_servers, _anna, _links, link)) = anna_makes_a_link().await else { return };
+    let Some(browser) = Browser::start().await else { return };
+    let mut page = browser.page().await;
+    page.looks(1100, 760, "en-GB", "light").await;
+    let keep = "window.sockets = []; window.lines = []; \
+        const [Socket, Line] = [WebSocket, RTCPeerConnection]; \
+        window.WebSocket = class extends Socket { \
+            constructor(...how) { super(...how); sockets.push(this); } }; \
+        window.RTCPeerConnection = class extends Line { \
+            constructor(...how) { super(...how); lines.push(this); } };";
+    page.tell("Page.addScriptToEvaluateOnNewDocument", json!({ "source": keep })).await;
+    let anna = Guest::new("Anna", &link, false, true);
+    joins(&mut page, &link, "Dóra").await;
+    page.press("Turn camera on").await;
+    page.press("Turn microphone on").await;
+    page.until("the voice of Anna", HEARD).await;
+    anna.video("Dóra", VideoKind::Camera).await;
+    assert_eq!(page.run("[sockets.length, lines.length]").await, json!([1, 1]));
+
+    page.run("sockets[0].close(); 0").await;
+    page.until("another web socket", "sockets[1]?.readyState === 1").await;
+    page.until("the voice of Anna", HEARD).await;
+    // What is asked for over the new one is done.
+    page.press("Turn microphone off").await;
+    anna.finds("Dóra", "the silence", |them| them.muted.then_some(())).await;
+    page.press("Turn microphone on").await;
+    assert!(loudness(&anna.listens("Dóra").await) > 0.003);
+    assert_eq!(page.run("[sockets.length, lines.length]").await, json!([2, 1]));
+
+    // The server puts out whoever says that they want to join when they are in.
+    page.run(r#"sockets[1].send(JSON.stringify({ say: "join", token: "" })); 0"#).await;
+    page.until("another connection", "lines[1]?.connectionState === 'connected'").await;
+    page.until("the voice of Anna", HEARD).await;
+    page.until("Anna", "document.querySelector(\"[aria-label^='Anna'] video\")?.videoWidth > 0")
+        .await;
+    assert!(loudness(&anna.listens("Dóra").await) > 0.003);
+    let camera = anna.video("Dóra", VideoKind::Camera).await;
+    assert!(is_browsers(&next(&camera).await));
+    assert_eq!(page.run("[sockets.length, lines.length]").await, json!([3, 2]));
+    assert_eq!(page.run("lines[0].connectionState").await, "closed");
+
+    // Whoever closes the page is gone at once.
+    let start = Instant::now();
+    page.run("location.href = 'about:blank'; 0").await;
+    anna.is_alone().await;
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }

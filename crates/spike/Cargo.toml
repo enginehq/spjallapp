@@ -13,7 +13,6 @@ anyhow.workspace = true
 clap.workspace = true
 env_logger.workspace = true
 futures-util.workspace = true
-livekit.workspace = true
 log.workspace = true
 # "tooling": pictures of the window without a window, and input played into it.
 rune = { workspace = true, features = ["tooling"] }

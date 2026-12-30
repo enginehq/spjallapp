@@ -1,14 +1,11 @@
 //! The servers Spjallapp needs, on this machine and only for this machine: a
 //! Matrix server (Tuwunel), our call server and the one for call links. For
 //! tests, and for trying things. What they keep is gone when they stop.
-//!
-//! With `SPJALLAPP_CALLS=livekit` the call server is LiveKit's, to see whether
-//! something is the fault of ours.
 
 use anyhow::{Context, Result, bail};
 use spjallapp_guests::{Guests, Limits, Settings};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -17,7 +14,6 @@ use tempfile::TempDir;
 
 /// What an account on [`Servers`] is made with.
 pub const INVITE: &str = "only-for-tests";
-const LIVEKIT: &str = "livekit-server";
 const NAME: &str = "spjallapp.test";
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -62,11 +58,7 @@ impl Servers {
     fn start_all(program: &Path) -> Result<Self> {
         let folder = tempfile::Builder::new().prefix("spjallapp-").tempdir()?;
         let chat_port = free_tcp()?;
-        let livekit = std::env::var_os("SPJALLAPP_CALLS").is_some_and(|which| which == "livekit");
-        let (call_server, calls_port) = match livekit {
-            true => CallServer::livekit(folder.path(), chat_port)?,
-            false => CallServer::ours(chat_port)?,
-        };
+        let (call_server, calls_port) = CallServer::start(chat_port)?;
         let calls = format!("ws://127.0.0.1:{calls_port}");
 
         std::fs::write(
@@ -178,20 +170,17 @@ impl Drop for Servers {
     }
 }
 
-enum CallServer {
-    Ours {
-        /// Runs it, on a thread of its own. It ends when `stop` is gone.
-        runtime: tokio::runtime::Handle,
-        stop: Option<tokio::sync::oneshot::Sender<()>>,
-        thread: Option<std::thread::JoinHandle<()>>,
-        paused: Option<mpsc::Sender<()>>,
-    },
-    LiveKit(Option<Child>),
+struct CallServer {
+    /// Runs it, on a thread of its own. It ends when `stop` is gone.
+    runtime: tokio::runtime::Handle,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    paused: Option<mpsc::Sender<()>>,
 }
 
 impl CallServer {
     /// With the port of its web part.
-    fn ours(chat: u16) -> Result<(Self, u16)> {
+    fn start(chat: u16) -> Result<(Self, u16)> {
         let here = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let settings = spjallapp_relay::Settings {
             listen: here(0),
@@ -227,64 +216,26 @@ impl CallServer {
             }
         })?;
         let (runtime, port) = started.recv()??;
-        let ours = Self::Ours { runtime, stop: Some(stop), thread: Some(thread), paused: None };
+        let ours = Self { runtime, stop: Some(stop), thread: Some(thread), paused: None };
         Ok((ours, port))
     }
 
-    fn livekit(folder: &Path, chat: u16) -> Result<(Self, u16)> {
-        let (port, media) = (free_tcp()?, free_udp()?);
-        let log = |name: &str| std::fs::File::create(folder.join(name));
-        std::fs::write(folder.join("livekit.yaml"), livekit_settings(port, media, chat))?;
-        let mut process = Some(
-            Command::new(LIVEKIT)
-                .arg("--config")
-                .arg(folder.join("livekit.yaml"))
-                .stdout(log("livekit.log")?)
-                .stderr(log("livekit.err")?)
-                .stdin(Stdio::null())
-                .spawn()
-                .context("starting livekit-server (brew install livekit)")?,
-        );
-        let up = is_up(&mut process, port, "/");
-        // From here on it is ended with it.
-        let livekit = Self::LiveKit(process);
-        up.map_err(|error| {
-            let said = std::fs::read_to_string(folder.join("livekit.err")).unwrap_or_default();
-            anyhow::anyhow!("livekit-server: {error:#}:\n{said}")
-        })?;
-        Ok((livekit, port))
-    }
-
     fn pause(&mut self, pause: bool) {
-        match self {
-            Self::Ours { runtime, paused, .. } => {
-                *paused = pause.then(|| {
-                    let (go_on, wait) = mpsc::channel();
-                    // Holds up the only thread that it has.
-                    runtime.spawn(async move { wait.recv() });
-                    go_on
-                });
-            }
-            Self::LiveKit(process) => {
-                let signal = if pause { "-STOP" } else { "-CONT" };
-                let process = process.as_ref().map(|process| process.id().to_string());
-                let _ = Command::new("kill").arg(signal).args(process).status();
-            }
-        }
+        self.paused = pause.then(|| {
+            let (go_on, wait) = mpsc::channel();
+            // Holds up the only thread that it has.
+            self.runtime.spawn(async move { wait.recv() });
+            go_on
+        });
     }
 }
 
 impl Drop for CallServer {
     fn drop(&mut self) {
-        match self {
-            Self::Ours { stop, thread, paused, .. } => {
-                paused.take();
-                stop.take();
-                if let Some(thread) = thread.take() {
-                    let _ = thread.join();
-                }
-            }
-            Self::LiveKit(process) => end(process),
+        self.paused.take();
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -338,10 +289,6 @@ fn free_tcp() -> Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-fn free_udp() -> Result<u16> {
-    Ok(UdpSocket::bind("127.0.0.1:0")?.local_addr()?.port())
-}
-
 const CALL_KEY: &str = "devkey";
 const CALL_SECRET: &str = "only-for-a-server-on-this-machine";
 
@@ -378,32 +325,6 @@ burst_count = 1000
 
 [global.logging]
 filter = "warn"
-"#
-    )
-}
-
-fn livekit_settings(port: u16, media: u16, chat: u16) -> String {
-    format!(
-        r#"port: {port}
-bind_addresses: ["127.0.0.1"]
-keys: {{ {CALL_KEY}: {CALL_SECRET} }}
-logging: {{ level: warn }}
-webhook:
-  api_key: {CALL_KEY}
-  urls: ["http://127.0.0.1:{chat}/_tuwunel/livekit/webhook"]
-# As in server/host: the chat server and the one for call links make the rooms.
-room:
-  auto_create: false
-rtc:
-  udp_port: {media}
-  tcp_port: 0
-  use_external_ip: false
-  node_ip: 127.0.0.1
-  enable_loopback_candidate: true
-  stun_servers: ["127.0.0.1:9"]
-  # Otherwise it calls every network of this machine 127.0.0.1 and keeps one of them by chance.
-  ips:
-    includes: ["127.0.0.1/32"]
 "#
     )
 }

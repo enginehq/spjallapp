@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::StreamExt;
-use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::*;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Transfer};
 use rune::{NativeSurface, Waker};
 use spjallapp_meet::Video;
 use spjallapp_meet::call::VideoKind;
+use spjallapp_meet::call::webrtc::native::yuv_helper;
+use spjallapp_meet::call::webrtc::prelude::*;
+use spjallapp_meet::call::webrtc::video_stream::native::NativeVideoStream;
 use tokio::task::JoinHandle;
 
 pub struct Videos {

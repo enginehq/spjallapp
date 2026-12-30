@@ -5,7 +5,7 @@
 use std::ffi::c_int;
 use std::time::{Duration, Instant};
 
-use livekit::webrtc::video_frame::{NV12Buffer, VideoBuffer};
+use libwebrtc::video_frame::{NV12Buffer, VideoBuffer};
 
 use crate::low_light::{LowLight, Planes};
 
@@ -15,7 +15,7 @@ struct Matrix {
     _opaque: [u8; 0],
 }
 
-// SAFETY: as libyuv's headers have them; WebRTC's library, which LiveKit links, contains them.
+// SAFETY: as libyuv's headers have them; WebRTC's library, which is linked anyway, contains them.
 unsafe extern "C" {
     /// BT.709 with black at 16, from blue, green, red and alpha in memory.
     static kArgbH709Constants: Matrix;

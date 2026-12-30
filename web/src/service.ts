@@ -15,6 +15,8 @@ export interface Seat {
   token: string;
   /** Our name for the server: random, and new each time. */
   who: string;
+  /** What we call ourselves. */
+  name: string;
   /** When the link ends, in milliseconds since 1970. */
   until: number;
   /** In how many milliseconds that was when the server said it. An older server does not. */
@@ -45,5 +47,5 @@ async function ask<T>(what: string, question: object): Promise<T> {
 export const look = (id: string) => ask<{ until: number }>("look", { id });
 export async function join(id: string, name: string): Promise<Seat> {
   const asked = Date.now();
-  return { ...(await ask<Omit<Seat, "asked">>("join", { id, name })), asked };
+  return { ...(await ask<Omit<Seat, "asked" | "name">>("join", { id, name })), name, asked };
 }

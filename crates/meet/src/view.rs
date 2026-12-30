@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use livekit::webrtc::video_track::RtcVideoTrack;
+use spjallapp_call::webrtc::video_track::RtcVideoTrack;
 use spjallapp_model::{ChatId, Millis, PersonId};
 
 #[derive(Clone, Debug, PartialEq)]

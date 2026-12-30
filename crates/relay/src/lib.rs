@@ -2,18 +2,17 @@
 //! passes them on to the others. All of it is encrypted from one person to the other, and this
 //! server has no key: it knows who is in a call, and how much they send.
 //!
-//! It speaks the part of LiveKit's language that our app and our page use, so both work with
-//! either server.
+//! What is said to it and by it is in `crates/wire`. The chat server makes rooms and puts people out
+//! in the words of LiveKit's server, as that is what it knows.
 
 mod forward;
-#[cfg(test)]
-mod hostile;
 mod limits;
 mod net;
 mod peer;
-mod proto;
 mod room;
 mod sdp;
+#[cfg(test)]
+mod tests;
 mod token;
 mod web;
 

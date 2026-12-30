@@ -202,9 +202,10 @@ async fn who_leaves_a_group_call_cannot_listen_on() {
         .jwt;
     let (call, mut scene) =
         Call::sit(Seat { url: servers.calls.clone(), token, keys: kept }).await.unwrap();
-    call.let_in(
-        call.room().remote_participants().keys().map(ToString::to_string).collect::<HashSet<_>>(),
-    );
+    let everybody = |call: &Call| {
+        call.let_in(call.scene().there.into_iter().map(|(who, _)| who).collect::<HashSet<_>>());
+    };
+    everybody(&call);
     let find = async {
         loop {
             let found = scene.borrow().members.iter().find_map(|member| member.camera.clone());
@@ -212,13 +213,12 @@ async fn who_leaves_a_group_call_cannot_listen_on() {
                 return video;
             }
             scene.changed().await.unwrap();
-            let there = call.room().remote_participants();
-            call.let_in(there.keys().map(ToString::to_string).collect());
+            everybody(&call);
         }
     };
     let video =
         tokio::time::timeout(Duration::from_secs(20), find).await.expect("the camera of anna");
-    let seen = Video { id: "kept".into(), track: video.track.rtc_track() };
+    let seen = Video { id: "kept".into(), track: video.track.clone() };
     assert_eq!(sharpness(&seen, Duration::from_secs(8)).await, None, "the old keys still work");
     assert!(video.bytes().await > 10_000, "nothing came, so this says nothing");
     call.leave().await;
@@ -350,8 +350,8 @@ async fn answered_on_another_device() {
         .await;
 }
 
-/// LiveKit sends everything again under other names when its connection had to be made from
-/// scratch. What was off must stay off, and what is turned off then must be off.
+/// Everything is sent again, under other names, when the connection had to be made from scratch.
+/// What was off must stay off, and what is turned off then must be off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_microphone_obeys_after_a_new_connection() {
     let Some(servers) = servers() else { return };
@@ -399,7 +399,7 @@ async fn the_microphone_obeys_after_a_new_connection() {
     };
     bjorn.sees("no camera", has_none).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(line.local().track_publications().len(), 1, "only the microphone");
+    assert_eq!(line.sent().len(), 1, "only the microphone");
     anna.meet.ask(CallAsk::Camera(true));
     bjorn.watches(&anna, VideoKind::Camera).await;
 }
@@ -611,7 +611,7 @@ async fn who_has_no_microphone_listens() {
     assert_eq!(&*bjorn.sees("what is wrong", trouble).await, "there is no microphone");
     bjorn.is_muted(true).await;
     bjorn.hears(&anna).await;
-    let sent = bjorn.meet.call().unwrap().local().track_publications().len();
+    let sent = bjorn.meet.call().unwrap().sent().len();
     assert_eq!(sent, 0, "a microphone that is not there is sent");
 
     bjorn.meet.ask(CallAsk::Mute(false));
@@ -819,8 +819,7 @@ async fn who_has_other_keys_is_shown_to_have() {
     tokio::join!(anna.hears(&bjorn), bjorn.hears(&anna));
 }
 
-/// Keys change while cameras and screens are being sent. In the end all is under the last key, and
-/// key 0, with which LiveKit starts everything it sends, is that one too.
+/// Keys change while cameras and screens are being sent. In the end all is under the last key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn keys_that_change_while_something_is_sent() {
     let Some(servers) = servers() else { return };
@@ -830,7 +829,7 @@ async fn keys_that_change_while_something_is_sent() {
     bjorn.answers(&chat);
     bjorn.watches(&anna, VideoKind::Camera).await;
     let (keys, line) = (anna.meet.keys().unwrap(), anna.meet.call().unwrap());
-    let me = line.local().identity();
+    let me = line.me();
     let theirs = bjorn.meet.keys().unwrap();
     let mut index = keys.index();
     for round in 0..60u8 {
@@ -842,8 +841,8 @@ async fn keys_that_change_while_something_is_sent() {
         }
         index = index.wrapping_add(1);
         let key = vec![round; 16];
-        theirs.set(me.as_str(), index, key.clone());
-        keys.set(me.as_str(), index, key);
+        theirs.set(me, index, key.clone());
+        keys.set(me, index, key);
         keys.send_under(index);
         tokio::time::sleep(Duration::from_millis(u64::from(round) * 7 % 60)).await;
     }
@@ -851,11 +850,10 @@ async fn keys_that_change_while_something_is_sent() {
     anna.meet.ask(CallAsk::Camera(true));
     comes("not all is sent", || videos(&line) == 2).await;
     let all = || {
-        let cryptors = line.room().e2ee_manager().frame_cryptors();
-        let ours = cryptors.into_iter().filter(|((who, _), _)| *who == me);
-        ours.map(|(_, cryptor)| (cryptor.enabled(), cryptor.key_index())).collect::<Vec<_>>()
+        let sent = line.sent().into_iter();
+        sent.map(|sent| (sent.is_encrypted(), sent.key_index())).collect::<Vec<_>>()
     };
-    let last = [(true, i32::from(index)); 3];
+    let last = [(true, Some(i32::from(index))); 3];
     comes(&format!("not all is under {index}: {:?}", all()), || all() == last).await;
     let sharp = (VideoKind::Camera, VideoKind::Screen);
     tokio::join!(bjorn.watches(&anna, sharp.0), bjorn.watches(&anna, sharp.1), bjorn.hears(&anna));
@@ -1140,8 +1138,7 @@ async fn nothing_is_sent_while_nobody_knows_who_is_there() {
     let voice = bjorn.voice(&anna).await;
     let sends = || {
         let line = anna.meet.call().unwrap();
-        let sent = line.local().track_publications().into_values();
-        sent.filter(|one| !one.is_muted()).count()
+        line.sent().iter().filter(|one| !one.track.is_silent()).count()
     };
     assert_eq!(sends(), 2);
 
@@ -1181,15 +1178,11 @@ async fn link_sees<T>(call: &LinkCall, what: &str, look: impl Fn(&LinkView) -> O
 }
 
 /// The microphone of the only other one, once it can be heard.
-async fn link_voice(call: &LinkCall) -> livekit::webrtc::audio_track::RtcAudioTrack {
+async fn link_voice(call: &LinkCall) -> spjallapp_meet::call::webrtc::audio_track::RtcAudioTrack {
     link_sees(call, "the voice", |view| {
         let current = view.current.as_ref()?;
         current.people.iter().find(|them| !them.mine && !them.muted && them.link == Link::Ok)?;
-        let (_, other) = call.call()?.room().remote_participants().into_iter().next()?;
-        other.track_publications().into_values().find_map(|one| match one.track()? {
-            livekit::track::RemoteTrack::Audio(track) => Some(track.rtc_track()),
-            livekit::track::RemoteTrack::Video(_) => None,
-        })
+        Some(call.call()?.scene().members.into_iter().next()?.voice?.track)
     })
     .await
 }
@@ -1244,8 +1237,8 @@ async fn by_link_the_microphone_obeys_as_well() {
     })
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let sent: Vec<_> = line.local().track_publications().into_values().collect();
-    assert!(sent.len() == 1 && sent[0].is_muted(), "{sent:?}");
+    let sent = line.sent();
+    assert!(sent.len() == 1 && sent[0].track.is_silent(), "{} are sent", sent.len());
     is_silent(&arrives(&bjorn.call().unwrap(), &line).await).await;
     assert!(is_off(&line));
     anna.ask(CallAsk::Mute(false));

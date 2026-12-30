@@ -11,13 +11,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use libwebrtc::desktop_capturer::{
+    CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions, DesktopFrame,
+};
+use libwebrtc::video_frame::NV12Buffer;
 use linuxvideo::format::{FrameIntervals, FrameSizes, PixFormat, PixelFormat};
 use linuxvideo::stream::ReadStream;
 use linuxvideo::{BufType, CapabilityFlags, Device, Fract, VideoCaptureDevice};
-use livekit::webrtc::desktop_capturer::{
-    CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions, DesktopFrame,
-};
-use livekit::webrtc::video_frame::NV12Buffer;
 use tokio::sync::oneshot;
 
 use crate::frames::{self, Layout, Pace, Patience, Shape};

@@ -30,7 +30,7 @@ pub struct Chosen {
 
 /// Lets the microphone record, or stops it. Playing goes on.
 #[cfg(any(target_os = "ios", target_os = "android"))]
-pub(crate) fn record(audio: &livekit::prelude::PlatformAudio, on: bool) -> anyhow::Result<()> {
+pub(crate) fn record(audio: &spjallapp_call::sound::Audio, on: bool) -> anyhow::Result<()> {
     use anyhow::Context;
     audio.allow_recording(on).context("the microphone")
 }
@@ -50,12 +50,12 @@ mod computer {
     use std::sync::{Arc, Mutex, Weak};
 
     use anyhow::{Context, Result, anyhow, bail};
-    use livekit::prelude::{AudioResult, PlatformAudio, PlayoutDeviceId, RecordingDeviceId};
 
     #[cfg(target_os = "linux")]
     use spjallapp_call::linux as system;
     #[cfg(target_os = "macos")]
     use spjallapp_call::mac as system;
+    use spjallapp_call::sound::{Audio, COUNTED};
     #[cfg(windows)]
     use spjallapp_call::windows as system;
     use spjallapp_call::{VideoKind, Wanted};
@@ -78,7 +78,7 @@ mod computer {
     pub struct Devices {
         chosen: Mutex<Chosen>,
         /// The sound of the call that is on.
-        on: Mutex<Weak<PlatformAudio>>,
+        on: Mutex<Weak<Audio>>,
         /// Tells that call what does not work any more.
         broken: Mutex<Option<UnboundedSender<Broken>>>,
     }
@@ -91,9 +91,9 @@ mod computer {
     fn known(all: impl Iterator<Item = (String, String)>) -> Vec<Known> {
         let mut known = Vec::<Known>::new();
         for (now, name) in all {
-            let counted = now.starts_with("index:");
+            let counted = now.starts_with(COUNTED);
             // Whatever the system uses comes first there, before it comes by its own name.
-            if now == "index:0" && name.to_lowercase().starts_with("default") {
+            if now == format!("{COUNTED}0") && name.to_lowercase().starts_with("default") {
                 continue;
             }
             let same = known.iter().filter(|(one, _)| *one.name == *name).count();
@@ -107,12 +107,12 @@ mod computer {
         known
     }
 
-    fn microphones(audio: &PlatformAudio) -> Vec<Known> {
-        known(audio.recording_devices().map(|one| (one.id.as_str().to_owned(), one.name)))
+    fn microphones(audio: &Audio) -> Vec<Known> {
+        known(audio.microphones().into_iter())
     }
 
-    fn speakers(audio: &PlatformAudio) -> Vec<Known> {
-        known(audio.playout_devices().map(|one| (one.id.as_str().to_owned(), one.name)))
+    fn speakers(audio: &Audio) -> Vec<Known> {
+        known(audio.speakers().into_iter())
     }
 
     /// What WebRTC calls the one that was chosen: nothing for the system's, also in place of one
@@ -127,45 +127,45 @@ mod computer {
         /// It is on, or about to be.
         fn runs(&self) -> bool;
         /// Nothing is whatever the system uses. What was on is on again afterwards, if it can be.
-        fn switch(&self, id: &str) -> AudioResult<()>;
-        fn start(&self) -> AudioResult<()>;
+        fn switch(&self, id: &str) -> Result<()>;
+        fn start(&self) -> Result<()>;
     }
 
-    struct Microphone<'a>(&'a PlatformAudio);
+    struct Microphone<'a>(&'a Audio);
 
     impl Switched for Microphone<'_> {
         fn runs(&self) -> bool {
-            self.0.is_recording_initialized()
+            self.0.records()
         }
 
-        fn switch(&self, id: &str) -> AudioResult<()> {
-            self.0.switch_recording_device(&RecordingDeviceId::from_unchecked_guid(id))
+        fn switch(&self, id: &str) -> Result<()> {
+            self.0.use_microphone(id)
         }
 
-        fn start(&self) -> AudioResult<()> {
-            self.0.start_recording()
+        fn start(&self) -> Result<()> {
+            self.0.record()
         }
     }
 
-    struct Speaker<'a>(&'a PlatformAudio);
+    struct Speaker<'a>(&'a Audio);
 
     impl Switched for Speaker<'_> {
         fn runs(&self) -> bool {
-            self.0.is_playout_initialized()
+            self.0.plays()
         }
 
-        fn switch(&self, id: &str) -> AudioResult<()> {
-            self.0.switch_playout_device(&PlayoutDeviceId::from_unchecked_guid(id))
+        fn switch(&self, id: &str) -> Result<()> {
+            self.0.use_speaker(id)
         }
 
-        fn start(&self) -> AudioResult<()> {
-            self.0.start_playout()
+        fn start(&self) -> Result<()> {
+            self.0.play()
         }
     }
 
     /// Has the one with this id used, or the system's when it does not work. Fails when one that was
     /// on is off now: whatever went wrong, the call must not go on in silence without a word.
-    fn change(one: &impl Switched, id: &str) -> AudioResult<()> {
+    fn change(one: &impl Switched, id: &str) -> Result<()> {
         let was_on = one.runs();
         let Err(error) = one.switch(id) else { return Ok(()) };
         log::warn!("the one that was chosen: {error}");
@@ -175,19 +175,19 @@ mod computer {
         if was_on && !one.runs() { one.start() } else { Ok(()) }
     }
 
-    fn use_microphone(audio: &PlatformAudio, chosen: &Chosen) -> Result<()> {
+    fn use_microphone(audio: &Audio, chosen: &Chosen) -> Result<()> {
         let id = now(&microphones(audio), chosen.microphone.as_ref());
         change(&Microphone(audio), &id).context("the microphone")
     }
 
-    fn use_speaker(audio: &PlatformAudio, chosen: &Chosen) -> Result<()> {
+    fn use_speaker(audio: &Audio, chosen: &Chosen) -> Result<()> {
         let id = now(&speakers(audio), chosen.speaker.as_ref());
         change(&Speaker(audio), &id).context("the speaker")
     }
 
     impl Media for Devices {
         fn sound(&self) -> Result<Sound> {
-            let audio = Arc::new(PlatformAudio::new().context(NO_SOUND)?);
+            let audio = Arc::new(Audio::new().context(NO_SOUND)?);
             let missing = microphones(&audio).is_empty();
             if missing && speakers(&audio).is_empty() {
                 bail!(NO_SOUND);
@@ -201,7 +201,7 @@ mod computer {
             use_speaker(&audio, &chosen)?;
             *self.on.lock().unwrap() = Arc::downgrade(&audio);
             Ok(Sound {
-                source: audio.rtc_source(),
+                source: audio.source(),
                 missing: missing.then(|| anyhow!("no microphone was found: connect one")),
                 keep: Box::new(audio),
             })
@@ -211,13 +211,13 @@ mod computer {
             // Kept until it is done, as another one may be chosen meanwhile, and so that a call that
             // was left has no say in the next.
             let chosen = self.chosen.lock().unwrap();
-            let kept = sound.keep.downcast_ref::<Arc<PlatformAudio>>();
+            let kept = sound.keep.downcast_ref::<Arc<Audio>>();
             let Some(audio) = self.on.lock().unwrap().upgrade() else { return Ok(()) };
             if !kept.is_some_and(|kept| Arc::ptr_eq(kept, &audio)) {
                 return Ok(());
             }
             // While it was off, some may have come and gone, and then they are counted anew.
-            if on && !audio.is_recording_initialized() {
+            if on && !audio.records() {
                 use_microphone(&audio, &chosen)?;
             }
             audio.allow_recording(on).context("the microphone")
@@ -251,7 +251,7 @@ mod computer {
         fn found(&self) -> Found {
             let only = |known: Vec<Known>| known.into_iter().map(|(one, _)| one).collect();
             // This finds the devices and starts none of them.
-            let (microphones, speakers) = match PlatformAudio::new() {
+            let (microphones, speakers) = match Audio::new() {
                 Ok(audio) => (only(microphones(&audio)), only(speakers(&audio))),
                 Err(error) => {
                     log::warn!("no sound devices: {error}");
@@ -291,8 +291,6 @@ mod computer {
     #[cfg(test)]
     mod tests {
         use std::cell::Cell;
-
-        use livekit::prelude::AudioError;
 
         use super::*;
 
@@ -347,17 +345,17 @@ mod computer {
                 self.on.get()
             }
 
-            fn switch(&self, id: &str) -> AudioResult<()> {
+            fn switch(&self, id: &str) -> Result<()> {
                 if self.works.contains(&id) {
                     return Ok(());
                 }
                 self.on.set(false);
-                Err(AudioError::DeviceNotFound)
+                Err(anyhow!("there is no such device"))
             }
 
-            fn start(&self) -> AudioResult<()> {
+            fn start(&self) -> Result<()> {
                 self.on.set(self.starts);
-                if self.starts { Ok(()) } else { Err(AudioError::PlatformInitFailed) }
+                if self.starts { Ok(()) } else { Err(anyhow!("it does not start")) }
             }
         }
 

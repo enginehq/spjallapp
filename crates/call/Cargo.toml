@@ -10,11 +10,18 @@ license.workspace = true
 anyhow.workspace = true
 font8x8 = "0.3"
 futures-util.workspace = true
-livekit.workspace = true
+libwebrtc.workspace = true
 log.workspace = true
-# Only to say which of the two that are in the app does the encrypting: see `connect`.
+# Only to say which of the two that are in the app does the encrypting: see `Call::sit`.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+serde_json = "1"
+spjallapp-wire.workspace = true
 tokio.workspace = true
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+
+[features]
+# What only tests do to a call.
+testing = []
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = "0.6"
@@ -27,12 +34,12 @@ objc2-core-video = "0.3.2"
 objc2-foundation = "0.3.2"
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-# A phone keeps the certificates it trusts where LiveKit does not find them, so the app brings
+# A phone keeps the certificates it trusts where this does not find them, so the app brings
 # Mozilla's. Matrix asks the phone itself.
-livekit = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-# The version that LiveKit wants to be handed.
+# The version that WebRTC wants to be handed.
 jni = "0.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -62,7 +69,7 @@ windows-core = "0.62.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Asks for the screen over D-Bus, which on Wayland needs a loop that somebody runs.
-livekit = { workspace = true, features = ["glib-main-loop"] }
+libwebrtc = { workspace = true, features = ["glib-main-loop"] }
 # V4L2 without C headers or a compiler.
 linuxvideo = "0.3.5"
 # To wait for a picture no longer than wanted, and for the colours, which the other does not tell.

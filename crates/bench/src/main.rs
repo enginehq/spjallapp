@@ -14,23 +14,23 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use futures_util::StreamExt;
-use livekit::options::VideoCodec;
-use livekit::prelude::RemoteTrack;
-use livekit::webrtc::audio_source::native::NativeAudioSource;
-use livekit::webrtc::prelude::*;
-use livekit::webrtc::stats::RtcStats;
-use livekit::webrtc::video_stream::native::NativeVideoStream;
 use spjallapp_call::mac::{Picture, PicturePool};
-use spjallapp_call::{Call, CallEvent, Join, Profile, VideoFeed, VideoKind, now_us};
-use tokio::sync::mpsc::UnboundedReceiver;
+use spjallapp_call::webrtc::audio_source::native::NativeAudioSource;
+use spjallapp_call::webrtc::prelude::*;
+use spjallapp_call::webrtc::stats::RtcStats;
+use spjallapp_call::webrtc::video_codec::VideoCodec;
+use spjallapp_call::webrtc::video_stream::native::NativeVideoStream;
+use spjallapp_call::{
+    Call, Keys, Kind, Profile, RemoteVideo, Scene, Seat, Sent, Track, VideoFeed, VideoKind, now_us,
+};
+use tokio::sync::watch;
 
 use net::{Line, Net};
+use server::relay_ports;
 use spjallapp_call::test_screen::Screen;
 
 #[derive(Clone, Copy, ValueEnum, Debug)]
 enum Codec {
-    /// LiveKit's defaults.
-    Stock,
     H264,
     H265,
     /// Both in software, as on Windows.
@@ -50,6 +50,8 @@ enum Network {
     Squeeze,
     /// The same, of the receiver's.
     SqueezeDown,
+    /// The sender's line has `--narrow` all the time.
+    Narrow,
 }
 
 impl Network {
@@ -60,6 +62,10 @@ impl Network {
             Self::Good => (Line::GOOD, Line::GOOD),
             Self::BadUp => (bad, Line::GOOD),
             Self::BadDown => (Line::GOOD, bad),
+            Self::Narrow => {
+                let rate = (narrow * 1e6) as u64;
+                (Line { delay: Duration::from_millis(10), loss: 0.0, rate }, Line::GOOD)
+            }
             Self::Squeeze | Self::SqueezeDown => {
                 let rate =
                     [20_000_000, (narrow * 1e6) as u64, 15_000_000][(at * 3.0).min(2.0) as usize];
@@ -76,9 +82,6 @@ struct Args {
     codec: Codec,
     #[arg(long, value_enum, default_value = "good")]
     net: Network,
-    /// Which call server is between them.
-    #[arg(long, value_enum, default_value = "ours")]
-    server: server::Which,
     /// How much a bad line loses, in percent.
     #[arg(long, default_value_t = 3.0)]
     loss: f64,
@@ -94,18 +97,12 @@ struct Args {
     height: usize,
     #[arg(long, default_value_t = 60)]
     fps: u32,
-    /// Keep WebRTC's playback buffer in the tuned profiles too.
-    #[arg(long)]
-    buffered: bool,
     /// Tells of every second from the first picture, not only of the whole.
     #[arg(long)]
     trace: bool,
     /// Writes a piece of one scrolling frame here, as sent and as it arrived, side by side (PGM).
     #[arg(long)]
     save: Option<std::path::PathBuf>,
-    /// Have the server repair lost packets (FlexFEC).
-    #[arg(long)]
-    repair: bool,
     /// The receiver has another key: nothing may be seen.
     #[arg(long)]
     wrong_key: bool,
@@ -129,32 +126,34 @@ async fn main() -> Result<()> {
     env_logger::init();
     let args = Args::parse();
     let profile = match args.codec {
-        Codec::Stock => Profile::Stock,
         Codec::H264 => Profile::Tuned(VideoCodec::H264),
         Codec::H265 => Profile::Tuned(VideoCodec::H265),
         Codec::Av1 => Profile::Tuned(VideoCodec::AV1),
         Codec::Vp9 => Profile::Tuned(VideoCodec::VP9),
     };
-    if profile != Profile::Stock && !args.buffered {
-        livekit::webrtc::enable_zero_playout_delay().context("playback without a buffer")?;
-    }
 
     let udp = args.port + 2;
-    let server = server::Server::start(args.server, args.port, udp, args.repair).await?;
-    let net =
-        Net::start(([127, 0, 0, 1], udp).into(), server.media, server::relay_ports(udp)).await?;
+    let server = server::Server::start(args.port, udp).await?;
+    let net = Net::start(([127, 0, 0, 1], udp).into(), server.media, relay_ports(udp)).await?;
 
-    let join = |name: &str, key: &str| -> Result<Join> {
+    let names = ["sender", "receiver"].map(str::to_owned);
+    // Everybody has a key of their own, and here it is the same one.
+    let join = async |name: &str, key: &str| -> Result<(Call, watch::Receiver<Scene>)> {
         let token =
             spjallapp_relay::permission(server::API_KEY, server::API_SECRET, "bench", name)?;
-        Ok(Join { url: server.url.clone(), token, key: key.into() })
+        let keys = Keys::new();
+        for name in names.iter().map(String::as_str).chain([name]) {
+            keys.set(name, 0, key.into());
+        }
+        let sat = Call::sit(Seat { url: server.url.clone(), token, keys }).await?;
+        sat.0.let_in(names.iter().cloned().collect());
+        Ok(sat)
     };
     let key = "one key that both of them have";
-    let (sender, _sender_events) = Call::join(join("sender", key)?).await?;
+    let (sender, _sender_scenes) = join("sender", key).await?;
 
     let feed = VideoFeed::new(args.width as u32, args.height as u32, VideoKind::Screen);
-    let sent = sender.send_video(&feed, VideoKind::Screen, profile).await?;
-    voice(&sender).await?;
+    sender.sends(vec![Track::video(&feed, VideoKind::Screen, profile), voice()]);
     let running = Arc::new(AtomicBool::new(true));
     let made = Arc::new(AtomicU32::new(0));
     let screen = Arc::new(Screen::new(args.width, args.height));
@@ -179,16 +178,18 @@ async fn main() -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), sending)
         .await
         .context("the sender's video did not reach the relay")?;
+    let screen_of = |sent: Vec<Sent>| sent.into_iter().find(|one| one.kind() == Kind::Screen);
+    let sent = screen_of(sender.sent()).context("the screen is not sent")?;
     net.receiver_joins_now();
     let theirs = if args.wrong_key { "a key that is not the same" } else { key };
-    let (receiver, mut events) = Call::join(join("receiver", theirs)?).await?;
+    let (receiver, mut scenes) = join("receiver", theirs).await?;
     let mut others = Vec::new();
     for number in 0..args.others {
-        others.push(Call::join(join(&format!("other {number}"), key)?).await?);
+        others.push(join(&format!("other {number}"), key).await?);
     }
     let stages = args.trace.then(|| tokio::spawn(stages(sent.clone())));
-    let video = remote_video(&mut events).await?;
-    let (mut frames, track) = (NativeVideoStream::new(video.track.rtc_track()), video.track);
+    let video = remote_video(&mut scenes).await?;
+    let mut frames = NativeVideoStream::new(video.track.clone());
 
     let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
     let watcher = tokio::spawn({
@@ -220,11 +221,8 @@ async fn main() -> Result<()> {
     if args.wrong_key {
         tokio::time::sleep(Duration::from_secs(8)).await;
         let count = seen.lock().unwrap().len();
-        let mut failed = false;
-        while let Ok(event) = events.try_recv() {
-            failed |= matches!(event, CallEvent::Encryption { ok: false, .. });
-        }
-        println!("wrong key: {count} frames seen, told that decryption fails: {failed}");
+        let read = scenes.borrow().members.iter().any(|member| member.read);
+        println!("wrong key: {count} frames seen, something could be decrypted: {read}");
         let through = net.counts[1][1].bytes.load(Relaxed);
         println!("encrypted bytes that reached the receiver: {through}");
         running.store(false, Relaxed);
@@ -236,7 +234,7 @@ async fn main() -> Result<()> {
 
     // The bandwidth estimate starts low; a call lives longer than that. The line is what it will be
     // from here on: if it became slower in one step, much would depend on whether the picture moved
-    // in that moment, which is not the same for both servers.
+    // in that moment.
     let (sender_line, receiver_line) = args.net.lines(0.0, args.loss, args.narrow);
     net.set(sender_line, receiver_line);
     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -247,7 +245,7 @@ async fn main() -> Result<()> {
         (line.bytes.load(Relaxed), line.packets.load(Relaxed), line.lost.load(Relaxed))
     };
     let up_before = up();
-    let inbound_before = inbound(&track).await.unwrap_or_default();
+    let inbound_before = inbound(&video).await.unwrap_or_default();
     let heard_before = heard(&receiver).await.context("no voice arrives")?;
     let server_before = server.used()?;
     let start = Instant::now();
@@ -268,7 +266,7 @@ async fn main() -> Result<()> {
     let sent_after = made.load(Relaxed);
     let down = net.counts[1][1].bytes.load(Relaxed) - down_before;
     let encoder = outbound(&sent).await;
-    let inbound = inbound(&track).await.unwrap_or_default();
+    let inbound = inbound(&video).await.unwrap_or_default();
 
     if let Some(stages) = stages {
         stages.abort();
@@ -305,8 +303,7 @@ async fn main() -> Result<()> {
             * 1e3
     );
     println!(
-        "  server {:?}: {:.1}% CPU, {:.0} MB",
-        args.server,
+        "  server: {:.1}% CPU, {:.0} MB",
         (server_after.0 - server_before.0) / took * 100.0,
         server_after.1
     );
@@ -329,18 +326,12 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn remote_video(
-    events: &mut UnboundedReceiver<CallEvent>,
-) -> Result<spjallapp_call::RemoteVideo> {
-    let wait = async {
-        while let Some(event) = events.recv().await {
-            if let CallEvent::Video(video) = event {
-                return Ok(video);
-            }
-        }
-        bail!("the call ended before any video")
-    };
-    tokio::time::timeout(Duration::from_secs(15), wait).await.context("no video after 15 s")?
+async fn remote_video(scenes: &mut watch::Receiver<Scene>) -> Result<RemoteVideo> {
+    let screen = |scene: &Scene| scene.members.iter().find_map(|member| member.screen.clone());
+    let wait = scenes.wait_for(|scene| screen(scene).is_some());
+    let wait = tokio::time::timeout(Duration::from_secs(15), wait).await;
+    let scene = wait.context("no video after 15 s")?.context("the call ended before any video")?;
+    screen(&scene).context("no video")
 }
 
 /// Only of a picture at the size it was sent in: a smaller one has already lost its letters.
@@ -371,31 +362,29 @@ fn side_by_side(screen: &Screen, id: u32, buffer: &BoxVideoBuffer, path: &std::p
 }
 
 /// How the sender's stages do, all the time.
-async fn stages(sent: livekit::publication::LocalTrackPublication) {
+async fn stages(sent: Sent) {
     let start = Instant::now();
     loop {
-        if let Some(track) = sent.track() {
-            for stat in track.get_stats().await.unwrap_or_default() {
-                if let RtcStats::CandidatePair(p) = &stat
-                    && p.candidate_pair.nominated
-                {
-                    let estimate = p.candidate_pair.available_outgoing_bitrate / 1e6;
-                    println!("  line is thought to carry {estimate:.1} Mbit/s");
-                }
-                let RtcStats::OutboundRtp(r) = stat else { continue };
-                println!(
-                    "  sender {:.1} s: encoded {}, {} of them whole, sent {}, encoding took {:.0} ms and waiting to be sent {:.0} ms in all, {} kB, {} packets again of {} asked for",
-                    start.elapsed().as_secs_f64(),
-                    r.outbound.frames_encoded,
-                    r.outbound.key_frames_encoded,
-                    r.outbound.frames_sent,
-                    r.outbound.total_encode_time * 1e3,
-                    r.outbound.total_packet_send_delay * 1e3,
-                    r.sent.bytes_sent / 1000,
-                    r.outbound.retransmitted_packets_sent,
-                    r.outbound.nack_count,
-                );
+        for stat in sent.sender.get_stats().await.unwrap_or_default() {
+            if let RtcStats::CandidatePair(p) = &stat
+                && p.candidate_pair.nominated
+            {
+                let estimate = p.candidate_pair.available_outgoing_bitrate / 1e6;
+                println!("  line is thought to carry {estimate:.1} Mbit/s");
             }
+            let RtcStats::OutboundRtp(r) = stat else { continue };
+            println!(
+                "  sender {:.1} s: encoded {}, {} of them whole, sent {}, encoding took {:.0} ms and waiting to be sent {:.0} ms in all, {} kB, {} packets again of {} asked for",
+                start.elapsed().as_secs_f64(),
+                r.outbound.frames_encoded,
+                r.outbound.key_frames_encoded,
+                r.outbound.frames_sent,
+                r.outbound.total_encode_time * 1e3,
+                r.outbound.total_packet_send_delay * 1e3,
+                r.sent.bytes_sent / 1000,
+                r.outbound.retransmitted_packets_sent,
+                r.outbound.nack_count,
+            );
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -438,17 +427,8 @@ fn report(args: &Args, seen: &[Seen], sent: std::ops::Range<u32>, start: Instant
         at(&all, 0.5)
     };
     println!(
-        "{:?} {:?} {}% {}x{}@{}{}",
-        args.codec,
-        args.net,
-        args.loss,
-        args.width,
-        args.height,
-        args.fps,
-        [(args.buffered, " buffered"), (args.repair, " repair")]
-            .iter()
-            .filter_map(|(on, name)| on.then_some(*name))
-            .collect::<String>()
+        "{:?} {:?} {}% {}x{}@{}",
+        args.codec, args.net, args.loss, args.width, args.height, args.fps
     );
     println!(
         "  {:.1} fps of {:.1} made; late p50 {:.0} p95 {:.0} p99 {:.0} ms; longest gap {:.0} ms, frozen {:.1} s",
@@ -476,8 +456,8 @@ struct Inbound {
     size: (u32, u32),
 }
 
-async fn inbound(track: &livekit::track::RemoteVideoTrack) -> Option<Inbound> {
-    track.get_stats().await.ok()?.into_iter().find_map(|s| match s {
+async fn inbound(video: &RemoteVideo) -> Option<Inbound> {
+    video.receiver.get_stats().await.ok()?.into_iter().find_map(|s| match s {
         RtcStats::InboundRtp(r) => Some(Inbound {
             bytes: r.inbound.bytes_received,
             plis: r.inbound.pli_count,
@@ -489,10 +469,10 @@ async fn inbound(track: &livekit::track::RemoteVideoTrack) -> Option<Inbound> {
 }
 
 /// A tone that comes and goes, as speech does, for as long as the program runs.
-async fn voice(call: &Call) -> Result<()> {
+fn voice() -> Track {
     const RATE: u32 = 48_000;
     let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 100);
-    call.send(&spjallapp_call::Track::microphone(RtcAudioSource::Native(source.clone()))).await?;
+    let track = Track::microphone(RtcAudioSource::Native(source.clone()));
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(10));
         for part in 0u32.. {
@@ -513,7 +493,7 @@ async fn voice(call: &Call) -> Result<()> {
             let _ = source.capture_frame(&frame).await;
         }
     });
-    Ok(())
+    track
 }
 
 struct Heard {
@@ -525,15 +505,8 @@ struct Heard {
 }
 
 async fn heard(call: &Call) -> Option<Heard> {
-    let people = call.room().remote_participants().into_values();
-    let track =
-        people.flat_map(|one| one.track_publications().into_values()).find_map(|one| match one
-            .track()
-        {
-            Some(RemoteTrack::Audio(track)) => Some(track),
-            _ => None,
-        })?;
-    track.get_stats().await.ok()?.into_iter().find_map(|one| match one {
+    let voice = call.scene().members.into_iter().find_map(|member| member.voice)?;
+    voice.receiver.get_stats().await.ok()?.into_iter().find_map(|one| match one {
         RtcStats::InboundRtp(one) => Some(Heard {
             samples: one.inbound.total_samples_received,
             made_up: one.inbound.concealed_samples - one.inbound.silent_concealed_samples,
@@ -544,9 +517,8 @@ async fn heard(call: &Call) -> Option<Heard> {
     })
 }
 
-async fn outbound(sent: &livekit::publication::LocalTrackPublication) -> String {
-    let Some(track) = sent.track() else { return "none".into() };
-    let stats = track.get_stats().await.unwrap_or_default();
+async fn outbound(sent: &Sent) -> String {
+    let stats = sent.sender.get_stats().await.unwrap_or_default();
     let each: Vec<String> = stats
         .into_iter()
         .filter_map(|s| match s {

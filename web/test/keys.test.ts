@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { keyOf, read } from "../src/keys.ts";
-import { sealed } from "../src/sealed.ts";
+import { framesKey, open, seal } from "../src/seal.ts";
 
 const known: { link: string; id: string; who: string; key: string; frames: string }[] = JSON.parse(
   readFileSync(new URL("keys.json", import.meta.url), "utf8"),
@@ -17,25 +17,13 @@ test("keys are the ones the app makes", async () => {
     assert.equal(found.id, id);
     const made = await keyOf(found, who);
     assert.equal(hex(made), key);
-    // What LiveKit makes of it, for the frames themselves.
-    const material = await crypto.subtle.importKey("raw", made, "HKDF", false, ["deriveBits"]);
-    const salt = new TextEncoder().encode("LKFrameEncryptionKey");
-    const info = new ArrayBuffer(128);
-    const last = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, material, 128);
-    assert.equal(hex(last), frames);
+    // And what the frames themselves are encrypted with.
+    const raw = await crypto.subtle.importKey("raw", Buffer.from(frames, "hex"), "AES-GCM", false, ["encrypt"]);
+    const sealed = await seal(new Uint8Array([1, 2, 3]).buffer, 1, raw);
+    assert.equal(hex(await open(sealed, 1, await framesKey(made))), "010203");
   }
 });
 
 test("a link that is not whole is no link", () => {
   for (const link of bad) assert.equal(read(new URL(link)), undefined, link);
-});
-
-test("the server cannot turn encryption off", () => {
-  const off = { enabled: false, encrypted: false, trackId: "x" };
-  assert.deepEqual(sealed({ kind: "enable", data: off }).data.enabled, true);
-  for (const kind of ["decode", "setEncrypted", "updateCodec"]) {
-    assert.deepEqual(sealed({ kind, data: off }), { kind, data: { ...off, encrypted: true } });
-  }
-  const key = { kind: "setKey", data: { key: 1 } };
-  assert.equal(sealed(key), key);
 });

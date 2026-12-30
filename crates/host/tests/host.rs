@@ -141,8 +141,9 @@ async fn everything_goes_where_it_belongs() {
         }
         let calls = client.get(at("/calls/")).send().await.unwrap();
         assert_eq!(calls.text().await.unwrap(), "OK");
-        let calls = client.get(at("/calls/rtc/v1/validate?access_token=x")).send().await.unwrap();
-        assert_eq!(calls.status(), 401);
+        // That is for a web socket, and this is none.
+        let calls = client.get(at("/calls/v1")).send().await.unwrap();
+        assert!(calls.status().is_client_error() && calls.status() != 404, "{}", calls.status());
         let page = client.get(at("/call/page/page.js")).send().await.unwrap();
         assert_eq!(page.headers()["strict-transport-security"], "max-age=31536000");
         assert_eq!(page.text().await.unwrap(), "this is page.js");

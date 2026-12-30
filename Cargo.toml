@@ -17,21 +17,23 @@ spjallapp-model = { path = "crates/model" }
 spjallapp-meet = { path = "crates/meet" }
 spjallapp-guests = { path = "crates/guests" }
 spjallapp-relay = { path = "crates/relay" }
+spjallapp-wire = { path = "crates/wire" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
 log = "0.4"
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process"] }
-livekit = { version = "0.15.0", features = ["rustls-tls-native-roots"] }
+# Google's WebRTC, as LiveKit builds and wraps it.
+libwebrtc = "0.5.2"
 # The revision that matrix-rust-rtc uses: both must have the same `Client`.
 matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4354", "experimental-send-custom-to-device", "experimental-search"] }
 matrix-sdk-base = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["e2e-encryption"] }
 matrix-sdk-sqlite = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["crypto-store"] }
 matrix-sdk-store-encryption = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }
 matrix-sdk-ui = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["unstable-msc4354"] }
-# Who is in a call, everybody's keys, ringing. Not its LiveKit crates: they bring another LiveKit,
-# and would send video without what `crates/call` does for it.
+# Who is in a call, everybody's keys, ringing. Not what it has for sending voice and video: that is
+# `crates/call`.
 matrix-rtc-core = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 matrix-rtc-call = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 matrix-rtc-matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
@@ -54,12 +56,8 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
 
-# LiveKit 0.15.0 with some fixes, which README.md lists. The oldest is in
-# src/rtc_engine/peer_transport.rs (set_remote_description): the bitrate to start at was only put into
-# the offer, but WebRTC reads it from the answer. Without it a shared screen is seconds late at first.
-# Drop this when LiveKit has them.
 [patch.crates-io]
-livekit = { path = "vendor/livekit" }
+# What Google's WebRTC is wrapped with, with some fixes, which README.md lists.
 webrtc-sys = { path = "vendor/webrtc-sys" }
 # So that our call server has nothing in it that is written in C. Its Cargo.toml says what changed.
 str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }

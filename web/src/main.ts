@@ -1,9 +1,11 @@
 // From opening the link to leaving the call.
 
-import { type LocalAudioTrack, type LocalVideoTrack, TrackEvent, isE2EESupported } from "livekit-client";
-import { Call, type Ended, openCamera, openMicrophone } from "./call.ts";
+import { Call, type Ended } from "./call.ts";
+import { openCamera, openMicrophone } from "./devices.ts";
 import { type Link, read } from "./keys.ts";
+import { canSeal } from "./sealer.ts";
 import { type Refusal, Refused, join, look } from "./service.ts";
+import { Video } from "./video.ts";
 import { Lobby, Room, say } from "./view.ts";
 import { words as w } from "./words.ts";
 
@@ -23,13 +25,13 @@ function denied(error: unknown, no: string, missing: string): string {
 
 let link: Link;
 /** Kept for coming back, in this page only. */
-let microphone: LocalAudioTrack | undefined;
-let camera: LocalVideoTrack | undefined;
+let microphone: MediaStreamTrack | undefined;
+let camera: Video | undefined;
 
 function start(): void {
   const found = read(new URL(location.href));
   if (!found) return say(w.end_broken, w.end_broken_help);
-  if (!window.isSecureContext || !navigator.mediaDevices || !isE2EESupported()) {
+  if (!window.isSecureContext || !navigator.mediaDevices || !canSeal()) {
     return say(w.end_old, w.end_old_help);
   }
   link = found;
@@ -75,7 +77,7 @@ async function lobby(): Promise<void> {
           if (gone) return opened.stop();
           microphone = opened;
           // Pulled out, or the browser took back what it had allowed.
-          opened.once(TrackEvent.Ended, () => {
+          opened.addEventListener("ended", () => {
             if (microphone !== opened) return;
             microphone = undefined;
             set();
@@ -87,16 +89,16 @@ async function lobby(): Promise<void> {
     camera: () =>
       void once("camera", async () => {
         if (camera) {
-          camera.stop();
+          camera.track.stop();
           camera = undefined;
           return;
         }
         try {
           const opened = await openCamera();
           if (gone) return opened.stop();
-          camera = opened;
-          opened.once(TrackEvent.Ended, () => {
-            if (camera !== opened) return;
+          camera = new Video(opened);
+          opened.addEventListener("ended", () => {
+            if (camera?.track !== opened) return;
             camera = undefined;
             set();
           });
@@ -127,7 +129,7 @@ async function lobby(): Promise<void> {
 
 function stop(): void {
   microphone?.stop();
-  camera?.stop();
+  camera?.track.stop();
   microphone = camera = undefined;
 }
 
@@ -148,7 +150,7 @@ function talk(call: Call): void {
     camera: () => void attempt(() => call.camera(!me().camera), w.no_camera, w.missing_camera),
     share: () => void attempt(() => call.share(!me().screen), w.no_screen, w.no_screen),
     sound: () => void call.sound(),
-    leave: () => void call.leave(),
+    leave: () => call.leave(),
   });
   const set = () => {
     const people = call.people();
@@ -186,8 +188,8 @@ function talk(call: Call): void {
   if (call.ended) return end(call.ended);
   const [sound, picture] = [microphone, camera];
   microphone = camera = undefined;
-  if (sound) void attempt(() => call.send(sound), w.no_microphone, w.missing_microphone);
-  if (picture) void attempt(() => call.send(picture), w.no_camera, w.missing_camera);
+  if (sound) call.send("microphone", sound);
+  if (picture) call.send("camera", picture.track);
 }
 
 /** A phone would turn its screen off, and the camera with it. Returns how to let it. */

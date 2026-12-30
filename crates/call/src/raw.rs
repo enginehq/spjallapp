@@ -3,11 +3,11 @@
 
 use std::ffi::c_int;
 
-use livekit::webrtc::video_frame::{NV12Buffer, VideoBuffer};
+use libwebrtc::video_frame::{NV12Buffer, VideoBuffer};
 
 use crate::frames::{Layout, holds, nv12, picture};
 
-// SAFETY: as libyuv's headers have them; WebRTC's library, which LiveKit links, contains them.
+// SAFETY: as libyuv's headers have them; WebRTC's library, which is linked anyway, contains them.
 unsafe extern "C" {
     fn YUY2ToNV12(
         from: *const u8,

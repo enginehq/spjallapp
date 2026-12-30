@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use futures_util::FutureExt;
-use livekit::prelude::{LocalTrack, TrackSource};
-use spjallapp_call::{Call, NothingChosen, Profile, Sent, Track, VideoKind, Wanted};
+use spjallapp_call::{Call, NothingChosen, Profile, Track, VideoKind, Wanted};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -27,6 +25,9 @@ pub struct Ours {
     muted: bool,
     mic: Mic,
     ear: Ear,
+    /// Which connection of the call the microphone was last looked at in: see
+    /// [`Call::connections`].
+    connections: u64,
     sound: Sending<Sound>,
     camera: Sending<Captured>,
     screen: Sending<Captured>,
@@ -45,14 +46,11 @@ struct Sending<T> {
     number: u64,
     /// Whether the one that is being opened is still to be.
     wanted: Wanted,
+    /// What the call is to send of it.
     track: Option<Track>,
-    /// What a video was sent with.
+    /// What a video is sent with.
     profile: Option<Profile>,
-    sent: Option<Sent>,
-    /// What is sent, or about to be, must not be any more. It is silent until it is taken down, and
-    /// nothing new is opened or sent before that.
-    stale: bool,
-    /// Something is being done about it: what comes after that, comes after that.
+    /// It is being opened.
     busy: bool,
 }
 
@@ -91,17 +89,6 @@ enum Done {
     Captured(VideoKind, u64, Result<Captured>),
     /// The pictures of a source stopped coming.
     Ended(VideoKind, u64, Option<anyhow::Error>),
-    SentSound(Tried),
-    SentVideo(VideoKind, Tried),
-    Stopped(VideoKind),
-}
-
-/// How sending went.
-enum Tried {
-    Sent,
-    /// The connection went away meanwhile. It is sent again on the next.
-    Interrupted,
-    Failed(anyhow::Error),
 }
 
 const KINDS: [VideoKind; 2] = [VideoKind::Camera, VideoKind::Screen];
@@ -115,8 +102,6 @@ impl<T> Sending<T> {
             wanted: Wanted::default(),
             track: None,
             profile: None,
-            sent: None,
-            stale: false,
             busy: false,
         }
     }
@@ -130,19 +115,21 @@ impl<T> Sending<T> {
         self.take_down();
     }
 
+    /// Nothing of it comes through from now on, however long the server takes to know.
     fn take_down(&mut self) {
-        self.stale = self.sent.is_some() || self.busy && self.track.is_some();
         self.silence(true);
+        self.track = None;
     }
 
     fn silence(&self, on: bool) {
         if let Some(track) = &self.track {
             track.silence(on);
         }
-        // The same one, usually.
-        if let Some(sent) = &self.sent {
-            sent.silence(on);
-        }
+    }
+
+    /// Why the call does not send it, although it should.
+    fn trouble(&self) -> Option<anyhow::Error> {
+        self.track.as_ref()?.trouble().map(anyhow::Error::msg)
     }
 }
 
@@ -154,6 +141,7 @@ impl Ours {
             muted,
             mic: Mic::Fine,
             ear: Ear::default(),
+            connections: 0,
             sound: Sending::new(true),
             camera: Sending::new(camera),
             screen: Sending::new(false),
@@ -211,13 +199,9 @@ impl Ours {
         self.muted || self.mic != Mic::Fine
     }
 
-    /// The connection to the call's server is gone, and all we sent on it.
+    /// The call is gone. The next one sends the same.
     pub fn disconnected(&mut self) {
-        self.sound.sent = None;
-        self.ear.again = true;
-        for kind in KINDS {
-            self.video(kind).sent = None;
-        }
+        self.connections = 0;
     }
 
     /// Takes everything one step nearer to how it should be. What takes time is done beside: see
@@ -228,27 +212,34 @@ impl Ours {
         silent: bool,
         profile: impl Fn(VideoKind) -> Profile,
     ) {
-        // What is really sent is not always what we sent last: see [`Sent`].
         if let Some(call) = call {
-            let sid = |sent: &Option<Sent>| sent.as_ref().map(|sent| sent.publication.sid());
-            let before = sid(&self.sound.sent);
-            self.sound.sent = call.sent(TrackSource::Microphone, self.sound.sent.take());
-            self.ear.again |= sid(&self.sound.sent) != before;
-            self.camera.sent = call.sent(TrackSource::Camera, self.camera.sent.take());
-            self.screen.sent = call.sent(TrackSource::Screenshare, self.screen.sent.take());
+            let connections = call.connections();
+            self.ear.again |= connections != std::mem::replace(&mut self.connections, connections);
         }
-        self.sound.silence(self.is_muted() || silent);
-        self.advance_ear();
-        // While it is not settled, what looks as if it were not sent is about to be.
-        let call = call.filter(|call| call.is_settled());
-        self.advance_sound(call);
+        if let Some(error) = self.sound.trouble() {
+            // The others can still be heard with what was opened, so that stays.
+            self.sound.take_down();
+            self.no_microphone(&error);
+        }
         for kind in KINDS {
-            self.advance_video(kind, call, silent, profile(kind));
+            if let Some(error) = self.video(kind).trouble() {
+                self.failed(kind, &error);
+            }
+        }
+        self.advance_sound();
+        self.sound.silence(self.is_muted() || silent);
+        self.advance_ear(call);
+        for kind in KINDS {
+            self.advance_video(kind, call.is_some(), silent, profile(kind));
+        }
+        if let Some(call) = call {
+            let tracks = [&self.sound.track, &self.camera.track, &self.screen.track];
+            call.sends(tracks.into_iter().flatten().cloned().collect());
         }
     }
 
     /// Turns the microphone on when somebody is to hear it, and off when nobody has been for a while.
-    fn advance_ear(&mut self) {
+    fn advance_ear(&mut self, call: Option<&Arc<Call>>) {
         if self.muted || self.mic == Mic::Failed {
             self.ear.muted.get_or_insert_with(Instant::now);
         } else {
@@ -257,9 +248,16 @@ impl Ours {
         if self.ear.busy {
             return;
         }
+        let is_sent = |track: &Track| {
+            call.is_some_and(|call| call.sent().iter().any(|sent| sent.track == *track))
+        };
         let on = match self.ear.muted {
             Some(_) if self.closes().is_some_and(|then| then <= Instant::now()) => false,
-            None if self.sound.sent.is_some() && (!self.ear.open || self.ear.again) => true,
+            None if (!self.ear.open || self.ear.again)
+                && self.sound.track.as_ref().is_some_and(is_sent) =>
+            {
+                true
+            }
             _ => return,
         };
         // One that is not there is not sent either.
@@ -289,23 +287,18 @@ impl Ours {
         });
     }
 
-    fn advance_sound(&mut self, call: Option<&Arc<Call>>) {
+    fn advance_sound(&mut self) {
         if self.sound.busy || self.mic == Mic::Failed {
             return;
         }
         let Some(sound) = self.sound.source.as_ref().filter(|sound| sound.missing.is_none()) else {
             return self.open_sound();
         };
-        if let Some(call) = call
-            && self.sound.sent.is_none()
-        {
+        self.sound.track.get_or_insert_with(|| {
             let track = Track::microphone(sound.source.clone());
             track.silence(true);
-            self.sound.track = Some(track.clone());
-            self.sound.busy = true;
-            let call = call.clone();
-            self.work.spawn(async move { Done::SentSound(send(&call, &track).await) });
-        }
+            track
+        });
     }
 
     fn open_sound(&mut self) {
@@ -314,46 +307,18 @@ impl Ours {
         self.work.spawn_blocking(move || Done::Sound(safely(|| media.sound())));
     }
 
-    fn advance_video(
-        &mut self,
-        kind: VideoKind,
-        call: Option<&Arc<Call>>,
-        silent: bool,
-        profile: Profile,
-    ) {
+    fn advance_video(&mut self, kind: VideoKind, there: bool, silent: bool, profile: Profile) {
         let media = self.media.clone();
         let (video, work) = match kind {
             VideoKind::Camera => (&mut self.camera, &mut self.work),
             VideoKind::Screen => (&mut self.screen, &mut self.work),
         };
         // Somebody came who cannot decode it, or went: it is sent anew, with another codec.
-        if video.sent.is_some() && video.profile != Some(profile) {
+        if video.profile != Some(profile) {
             video.take_down();
         }
-        video.silence(silent || video.stale);
-        if video.busy {
-            return;
-        }
-        if video.stale {
-            match (&video.sent, call) {
-                (Some(sent), Some(call)) => {
-                    video.busy = true;
-                    let (call, sent) = (call.clone(), sent.clone());
-                    work.spawn(async move {
-                        let stopped = AssertUnwindSafe(call.stop_sending(&sent.publication));
-                        if stopped.catch_unwind().await.is_err() {
-                            log::error!("a video could not be stopped");
-                        }
-                        Done::Stopped(kind)
-                    });
-                    return;
-                }
-                // It may be on its way from one connection to the next.
-                (Some(_), None) => return,
-                (None, _) => (video.stale, video.track) = (false, None),
-            }
-        }
-        if !video.on {
+        video.silence(silent);
+        if video.busy || !video.on {
             return;
         }
         let Some(source) = &video.source else {
@@ -365,16 +330,10 @@ impl Ours {
             });
             return;
         };
-        if let Some(call) = call
-            && video.sent.is_none()
-            && !silent
-        {
-            // The task has the track and not the capture, which ends when we let go of it.
-            let track = Track::video(&source.feed, kind, profile);
-            (video.track, video.profile) = (Some(track.clone()), Some(profile));
-            video.busy = true;
-            let call = call.clone();
-            work.spawn(async move { Done::SentVideo(kind, send(&call, &track).await) });
+        if there && !silent && video.track.is_none() {
+            // The track does not have the capture, which ends when we let go of it.
+            video.track = Some(Track::video(&source.feed, kind, profile));
+            video.profile = Some(profile);
         }
     }
 
@@ -476,27 +435,6 @@ impl Ours {
                     None => self.turn(kind, false),
                 }
             }
-            Done::SentSound(tried) => {
-                self.sound.busy = false;
-                match tried {
-                    // Whether it can be heard is seen when it is turned on.
-                    Tried::Sent => self.ear.again = true,
-                    Tried::Interrupted => {}
-                    // The others can still be heard with what was opened, so that stays.
-                    Tried::Failed(error) => self.no_microphone(&error),
-                }
-            }
-            Done::SentVideo(kind, tried) => {
-                let video = self.video(kind);
-                video.busy = false;
-                if let Tried::Failed(error) = tried {
-                    // Of one that was let go nobody wants to know.
-                    if !video.stale {
-                        self.failed(kind, &error);
-                    }
-                }
-            }
-            Done::Stopped(kind) => self.video(kind).busy = false,
         }
     }
 
@@ -533,8 +471,8 @@ impl Ours {
     /// What we see of ourselves: the camera and the screen.
     pub fn seen(&self) -> (Option<Video>, Option<Video>) {
         let seen = |video: &Sending<Captured>| {
-            let sent = video.sent.as_ref().filter(|_| video.on && !video.stale)?;
-            Some(Video { id: sent.publication.sid().to_string().into(), track: sent.video()? })
+            let track = video.track.as_ref()?;
+            Some(Video { id: format!("ours/{}", track.id()).into(), track: track.picture()? })
         };
         (seen(&self.camera), seen(&self.screen))
     }
@@ -542,20 +480,13 @@ impl Ours {
     /// The microphone, the camera and the screen are off from now on, and the others hear and see
     /// nothing, however long the goodbye takes.
     pub fn hush(&mut self, call: Option<&Arc<Call>>) {
-        // What is on its way from one connection to the next is only known to us.
         self.sound.let_go();
         self.ear = Ear::default();
         self.camera.let_go();
         self.screen.let_go();
         self.work.abort_all();
-        for publication in
-            call.iter().flat_map(|call| call.local().track_publications().into_values())
-        {
-            match publication.track() {
-                Some(LocalTrack::Audio(track)) => track.disable(),
-                Some(LocalTrack::Video(track)) => track.disable(),
-                None => {}
-            }
+        if let Some(call) = call {
+            call.sends(Vec::new());
         }
     }
 }
@@ -573,23 +504,11 @@ fn safely<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("this failed badly")))
 }
 
-async fn send(call: &Call, track: &Track) -> Tried {
-    let sent = AssertUnwindSafe(call.send(track)).catch_unwind().await;
-    match sent.unwrap_or_else(|_| Err(anyhow!("sending failed badly"))) {
-        Ok(_) => Tried::Sent,
-        Err(error) if !call.is_settled() => {
-            log::warn!("{error:#}");
-            Tried::Interrupted
-        }
-        Err(error) => Tried::Failed(error),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::MadeUp;
-    use livekit::options::VideoCodec;
+    use spjallapp_call::webrtc::video_codec::VideoCodec;
 
     fn silent(ours: &Ours) -> bool {
         ours.sound.track.as_ref().unwrap().is_silent()
@@ -601,8 +520,6 @@ mod tests {
     async fn unmuting_waits_until_somebody_may_hear() {
         let mut ours = Ours::new(Arc::new(MadeUp::default()), false, false);
         ours.step().await;
-        let source = ours.sound.source.as_ref().unwrap().source.clone();
-        ours.sound.track = Some(Track::microphone(source));
         let profile = |_| Profile::Tuned(VideoCodec::VP8);
         ours.advance(None, false, profile);
         assert!(!silent(&ours));

@@ -1,9 +1,9 @@
 // What stands on the page. It says what was pressed, and does nothing about it.
 
-import type { VideoTrack } from "livekit-client";
 import type { Person } from "./call.ts";
 import { type Icon, icon } from "./icons.ts";
 import { type Place, beside, places } from "./places.ts";
+import type { Video } from "./video.ts";
 import { when, words as w } from "./words.ts";
 
 type Child = Node | string | undefined | false;
@@ -62,11 +62,11 @@ class Round {
 /** Keeps one video element on one track, however often it is asked. */
 class Picture {
   readonly element = h("video", { playsinline: true, "aria-hidden": "true" });
-  #track?: VideoTrack;
+  #track?: Video;
   constructor() {
     this.element.muted = true;
   }
-  set(track?: VideoTrack): void {
+  set(track?: Video): void {
     if (track === this.#track) return;
     this.#track?.detach(this.element);
     this.#track = track;
@@ -76,7 +76,7 @@ class Picture {
 
 export interface Ahead {
   microphone: boolean;
-  camera?: VideoTrack;
+  camera?: Video;
 }
 
 /** Before the call: a name, and how it will look. */

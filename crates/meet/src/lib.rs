@@ -77,10 +77,6 @@ impl Meet {
         client: watch::Receiver<Option<Client>>,
         options: Options,
     ) -> Self {
-        // Pictures are shown as they come. It must be said before the first call of the app.
-        if let Err(error) = livekit::webrtc::enable_zero_playout_delay() {
-            log::warn!("playback keeps its buffer: {error}");
-        }
         let desk = Arc::new(Desk::new(options));
         let (asks, waiting) = mpsc::unbounded_channel();
         let work = runtime.spawn(work::run(desk.clone(), client, waiting));
@@ -110,14 +106,10 @@ impl Meet {
 
     /// What comes out of the microphone of [`Somebody::id`], after it was decrypted.
     #[cfg(feature = "testing")]
-    pub fn sound_of(&self, id: &str) -> Option<livekit::webrtc::audio_track::RtcAudioTrack> {
+    pub fn sound_of(&self, id: &str) -> Option<spjallapp_call::RemoteVoice> {
         let name = self.desk.names.lock().unwrap().get(id)?.clone();
-        let there = self.call()?.room().remote_participants();
-        let person = there.into_values().find(|person| person.identity().as_str() == name)?;
-        person.track_publications().into_values().find_map(|one| match one.track()? {
-            livekit::prelude::RemoteTrack::Audio(track) => Some(track.rtc_track()),
-            livekit::prelude::RemoteTrack::Video(_) => None,
-        })
+        let scene = self.call()?.scene();
+        scene.members.into_iter().find(|member| member.who == name)?.voice
     }
 
     /// Leaves, and waits until we are in no call any more and the server has told the others, or a

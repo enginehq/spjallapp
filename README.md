@@ -5,20 +5,22 @@ yourself. Early: it works on a Mac and an iPhone, has been tried in an Android e
 messages that matter yet.
 
 Chats are [Matrix](https://matrix.org), so the encryption is Matrix's own and not something made up
-here. Calls are MatrixRTC. The app sends and receives them with [LiveKit](https://livekit.io)'s Rust
-SDK, which has some fixes of ours, through a call server that we wrote ourselves. The windows are drawn
-with [Rune](https://github.com/anomalyco/rune).
+here. Who is in a call, and everybody's keys for it, is MatrixRTC. Voice and video go over
+[WebRTC](https://webrtc.org), Google's own library, through a call server that we wrote ourselves and in
+words of our own, so other Matrix apps cannot join these calls. The windows are drawn with
+[Rune](https://github.com/anomalyco/rune).
 
 - `crates/app`: the app, all of the below put together, with the system's notices. The library
   `spjallapp` is the same for all systems; `crates/android` is what Android starts it with.
-- `crates/ui`: the windows. They know nothing of Matrix or LiveKit.
+- `crates/ui`: the windows. They know nothing of Matrix or WebRTC.
 - `crates/model`: what goes between the windows and the rest, as plain types.
 - `crates/chat`: accounts, chats, devices and the checking of who is who.
 - `crates/meet`: calls in chats: who is in one, ringing and keys.
-- `crates/call`: one call: capturing, sending, receiving.
+- `crates/call`: one call: capturing, sending, receiving, and staying in it when the line breaks.
 - `crates/relay`: the call server, which passes on the encrypted voice, video and screens of everybody
-  in a call. It speaks the part of LiveKit's language that our app and page use, so both work with
-  LiveKit's server as well.
+  in a call. The chat server and `crates/guests` manage it in the words of LiveKit's server, which are
+  those that the chat server knows.
+- `crates/wire`: what those two say to each other. `web/src/wire.ts` is the same for the page.
 - `crates/guests`: the service behind links to calls, which people without an account open in a
   browser. `web`: the page they get.
 - `crates/host`: those two and the way in from the web with its certificate, as one program for a
@@ -28,19 +30,7 @@ with [Rune](https://github.com/anomalyco/rune).
 - `crates/servers`: all servers on one machine, for tests and for trying it.
 - `crates/bench`, `crates/spike`: measures a shared screen over made-up bad networks, and a bare
   window around a call. `compare/iroh-live` measures iroh-live the same way, in its own workspace.
-- `vendor/livekit`: LiveKit's Rust SDK 0.15.0 with some fixes: the first seconds of a screen are no
-  longer sent at 0.3 Mbit/s (`src/rtc_engine/peer_transport.rs`, `start_bitrate_answered`), a track
-  that is muted is always switched off, also after a new connection, and the call's server cannot
-  switch it on (`src/room/track/mod.rs`, `src/room/mod.rs`), and what is said of the tracks one wants
-  is said in order (`src/room/participant/remote_participant.rs`). A track is off until it is
-  encrypted (`hold` in `src/room/track/mod.rs`), no offer is made while a sender is only half set up,
-  which could have a video arrive as VP8 and then not at all (`hold_offers` in
-  `src/rtc_engine/peer_transport.rs`), whoever asks for a new offer while the last one is just being
-  finished gets one, without which nothing new ever arrived, and an offer that is never answered
-  begins the connection anew (both `src/rtc_engine/rtc_session.rs`), nonsense from the call's server is an error and not the end of the
-  app, a microphone or speaker that could not be changed goes on, and a microphone can be off
-  while the others are heard (both `src/platform_audio/mod.rs`).
-- `vendor/webrtc-sys`: its WebRTC wrapper 0.4.2 with six changes: 3% of lost packets no longer
+- `vendor/webrtc-sys`: what LiveKit wraps Google's WebRTC with, 0.4.2, with six changes: 3% of lost packets no longer
   chokes the sender (`src/peer_connection_factory.cpp`, `HoldRateOnLossFieldTrials`), an NV12
   picture shown where it is made no longer ends the app and one with ten bits a colour is turned
   into eight (both `src/video_frame_buffer.cpp`), a screen on X11 has the pointer in it
@@ -92,8 +82,8 @@ camera, the microphone, where the sound comes out, and a call while the phone is
 A phone does not tell of messages and calls while the app is closed. That needs a service that wakes
 the phone through Apple and Google, which is not made yet.
 
-Everybody in a call says what they can decode, in the names of their tracks, and a video is sent
-with the best that all of them have: H.265 while everybody has it, as Macs do. LiveKit has no
+Everybody in a call says what they can decode, and a video is sent
+with the best that all of them have: H.265 while everybody has it, as Macs do. This WebRTC has no
 hardware encoder on Windows and none for H.265 on most Linux machines, so there a screen is VP9,
 made by the processor. `crates/call/src/codecs.rs` decides.
 
@@ -117,7 +107,7 @@ What that does not do:
 - The server sees who made a link and until when it lasts, the names and internet addresses of those
   who join, when, who is speaking and how much is sent. It does not see the secret, sound or pictures.
 
-The page is made with Node 24 or newer, and has one dependency, `livekit-client`:
+The page is made with Node 24 or newer, and has nothing in it that is not ours:
 
     cd web
     npm ci
@@ -152,18 +142,15 @@ The tests of `crates/chat` and `crates/meet` start servers of their own, and ski
 it when the servers are not installed. One of them joins a call by link with a real browser without a
 window, when Playwright's Chromium or Chrome is there. That browser cannot reach the microphone, the
 camera or the speakers. That `crates/host` gets a certificate is only tested with Let's Encrypt's own
-test server: `crates/host/tests/host.rs` says how. With `SPJALLAPP_CALLS=livekit` LiveKit's call server
-is used instead of ours, to see which of the two a mistake is in.
+test server: `crates/host/tests/host.rs` says how.
 
 ## Measure it
 
     cargo build --release
     RUST_LOG=off target/release/spjallapp-bench --codec h265 --net bad-up
-    RUST_LOG=off target/release/spjallapp-bench --codec h265 --net bad-up --server livekit
 
-The second one has LiveKit's server in the middle (`brew install livekit`) instead of ours. `--help`
-tells the rest. The numbers are only good on a machine that is not busy. Runs at the same
-time need `--port`s 200 apart.
+`--help` tells the rest. The numbers are only good on a machine that is not busy. Runs at the same time
+need `--port`s 200 apart.
 
 ## Licence
 
