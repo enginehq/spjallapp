@@ -12,6 +12,8 @@ words of our own, so other Matrix apps cannot join these calls. The windows are 
 
 - `crates/app`: the app, all of the below put together, with the system's notices. The library
   `spjallapp` is the same for all systems; `crates/android` is what Android starts it with.
+- `crates/notice`: the part of the app that an iPhone starts for a notice while the app is closed, to
+  write in who it is from and what it says.
 - `crates/ui`: the windows. They know nothing of Matrix or WebRTC.
 - `crates/model`: what goes between the windows and the rest, as plain types.
 - `crates/chat`: accounts, chats, devices and the checking of who is who.
@@ -80,7 +82,9 @@ with made-up pictures have been tried in both. What only a real phone can show h
 camera, the microphone, where the sound comes out, and a call while the phone is locked.
 
 An iPhone tells of messages and calls while the app is closed when the server may ask Apple to wake
-it: see "Wake iPhones" in `server/host/README.md`. An Android phone does not yet.
+it: see "Wake iPhones" in `server/host/README.md`. The phone itself writes in who a message is from
+and what it says, with a copy of the keys that the app keeps for that (`crates/chat/src/peek.rs`). An
+Android phone does not yet.
 
 Everybody in a call says what they can decode, and a video is sent
 with the best that all of them have: H.265 while everybody has it, as Macs do. This WebRTC has no

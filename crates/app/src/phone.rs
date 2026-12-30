@@ -76,6 +76,8 @@ pub fn start(
         let () = msg_send![&*config, setSupportsVideo: true];
         let () = msg_send![&*config, setMaximumCallGroups: 1usize];
         let () = msg_send![&*config, setMaximumCallsPerCallGroup: 1usize];
+        let icon = NSData::with_bytes(include_bytes!("../icon/call.png"));
+        let () = msg_send![&*config, setIconTemplateImageData: &*icon];
         // That list goes to iCloud.
         let () = msg_send![&*config, setIncludesCallsInRecents: false];
         let screen: Retained<AnyObject> = {
@@ -260,13 +262,13 @@ impl Phone {
         });
         // SAFETY: CallKit's classes and methods as its headers have them.
         unsafe {
-            // `CXHandleTypeGeneric`.
+            // `CXHandleTypeGeneric`. The name is only said here, as Apple's own example does: with
+            // the same as the caller's name beside it, there was an empty line above it.
             let new: *mut AnyObject = msg_send![class(c"CXHandle"), alloc];
             let who: *mut AnyObject = msg_send![new, initWithType: 1isize, value: &*from];
             let who = Retained::from_raw(who).expect("CallKit makes it");
             let update: Retained<AnyObject> = msg_send![class(c"CXCallUpdate"), new];
             let () = msg_send![&*update, setRemoteHandle: &*who];
-            let () = msg_send![&*update, setLocalizedCallerName: &*from];
             let () = msg_send![&*update, setHasVideo: shown.video];
             let () = msg_send![&*update, setSupportsHolding: false];
             let () = msg_send![&*update, setSupportsGrouping: false];

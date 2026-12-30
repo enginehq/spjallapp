@@ -10,6 +10,7 @@ mod keep;
 mod lines;
 mod list;
 mod open;
+mod peek;
 mod people;
 mod safety;
 mod search;
@@ -23,8 +24,10 @@ mod words;
 pub use keep::Keychain;
 pub use keep::{InFile, Secrets};
 pub use matrix_sdk;
+pub use peek::{Said, peek};
 pub use spjallapp_push::Key;
 pub use woken::Phone;
+pub use words::{invited, started};
 
 use account::House;
 use futures_util::future::BoxFuture;
@@ -42,6 +45,9 @@ pub struct Options {
     pub home: PathBuf,
     /// Where the key to them is kept.
     pub secrets: Arc<dyn Secrets>,
+    /// Where [`peek`] finds a copy of the keys to the messages, sealed as they are. A folder for
+    /// nothing else.
+    pub spare: Option<PathBuf>,
     /// What this device is called in the list of devices.
     pub device: String,
     /// Called, from any thread, when [`Chat::view`] has something new.

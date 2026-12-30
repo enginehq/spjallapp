@@ -5,12 +5,16 @@
 # `app-ios.sh device` makes out/ios/Spjallapp.app for a real phone, which takes only signed apps:
 #   SPJALLAPP_SIGN     the certificate, as `security find-identity -v -p codesigning` names it
 #   SPJALLAPP_PROFILE  the .mobileprovision from Apple's developer site
+#   SPJALLAPP_NOTICE_PROFILE  the one for app.spjall.notice, the part that writes the words into
+#                      notices. Both have to be in the App Group group.app.spjall. Without it notices
+#                      only say that there is a message.
 #   xcrun devicectl device install app --device DEVICE out/ios/Spjallapp.app
 # SPJALLAPP_ID is for a profile that is of another app id than ours.
 # PROFILE=debug builds quicker, for trying things.
 set -eu
 cd "$(dirname "$0")/.."
 id=${SPJALLAPP_ID:-app.spjall}
+group=group.app.spjall
 profile=${PROFILE:-release}
 case ${1:-sim} in
   sim) target=aarch64-apple-ios-sim out=out/ios-sim platform=iphonesimulator system=iPhoneSimulator ;;
@@ -24,7 +28,8 @@ fi
 if [ "$target" = aarch64-apple-ios ]; then
   said=$(mktemp)
   rights=$(mktemp)
-  trap 'rm -f "$said" "$rights"' EXIT
+  notice_rights=$(mktemp)
+  trap 'rm -f "$said" "$rights" "$notice_rights"' EXIT
   security cms -D -i "$SPJALLAPP_PROFILE" -o "$said"
   of() { plutil -extract "$1" raw -o - "$said"; }
   # Which of Apple's two servers can wake the app. Only a build for trying things uses the other one.
@@ -41,33 +46,57 @@ quiet="target.'cfg(all())'.rustflags=['--remap-path-prefix=$HOME=~']"
 under=$(echo "$target" | tr - _)
 export "CFLAGS_$under=-ffile-prefix-map=$HOME=~" "CXXFLAGS_$under=-ffile-prefix-map=$HOME=~"
 if [ "$profile" = release ]; then set -- --release; else set --; fi
+unset SPJALLAPP_RIGHTS SPJALLAPP_NOTICE_RIGHTS
 if [ "$platform" = iphonesimulator ]; then
   # Without an id of its own an app has no Keychain. A phone takes it from the signature, a
   # simulator from the program itself.
   mkdir -p "$CARGO_TARGET_DIR"
-  rights=$(cd "$CARGO_TARGET_DIR" && pwd)/simulator.plist
-  cat > "$rights" <<EOF
+  there=$(cd "$CARGO_TARGET_DIR" && pwd)
+  export SPJALLAPP_RIGHTS="$there/simulator.plist" SPJALLAPP_NOTICE_RIGHTS="$there/notice.plist"
+  cat > "$SPJALLAPP_RIGHTS" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>application-identifier</key><string>SIMULATOR0.$id</string>
   <key>aps-environment</key><string>development</string>
+  <key>com.apple.security.application-groups</key><array><string>$group</string></array>
 </dict></plist>
 EOF
-  set -- "$@" -- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$rights"
+  # It reads what the app has in the Keychain.
+  cat > "$SPJALLAPP_NOTICE_RIGHTS" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>application-identifier</key><string>SIMULATOR0.$id.notice</string>
+  <key>keychain-access-groups</key><array><string>SIMULATOR0.$id</string></array>
+  <key>com.apple.security.application-groups</key><array><string>$group</string></array>
+</dict></plist>
+EOF
 fi
-cargo rustc --config "$quiet" -j "${JOBS:-5}" -p spjallapp --bin spjallapp --target "$target" "$@"
+# Together, or what both of them need would be built twice.
+cargo build --config "$quiet" -j "${JOBS:-5}" -p spjallapp -p spjallapp-notice --bins \
+  --target "$target" "$@"
 
 app=$out/Spjallapp.app
 rm -rf "$app"
 mkdir -p "$app/en.lproj"
 cp "$CARGO_TARGET_DIR/$target/$profile/spjallapp" "$app/Spjallapp"
-# What a phone needs to say where it crashed stays in target.
-told=$(strip -S -x "$app/Spjallapp" 2>&1) || { echo "$told" >&2; exit 1; }
-if [ "$profile" = release ] && grep -qaF "$HOME/" "$app/Spjallapp"; then
-  echo "places on this computer are in the app" >&2
-  exit 1
+notice=
+if [ "$platform" = iphonesimulator ] || [ -n "${SPJALLAPP_NOTICE_PROFILE:-}" ]; then
+  notice=$app/PlugIns/Notice.appex
+  mkdir -p "$notice"
+  cp "$CARGO_TARGET_DIR/$target/$profile/spjallapp-notice" "$notice/Notice"
+else
+  echo "without SPJALLAPP_NOTICE_PROFILE notices will not say what a message says" >&2
 fi
+# What a phone needs to say where it crashed stays in target.
+for program in "$app/Spjallapp" ${notice:+"$notice/Notice"}; do
+  told=$(strip -S -x "$program" 2>&1) || { echo "$told" >&2; exit 1; }
+  if [ "$profile" = release ] && grep -qaF "$HOME/" "$program"; then
+    echo "places on this computer are in the app" >&2
+    exit 1
+  fi
+done
 
 # An iPhone's icon fills its square, without room around it or anything to see through: phone.png is
 # icon.svg from 100 to 924, with the corners filled. Apple's tool makes every size of it, and the
@@ -181,6 +210,26 @@ cat > "$app/PrivacyInfo.xcprivacy" <<'PLIST'
   </array>
 </dict></plist>
 PLIST
+if [ -n "$notice" ]; then
+  cp "$app/PrivacyInfo.xcprivacy" "$notice/"
+  cp "$app/Info.plist" "$notice/Info.plist"
+  # The same as the app, but for what it is.
+  for key in LSRequiresIPhoneOS CADisableMinimumFrameDurationOnPhone \
+    UIApplicationSupportsIndirectInputEvents UILaunchScreen UIApplicationSceneManifest \
+    UISupportedInterfaceOrientations UISupportedInterfaceOrientations~ipad UIBackgroundModes \
+    NSCameraUsageDescription NSMicrophoneUsageDescription; do
+    plutil -remove "$key" "$notice/Info.plist"
+  done
+  plutil -replace CFBundleIdentifier -string "$id.notice" "$notice/Info.plist"
+  plutil -replace CFBundleExecutable -string Notice "$notice/Info.plist"
+  plutil -replace CFBundleName -string Notice "$notice/Info.plist"
+  plutil -replace CFBundlePackageType -string 'XPC!' "$notice/Info.plist"
+  plutil -insert NSExtension -json '{
+    "NSExtensionPointIdentifier": "com.apple.usernotifications.service",
+    "NSExtensionPrincipalClass": "SpjallappNotice"
+  }' "$notice/Info.plist"
+  plutil -lint "$notice/Info.plist" >/dev/null
+fi
 /usr/libexec/PlistBuddy -c "Merge $icons/icons.plist" "$app/Info.plist" >/dev/null
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy" "$app"/*.lproj/* >/dev/null
 
@@ -215,11 +264,36 @@ EOF
   else
     echo "the profile is without Push Notifications: calls will not ring while the app is closed" >&2
   fi
+  in_group() { of Entitlements.com\\.apple\\.security\\.application-groups.0 2>/dev/null; }
+  if [ -n "$notice" ]; then
+    # What the two share is of no use to one alone.
+    [ "$(in_group)" = "$group" ] || { echo "the app's profile is not in $group" >&2; exit 1; }
+    plutil -insert 'com\.apple\.security\.application-groups' -json "[\"$group\"]" "$rights"
+    cp "$SPJALLAPP_NOTICE_PROFILE" "$notice/embedded.mobileprovision"
+    security cms -D -i "$SPJALLAPP_NOTICE_PROFILE" -o "$said"
+    [ "$(in_group)" = "$group" ] || { echo "the notices' profile is not in $group" >&2; exit 1; }
+    allowed=$(of Entitlements.application-identifier)
+    case $whose.notice in
+      $allowed) ;;
+      *) echo "the profile is for $allowed and not for $whose.notice" >&2; exit 1 ;;
+    esac
+    # It reads what the app has in the Keychain, and is woken by nobody.
+    cp "$rights" "$notice_rights"
+    plutil -replace application-identifier -string "$whose.notice" "$notice_rights"
+    if [ -n "$wakes" ]; then plutil -remove aps-environment "$notice_rights"; fi
+  fi
   plutil -lint "$rights" >/dev/null
-  set -- --sign "$SPJALLAPP_SIGN" --entitlements "$rights"
-else
-  set -- --sign - --timestamp=none
 fi
-told=$(codesign --force "$@" "$app" 2>&1) || { echo "$told" >&2; exit 1; }
-codesign --verify --strict "$app"
+# What is inside first.
+sign() {
+  if [ "$platform" = iphoneos ]; then
+    set -- --sign "$SPJALLAPP_SIGN" --entitlements "$2" "$1"
+  else
+    set -- --sign - --timestamp=none "$1"
+  fi
+  told=$(codesign --force "$@" 2>&1) || { echo "$told" >&2; exit 1; }
+}
+if [ -n "$notice" ]; then sign "$notice" "${notice_rights:-}"; fi
+sign "$app" "${rights:-}"
+codesign --verify --strict --deep "$app"
 echo "$app"

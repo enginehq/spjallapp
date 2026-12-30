@@ -158,6 +158,10 @@ fn run(mut args: Args) -> Result<()> {
         Options {
             home,
             secrets,
+            #[cfg(target_os = "ios")]
+            spare: iphone::spare(&name),
+            #[cfg(not(target_os = "ios"))]
+            spare: None,
             device: device(),
             wake: Box::new({
                 let changed = changed.clone();

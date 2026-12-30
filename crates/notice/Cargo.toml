@@ -1,0 +1,18 @@
+[package]
+name = "spjallapp-notice"
+description = "Writes the names and the words into a notice on an iPhone while the app is closed."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+spjallapp-chat.workspace = true
+spjallapp-push.workspace = true
+anyhow.workspace = true
+block2 = "0.6"
+objc2 = "0.6"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-security = "0.3.2"
+tokio.workspace = true

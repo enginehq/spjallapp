@@ -1,4 +1,5 @@
-//! Puts the icon into the Windows app. Written here, as a Mac has no compiler for resources and the
+//! Puts the icon into the Windows app, and what it may do into the one for the iPhone's simulator.
+//! The icon is written here, as a Mac has no compiler for resources and the
 //! format is small.
 
 use std::path::Path;
@@ -17,6 +18,14 @@ fn main() {
         let out = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("icon.res");
         std::fs::write(&out, resources(&icon)).expect("writing icon.res");
         println!("cargo:rustc-link-arg-bins={}", out.display());
+    }
+    // For the iPhone's simulator, see scripts/app-ios.sh.
+    println!("cargo:rerun-if-env-changed=SPJALLAPP_RIGHTS");
+    if is("CARGO_CFG_TARGET_OS", "ios")
+        && let Ok(rights) = std::env::var("SPJALLAPP_RIGHTS")
+    {
+        println!("cargo:rerun-if-changed={rights}");
+        println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__entitlements,{rights}");
     }
 }
 

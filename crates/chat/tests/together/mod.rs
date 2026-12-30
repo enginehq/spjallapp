@@ -53,6 +53,7 @@ impl Device {
             Options {
                 home: home.path().join("store"),
                 secrets,
+                spare: Some(home.path().join("spare")),
                 device: format!("{name}’s computer"),
                 wake: Box::new(move || wake.notify_one()),
             },
@@ -83,6 +84,10 @@ impl Device {
         runtime.shutdown_background();
         drop(chat);
         Self::at(name, home)
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.home.path().into()
     }
 
     pub fn store(&self) -> PathBuf {

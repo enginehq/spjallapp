@@ -24,6 +24,11 @@ pub const CALLS: &str = ".voip";
 pub const SEALED: &str = "sealed";
 pub const TAG: &str = "tag";
 
+/// The folder that an iPhone's app shares with the part of it that writes notices, by the name that
+/// Apple knows, and in that the one with a copy of each account's keys.
+pub const SHARED: &str = "group.app.spjall";
+pub const SPARE: &str = "keys";
+
 const NONCE: usize = 12;
 
 /// The content of a [`RING`].

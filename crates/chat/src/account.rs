@@ -6,7 +6,7 @@ use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
 use crate::unsent::Kept;
 use crate::words;
-use crate::{Desk, files::Files, list, people, safety, search, woken};
+use crate::{Desk, files::Files, list, peek, people, safety, search, woken};
 use anyhow::{Context, Result, bail};
 use matrix_sdk::RoomState;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -300,6 +300,11 @@ pub async fn forget(desk: &Arc<Desk>, why: Option<Arc<str>>, folder: &Path) {
     {
         left.get_or_insert(error.into());
     }
+    if let Some(spare) = &desk.options.spare
+        && let Err(error) = peek::forget(spare)
+    {
+        left.get_or_insert(error.into());
+    }
     let left = left.map(|error| {
         log::error!("forgetting an account: {error:#}");
         words::not_forgotten(&error)
@@ -393,6 +398,11 @@ fn is_this_machine(name: &str) -> bool {
     })
 }
 
+/// Whose messages are opened at all.
+pub fn trusts() -> DecryptionSettings {
+    DecryptionSettings { sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy }
+}
+
 async fn client(desk: &Desk, server: Url, store: &StoreKey) -> Result<Client> {
     let folder = folder(desk, store);
     tokio::fs::create_dir_all(&folder).await?;
@@ -419,9 +429,7 @@ async fn client(desk: &Desk, server: Url, store: &StoreKey) -> Result<Client> {
         // calls keys from the backup: without it a restored device could read
         // nothing old. Such messages are shown as doubtful.
         .with_room_key_recipient_strategy(CollectStrategy::IdentityBasedStrategy)
-        .with_decryption_settings(DecryptionSettings {
-            sender_device_trust_requirement: TrustRequirement::CrossSignedOrLegacy,
-        })
+        .with_decryption_settings(trusts())
         .build()
         .await?)
 }
@@ -467,6 +475,7 @@ impl House {
         house.show_me().await?;
         house.run(send_the_rest(house.clone()));
         house.run(woken::register(house.clone()));
+        house.run(peek::spare(house.clone()));
         house.run(watch_line(house.clone()));
         house.run(watch_sending(house.clone()));
         house.run(watch_session(house.clone()));

@@ -20,21 +20,9 @@ pub fn no_start() -> &'static str {
     "Spjallapp could not start. Close it and open it again."
 }
 
-pub fn invited(by: Option<&str>) -> String {
-    match by {
-        Some(by) => format!("{by} wants to chat with you"),
-        None => "You have been invited to a chat".into(),
-    }
-}
-
 /// In a notice that has the caller's name above it.
 pub fn calling(video: bool) -> &'static str {
     if video { "Incoming video call" } else { "Incoming call" }
-}
-
-/// In a notice that has the group's name above it.
-pub fn started(by: &str) -> String {
-    format!("{by} started a call")
 }
 
 pub fn stage(stage: Stage) -> Option<&'static str> {

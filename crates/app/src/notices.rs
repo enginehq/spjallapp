@@ -126,7 +126,7 @@ impl Notices {
             }
             let text = match (&chat.standing, last) {
                 (Standing::Invited { by }, _) => {
-                    words::invited(by.as_ref().map(|person| &*person.name))
+                    spjallapp_chat::invited(by.as_ref().map(|person| &*person.name))
                 }
                 (Standing::In, Some(last)) => match &last.from {
                     Some(from) if chat.kind == Kind::Group => format!("{from}: {}", last.text),
@@ -185,7 +185,7 @@ impl Notices {
             let (title, text) = if call.rings {
                 (call.from.name.to_string(), words::calling(call.video).into())
             } else {
-                (call.title.to_string(), words::started(&call.from.name))
+                (call.title.to_string(), spjallapp_chat::started(Some(&call.from.name)))
             };
             told.new.push(Notice { about: About::Call(call.chat.clone()), title, text });
         }

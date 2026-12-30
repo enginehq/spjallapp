@@ -21,6 +21,8 @@ imagesize = "0.14"
 log.workspace = true
 mime_guess = "2"
 rmp-serde = "1"
+# The one that the SDK has: there can only be one SQLite in a program.
+rusqlite = { version = "0.41.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = "1"

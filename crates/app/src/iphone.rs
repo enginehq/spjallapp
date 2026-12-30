@@ -1,13 +1,15 @@
 //! What the app itself needs of an iPhone.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{CFDictionary, CFString, CFType, CGRect};
-use objc2_foundation::{NSArray, NSNumber, NSSet, NSString, NSURL, NSURLIsExcludedFromBackupKey};
+use objc2_foundation::{
+    NSArray, NSFileManager, NSNumber, NSSet, NSString, NSURL, NSURLIsExcludedFromBackupKey,
+};
 use objc2_security::*;
 
 /// Has the Keychain keep what Rune wrote there on this phone only: in a backup it would be on the
@@ -43,6 +45,27 @@ pub fn not_in_backups(folder: &Path) -> Result<()> {
     let done =
         unsafe { folder.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
     done.map_err(|error| anyhow!("{}", error.localizedDescription()))
+}
+
+/// Where the part of the app that writes notices looks for a copy of the keys. Nothing when Apple
+/// does not know that the two belong together, as in a build for trying things.
+pub fn spare(account: &str) -> Option<PathBuf> {
+    let shared = NSString::from_str(spjallapp_push::SHARED);
+    let shared = NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&shared)
+        .and_then(|shared| shared.path());
+    let Some(shared) = shared else {
+        log::warn!("notices will not say what a message says");
+        return None;
+    };
+    let all = PathBuf::from(shared.to_string()).join(spjallapp_push::SPARE);
+    let made =
+        std::fs::create_dir_all(&all).map_err(Into::into).and_then(|()| not_in_backups(&all));
+    if let Err(error) = made {
+        log::error!("no copy of the keys, as it would go into backups: {error:#}");
+        return None;
+    }
+    Some(all.join(account))
 }
 
 /// Puts something plain over the whole window, or takes it away. iOS makes a picture of the app when

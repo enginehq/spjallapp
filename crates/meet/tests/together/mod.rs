@@ -421,6 +421,7 @@ impl Person {
             spjallapp_chat::Options {
                 home: home.path().join("store"),
                 secrets: Arc::new(InFile(home.path().join("session"))),
+                spare: Some(home.path().join("spare")),
                 device: format!("{name}’s computer"),
                 wake: Box::new(move || wake.notify_one()),
             },

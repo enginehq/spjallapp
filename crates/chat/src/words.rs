@@ -48,6 +48,32 @@ pub fn event(event: &Event) -> Arc<str> {
     }
 }
 
+// In notices.
+
+pub fn invited(by: Option<&str>) -> String {
+    match by {
+        Some(by) => format!("{by} wants to chat with you"),
+        None => "You have been invited to a chat".into(),
+    }
+}
+
+/// With the group's name above it.
+pub fn started(by: Option<&str>) -> String {
+    match by {
+        Some(by) => format!("{by} started a call"),
+        None => "A call has started".into(),
+    }
+}
+
+/// When it cannot be read there.
+pub fn new_message() -> String {
+    "New message".into()
+}
+
+pub fn new_from(name: &str) -> String {
+    format!("New message from {name}")
+}
+
 // What stands for a message in the list and in a quote.
 
 pub fn picture() -> Arc<str> {
