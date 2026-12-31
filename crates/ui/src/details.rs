@@ -7,7 +7,7 @@ use spjallapp_model::{Kind, Stage};
 use crate::style::Look;
 use crate::view::Edges;
 use crate::window::{Sheet, Window};
-use crate::{icons, people};
+use crate::{icons, people, sidebar};
 
 pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> El {
     let (k, w) = (&look.k, look.w);
@@ -36,7 +36,8 @@ pub fn view(s: &Window, look: &Look, edges: Edges, width: f32, alone: bool) -> E
         .window_drag();
     let title = look.title(w.details).role("heading").level(2);
     top = if alone {
-        top.child(close).child(title)
+        let sidebar = s.list_is_small().then(|| sidebar::button(s, look));
+        top.children(sidebar).child(close).child(title)
     } else {
         top.child(title).child(spacer()).child(close)
     };

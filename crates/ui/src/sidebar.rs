@@ -121,11 +121,14 @@ pub fn button(s: &Window, look: &Look) -> El {
         .build(&look.k)
         .key("sidebar");
     let new = s.view.chats.iter().any(|chat| chat.unread > 0 && (!chat.muted || chat.named));
-    if !hidden || !(new || s.view.calls.missed > 0) {
+    // What was not sent in the open chat is said there.
+    let unsent = s.view.unsent.iter().any(|(_, what)| Some(&what.chat) != s.picked.as_ref());
+    if !hidden || !(new || unsent || s.view.calls.missed > 0) {
         return button;
     }
     let dot = el()
         .a11y_hidden()
+        .key("sidebar-new")
         .pin(None, Some(4.0), Some(4.0), None)
         .size(8.0, 8.0)
         .radius(4.0)

@@ -2492,3 +2492,30 @@ fn the_list_can_be_hidden_and_drawn_narrower() {
     draw(&mut app, 300.0);
     assert_eq!(wide(&app), 300.0);
 }
+
+#[test]
+fn a_hidden_list_still_says_that_something_waits() {
+    let mut app = App::wide();
+    app.press("sidebar");
+    app.wait(1.0);
+    app.change(|view| {
+        for chat in Arc::make_mut(&mut view.chats) {
+            (chat.unread, chat.named) = (0, false);
+        }
+        Arc::make_mut(&mut view.calls).missed = 0;
+        view.unsent = Default::default();
+    });
+    assert!(app.rt.find("sidebar-new").is_none());
+    app.change(|view| Arc::make_mut(&mut view.chats)[1].unread = 1);
+    assert!(app.rt.find("sidebar-new").is_some());
+    // The details stand where the chat was, and the way back to the list with them.
+    let mut app = App::new(scenes::view(), (680.0, 700.0));
+    app.press("sidebar");
+    app.wait(1.0);
+    app.press("details-button");
+    app.wait(1.0);
+    assert!(app.rt.find("chat").is_none());
+    app.press("sidebar");
+    app.wait(1.0);
+    assert!(app.rt.find("list").is_some());
+}
