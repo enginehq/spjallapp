@@ -476,6 +476,7 @@ fn archived(s: &Window, look: &Look) -> El {
     let says = (count > 0).then(|| look.quiet(count.to_string()));
     look.leads_and_says(&icons::ARCHIVE, look.w.archived, false, says, |s| {
         s.over_nothing();
+        s.whole_sidebar();
         s.show_archived(true);
         // On a phone the list is behind the chat.
         if s.narrow.get() && s.picked.is_some() {

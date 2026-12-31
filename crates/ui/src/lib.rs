@@ -34,6 +34,7 @@ mod report;
 pub mod scenes;
 mod settings;
 mod sheets;
+mod sidebar;
 mod sign_in;
 #[cfg(any(test, feature = "tooling"))]
 mod site;
@@ -48,6 +49,7 @@ mod window;
 mod words;
 
 pub use photos::place_for_photo;
+pub use sidebar::Sidebar;
 pub use theme::Theme;
 pub use view::view;
 pub use window::{Notices, Window};

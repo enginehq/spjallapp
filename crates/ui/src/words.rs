@@ -62,6 +62,9 @@ words! {
     chats: "Chats";
     find_chat: "Search";
     new_chat: "New chat";
+    show_sidebar: "Show sidebar";
+    hide_sidebar: "Hide sidebar";
+    sidebar_width: "Width of the sidebar";
     no_chats: "No chats yet";
     no_chats_help: "Start one with somebody you know.";
     nothing_found: "Nothing found";

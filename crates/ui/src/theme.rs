@@ -1,8 +1,9 @@
-//! What somebody chose for how the app looks on this device: light or dark, a colour, and what is
-//! behind the chat.
+//! What somebody chose for how the app looks on this device: light or dark, a colour, what is
+//! behind the chat, and how the list of chats stands beside it.
 
 use rune::{Color, ColorScheme, oklch};
 
+use crate::sidebar::Sidebar;
 use crate::words::Words;
 
 /// All that is chosen. It is kept as a few words, see [`Theme::read`].
@@ -11,6 +12,7 @@ pub struct Theme {
     pub scheme: ColorScheme,
     pub dye: Dye,
     pub ground: Ground,
+    pub sidebar: Sidebar,
 }
 
 /// The colour of my own messages, and of buttons and links.
@@ -55,12 +57,14 @@ impl Theme {
             scheme: SCHEMES.iter().find(|(_, word)| *word == scheme).map_or_default(|(s, _)| *s),
             dye: Dye::ALL.into_iter().find(|one| one.word() == dye).unwrap_or_default(),
             ground: Ground::ALL.into_iter().find(|one| one.word() == ground).unwrap_or_default(),
+            sidebar: Sidebar::read(words),
         }
     }
 
     pub fn written(&self) -> String {
         let scheme = SCHEMES.iter().find(|(s, _)| *s == self.scheme).map_or("system", |(_, w)| w);
-        format!("{scheme} {} {}", self.dye.word(), self.ground.word())
+        let sidebar = self.sidebar.written();
+        format!("{scheme} {} {} {sidebar}", self.dye.word(), self.ground.word())
     }
 
     /// Whether it is dark now, on a system that is dark or not.
@@ -235,7 +239,8 @@ mod tests {
         for (scheme, _) in SCHEMES {
             for dye in Dye::ALL {
                 for ground in Ground::ALL {
-                    let theme = Theme { scheme, dye, ground };
+                    let sidebar = Sidebar { wide: 260, faces: true, hidden: false };
+                    let theme = Theme { scheme, dye, ground, sidebar };
                     assert_eq!(Theme::read(&theme.written()), theme);
                 }
             }

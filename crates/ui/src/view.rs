@@ -9,7 +9,8 @@ use spjallapp_model::{Line, Stage};
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
 use crate::{
-    call, chat, composer, details, emoji, full, icons, line, list, lock, people, sheets, sign_in,
+    call, chat, composer, details, emoji, full, icons, line, list, lock, people, sheets, sidebar,
+    sign_in,
 };
 
 /// Space that the system needs at the edges: rounded corners, a camera, the keyboard.
@@ -68,7 +69,10 @@ fn whole(
     }
     let narrow = width < NARROW;
     s.narrow.set(narrow);
-    s.roomy.set(width >= ROOMY);
+    let sidebar = if narrow { 0.0 } else { s.theme().sidebar.width(width - left) };
+    // The other two get what the list does not take.
+    let roomy = !narrow && width - sidebar >= ROOMY - LIST;
+    s.roomy.set(roomy);
     s.touch.set(look.touch);
     let mut over = Vec::new();
     let full = s.full.as_ref().and_then(|full| Some((full, s.call_here()?)));
@@ -77,22 +81,22 @@ fn whole(
         let bar = chrome.height.max(0.0);
         panes = panes.child(full::view(s, look, call, full, edges, bar, (width, height)));
     }
-    if full.is_none() && (!narrow || s.picked.is_none()) {
+    if full.is_none() && if narrow { s.picked.is_none() } else { sidebar > 0.0 } {
         let own = Edges {
             right: if narrow { right } else { 0.0 },
             trailing: if narrow { edges.trailing } else { 0.0 },
             ..edges
         };
-        let wide = if narrow { width } else { LIST + left };
+        let wide = if narrow { width } else { sidebar + left };
         panes = panes.child(list::view(s, look, me, own, wide));
     }
     if full.is_none() && (!narrow || s.picked.is_some()) {
-        let beside = s.details && s.open().is_some() && width >= ROOMY;
-        let taken =
-            if narrow { 0.0 } else { LIST + left } + if beside { DETAILS + right } else { 0.0 };
+        let beside = s.details && s.open().is_some() && roomy;
+        let list = if sidebar > 0.0 { sidebar + left } else { 0.0 };
+        let taken = list + if beside { DETAILS + right } else { 0.0 };
         let mut own = edges;
-        if !narrow {
-            (own.left, own.leading) = (0.0, 0.0);
+        if list > 0.0 {
+            (own.left, own.leading) = (0.0, (edges.leading - list).max(0.0));
         }
         if beside {
             (own.right, own.trailing) = (0.0, 0.0);
@@ -107,6 +111,9 @@ fn whole(
             let own = Edges { left: 0.0, leading: 0.0, ..edges };
             panes = panes.child(details::view(s, look, own, DETAILS + right, false));
         }
+    }
+    if full.is_none() && sidebar > 0.0 {
+        panes = panes.child(sidebar::edge(s, look, sidebar + left, width - left));
     }
     line::menu(s, look, &mut over);
     list::menu(s, look, &mut over);

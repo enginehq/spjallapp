@@ -22,6 +22,7 @@ use crate::mention;
 use crate::photos::{For, Photos};
 use crate::pictures::Pictures;
 use crate::player::Playing;
+use crate::sidebar::Sidebar;
 use crate::style;
 use crate::theme::Theme;
 use crate::welcome::{AllowAsk, May, Need};
@@ -54,7 +55,7 @@ pub struct Window {
     asked_to_confirm: bool,
     pub(crate) theme: Theme,
     pub(crate) kit: KitTheme,
-    on_theme: Box<dyn Fn(Theme)>,
+    pub(crate) on_theme: Box<dyn Fn(Theme)>,
     /// What a notice may say and whether it is heard, on this device.
     pub(crate) notices: Notices,
     on_notices: Box<dyn Fn(Notices) -> bool>,
@@ -513,6 +514,14 @@ impl Window {
     fn wear(&mut self, theme: Theme) {
         self.theme = theme;
         self.kit = style::theme(theme, self.as_phone);
+    }
+
+    /// Kept for the next time, unless it is still being drawn.
+    pub(crate) fn set_sidebar(&mut self, sidebar: Sidebar, keep: bool) {
+        self.theme.sidebar = sidebar;
+        if keep {
+            (self.on_theme)(self.theme);
+        }
     }
 
     pub(crate) fn choose_theme(&mut self, theme: Theme) {
@@ -1616,6 +1625,20 @@ impl Window {
         }
     }
 
+    /// Whom to write to. Nothing before somebody has signed in, as for the settings.
+    pub fn new_chat(&mut self) {
+        if matches!(self.view.stage, Stage::Ready { .. }) && !self.is_locked() {
+            self.show(Sheet::NewChat { group: false });
+        }
+    }
+
+    /// The calls there were.
+    pub fn show_calls(&mut self) {
+        if matches!(self.view.stage, Stage::Ready { .. }) && !self.is_locked() {
+            self.show(Sheet::Calls);
+        }
+    }
+
     /// The picture on show as large as the window lets it be. Nothing when there is none.
     pub fn fit_picture(&mut self, tx: &mut Tx) {
         if matches!(self.sheet, Some(Sheet::Picture { .. })) {
@@ -1921,11 +1944,15 @@ impl Window {
             if self.narrow.get() && self.picked.is_some() {
                 self.close();
             }
+            self.whole_sidebar();
             select_all(&mut self.filter);
             tx.focus_when_shown("find-chat", false);
             true
         } else if key.is_command('n') {
-            self.show(Sheet::NewChat { group: false });
+            self.new_chat();
+            true
+        } else if !cfg!(target_vendor = "apple") && key.is_command('b') {
+            self.toggle_sidebar();
             true
         } else if key.is_command(',') {
             self.open_settings();

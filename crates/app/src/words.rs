@@ -30,6 +30,21 @@ pub fn settings() -> &'static str {
     "Settings…"
 }
 
+#[cfg(target_os = "macos")]
+pub fn new_chat() -> &'static str {
+    "New Chat"
+}
+
+#[cfg(target_os = "macos")]
+pub fn calls() -> &'static str {
+    "Calls"
+}
+
+#[cfg(target_os = "macos")]
+pub fn sidebar(hidden: bool) -> &'static str {
+    if hidden { "Show Sidebar" } else { "Hide Sidebar" }
+}
+
 /// In a notice that has the caller's name above it.
 pub fn calling(video: bool) -> &'static str {
     if video { "Incoming video call" } else { "Incoming call" }

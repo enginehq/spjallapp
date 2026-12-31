@@ -280,9 +280,19 @@ fn run(mut args: Args) -> Result<()> {
     .reads_link(links::server)
     .on_theme(first, {
         let handle = shown.clone();
+        #[cfg(target_os = "macos")]
+        let hidden = std::cell::Cell::new(first.sidebar.hidden);
         move |chosen| {
             theme.keep(chosen);
             look(handle.get(), chosen.scheme);
+            // It says what it would do.
+            #[cfg(target_os = "macos")]
+            if hidden.replace(chosen.sidebar.hidden) != chosen.sidebar.hidden
+                && let Some(handle) = handle.get()
+                && let Err(error) = handle.set_menu(menu(handle, chosen))
+            {
+                log::warn!("the menus are as they were: {error}");
+            }
         }
     })
     .on_look({
@@ -403,7 +413,8 @@ fn run(mut args: Args) -> Result<()> {
     #[cfg(target_os = "macos")]
     let app = {
         let app = app.standard_menus().keep_running().on_ready(|_| updates::start());
-        menu(app)
+        let items = menu(&app.handle(), first);
+        items.into_iter().fold(app, rune::App::menu_item)
     };
     #[cfg(any(windows, target_os = "linux"))]
     let tray = tray::show(app.handle());
@@ -513,33 +524,47 @@ fn look(app: Option<&AppHandle<Window>>, scheme: rune::ColorScheme) {
     }
 }
 
-/// What people look for in the menu that has the app's name, and the way back to a closed window.
+/// What people look for in the menus of a Mac app. The first of them are in the one that has the
+/// app's name.
 #[cfg(target_os = "macos")]
-fn menu(app: rune::App<Window>) -> rune::App<Window> {
+fn menu(
+    handle: &rune::AppHandle<Window>,
+    theme: spjallapp_ui::Theme,
+) -> Vec<rune::MenuItem<Window>> {
     use rune::MenuItem;
-    let app = if updates::here() {
-        let look = MenuItem::new(words::updates(), |window: &mut Window, _| window.update());
-        app.menu_item(look.id("updates")).menu_item(MenuItem::separator())
-    } else {
-        app
+    let keys = |keys: &str| keys.parse().expect("a shortcut");
+    // The app goes on without its window.
+    let opens = |name: &str, does: fn(&mut Window)| {
+        let handle = handle.clone();
+        MenuItem::with_action(name, move |window: &mut Window, _| {
+            does(window);
+            handle.open();
+        })
     };
-    let handle = app.handle();
-    let settings = MenuItem::with_action(words::settings(), move |window: &mut Window, _| {
-        window.open_settings();
-        // The app goes on without its window.
-        handle.open();
-    });
-    let handle = app.handle();
+    let mut all = Vec::new();
+    if updates::here() {
+        let look = MenuItem::new(words::updates(), |window: &mut Window, _| window.update());
+        all.extend([look.id("updates"), MenuItem::separator()]);
+    }
+    let settings = opens(words::settings(), Window::open_settings);
+    let new_chat = opens(words::new_chat(), Window::new_chat);
+    let calls = opens(words::calls(), Window::show_calls);
+    let sidebar = opens(words::sidebar(theme.sidebar.hidden), Window::toggle_sidebar);
+    let handle = handle.clone();
     let open = MenuItem::with_action(words::open(), move |window: &mut Window, tx| {
         // The same keys are for this where a picture is shown.
         window.fit_picture(tx);
         handle.open();
     });
-    app.menu_item(settings.id("settings").key_equivalent("cmd+,".parse().expect("a shortcut")))
-        .menu_item(MenuItem::separator().menu("Window"))
-        .menu_item(
-            open.id("open").menu("Window").key_equivalent("cmd+0".parse().expect("a shortcut")),
-        )
+    all.extend([
+        settings.id("settings").key_equivalent(keys("cmd+,")),
+        new_chat.id("new-chat").menu("File").key_equivalent(keys("cmd+n")),
+        calls.id("calls").menu("File"),
+        sidebar.id("sidebar").menu("View").key_equivalent(keys("ctrl+cmd+s")),
+        MenuItem::separator().menu("Window"),
+        open.id("open").menu("Window").key_equivalent(keys("cmd+0")),
+    ]);
+    all
 }
 
 /// A window that only says why there is no other.

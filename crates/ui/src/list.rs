@@ -13,16 +13,18 @@ use crate::chat::{to_call, unconfirmed, unsent};
 use crate::style::Look;
 use crate::view::{Edges, connection};
 use crate::window::{Sheet, Window};
-use crate::{icons, past};
+use crate::{icons, past, sidebar};
 
 pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) -> El {
     let (k, w) = (&look.k, look.w);
+    let narrow = s.narrow.get();
+    let faces = !narrow && s.theme().sidebar.faces;
     let top = row()
         .key("list-top")
         .w_full()
         .h(look.top + edges.top)
         .pt(edges.top)
-        .pl(if s.archived { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
+        .pl(if s.archived || !narrow { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
         .gap(if s.archived { 4.0 } else { 0.0 })
         .items_center()
@@ -33,7 +35,11 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
                 .build(k)
                 .key("archived-back")
         }))
-        .child(look.title(if s.archived { w.archived } else { w.chats }).role("heading").level(1))
+        // Beside a chat it needs no name.
+        .children((s.archived || narrow).then(|| {
+            look.title(if s.archived { w.archived } else { w.chats }).role("heading").level(1)
+        }))
+        .children((!s.archived && !narrow).then(|| sidebar::button(s, look)))
         .child(spacer())
         .child(past::button(s, look))
         .child(
@@ -43,6 +49,12 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
                 .build(k)
                 .key("new-chat"),
         );
+    let top = if faces {
+        // The window's own buttons take it on a Mac.
+        el().key("list-top").w_full().h(look.top + edges.top).window_drag()
+    } else {
+        top
+    };
     let find = TextInput::new(&s.filter)
         .label(w.find_chat)
         .placeholder(w.find_chat)
@@ -74,8 +86,10 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
     let shown = Rc::new(matching(s));
     let known = !s.view.chats.is_empty() || s.view.line == Line::Online;
     let hits = s.hits();
-    let away = put_away(s, look, edges);
-    let body = if shown.is_empty() && hits.is_empty() && away.is_none() {
+    let away = put_away(s, look, edges, faces);
+    let body = if faces && shown.is_empty() && away.is_none() {
+        el().key("chats").w_full().grow(1.0)
+    } else if shown.is_empty() && hits.is_empty() && away.is_none() {
         let (title, help) = if s.view.chats.is_empty() {
             (w.no_chats, w.no_chats_help)
         } else if s.archived && s.filter.text.trim().is_empty() {
@@ -116,7 +130,9 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
                         shown.len(),
                         66.0,
                         move |s: &Window, i| (&*s.view.chats[keys[i]].id.0).into(),
-                        move |s: &Window, i| chat(s, &look, &s.view.chats[build[i]], width, sides),
+                        move |s: &Window, i| {
+                            chat(s, &look, &s.view.chats[build[i]], width, sides, faces)
+                        },
                     )
                     .on_visible_rows(move |s: &mut Window, rows| {
                         let all = seen.get(rows).unwrap_or_default().iter();
@@ -132,20 +148,27 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
             .children(found)
     };
 
-    col()
+    let list = col()
         .key("list")
         .role("navigation")
         .label(w.chats)
         .w(width)
         .h_full()
         .fill(k.c.bg_deep)
-        .child(top)
-        .children(connection(s, look))
+        .child(top);
+    if faces {
+        return list
+            .child(tools(s, look).pl(edges.left))
+            .child(body)
+            .child(own(s, look, me, edges, true));
+    }
+    list.children(connection(s, look))
         .children(unconfirmed(s, look, edges, 12.0))
         // In a chat, it is above the lines.
         .children(s.picked.is_none().then(|| to_call(s, look)).flatten())
         .child(
-            el().w_full()
+            el().key("find-place")
+                .w_full()
                 .px(12.0)
                 .pb(8.0)
                 .pl(12.0 + edges.left)
@@ -155,7 +178,27 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .child(body)
         // Until the server is there or the first chat is, no chat is known to be gone.
         .children(known.then(|| unsent(s, look, None, 1)).flatten())
-        .child(own(s, look, me, edges))
+        .child(own(s, look, me, edges, false))
+}
+
+/// What is above the faces, when there are only those.
+fn tools(s: &Window, look: &Look) -> El {
+    let (k, w) = (&look.k, look.w);
+    let find = look
+        .icon_button(&icons::SEARCH, w.find_chat)
+        .on_press(|s: &mut Window, tx: &mut Tx| {
+            s.whole_sidebar();
+            tx.focus_when_shown("find-chat", false);
+        })
+        .build(k)
+        .key("find");
+    let new = look
+        .icon_button(&icons::COMPOSE, w.new_chat)
+        .on_press(|s: &mut Window| s.new_chat())
+        .build(k)
+        .key("new-chat");
+    let all = [find, past::button(s, look), new];
+    col().key("tools").w_full().items_center().gap(2.0).pb(8.0).children(all)
 }
 
 /// Messages with the words in the field.
@@ -269,7 +312,7 @@ fn matching(s: &Window) -> Vec<usize> {
 }
 
 /// The way to the chats that are put away, on top of the others.
-fn put_away(s: &Window, look: &Look, edges: Edges) -> Option<El> {
+fn put_away(s: &Window, look: &Look, edges: Edges, faces: bool) -> Option<El> {
     let away = s.view.chats.iter().filter(|chat| chat.archived);
     let (count, waiting) =
         away.fold((0, 0), |(all, new), chat| (all + 1, new + (chat.unread > 0) as usize));
@@ -277,6 +320,19 @@ fn put_away(s: &Window, look: &Look, edges: Edges) -> Option<El> {
         return None;
     }
     let (k, w, c) = (&look.k, look.w, &look.k.c);
+    let label = format!(
+        "{}. {}",
+        w.archived,
+        if waiting > 0 { w.unread(waiting as u32) } else { count.to_string() }
+    );
+    if faces {
+        let button = look.icon_button(&icons::ARCHIVE, &label).on_press(|s: &mut Window| {
+            s.whole_sidebar();
+            s.show_archived(true);
+        });
+        let button = button.build(k).key("archived");
+        return Some(el().w_full().pl(edges.left).justify_center().pb(2.0).child(button));
+    }
     // How many of them have something new, or how many there are.
     let (number, ink) = match waiting {
         0 => (count, c.text_muted),
@@ -285,11 +341,7 @@ fn put_away(s: &Window, look: &Look, edges: Edges) -> Option<El> {
     let row = row()
         .key("archived")
         .role("button")
-        .label(format!(
-            "{}. {}",
-            w.archived,
-            if waiting > 0 { w.unread(waiting as u32) } else { count.to_string() }
-        ))
+        .label(label)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -359,7 +411,7 @@ pub fn how_quiet(look: &Look, chat: &Chat) -> String {
 }
 
 /// Me, at the bottom, where the settings are.
-fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
+fn own(s: &Window, look: &Look, me: &Person, edges: Edges, faces: bool) -> El {
     let waits = s.waits();
     let c = &look.k.c;
     // Quiet, but there until it is seen to.
@@ -370,12 +422,12 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
             .child(look.icon(&icons::WARNING, look.k.text_size(14.0), c.warning.icon).a11y_hidden())
             .child(look.small(words).color(c.warning.fg).truncate().shrink())
     });
-    row()
+    let label: String =
+        waits.map_or(look.w.settings.into(), |words| format!("{}: {words}", look.w.settings));
+    let row = row()
         .key("me")
         .role("button")
-        .label(
-            waits.map_or(look.w.settings.into(), |words| format!("{}: {words}", look.w.settings)),
-        )
+        .label(label.clone())
         .focusable(true)
         .press_on_return()
         .ml(8.0 + edges.left)
@@ -389,8 +441,13 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
         .radius(look.k.radius.md)
         .hover(look.k.c.hover)
         .press(look.k.c.pressed)
-        .on_press(|s: &mut Window| s.open_settings())
-        .child(look.person(s, me, 30.0))
+        .on_press(|s: &mut Window| s.open_settings());
+    if faces {
+        let mark = waits.map(|_| on_face(sign(look, &icons::WARNING, c.warning.icon)));
+        let face = el().child(look.person(s, me, 30.0)).children(mark);
+        return row.justify_center().help(label).child(face);
+    }
+    row.child(look.person(s, me, 30.0))
         .child(
             col()
                 .grow(1.0)
@@ -402,7 +459,25 @@ fn own(s: &Window, look: &Look, me: &Person, edges: Edges) -> El {
         .child(look.icon(&icons::SETTINGS, 20.0, c.icon_muted).a11y_hidden())
 }
 
-fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f32)) -> El {
+/// An icon for [`on_face`], which is not seen on every face.
+fn sign(look: &Look, icon: &'static rune::Icon, color: rune::Color) -> El {
+    let round = el().size(20.0, 20.0).radius(10.0).fill(look.k.c.layer_01).center();
+    round.child(look.icon(icon, 14.0, color))
+}
+
+/// Something small at the corner of a face.
+fn on_face(mark: El) -> El {
+    el().a11y_hidden().pin(None, Some(-4.0), Some(-6.0), None).child(mark)
+}
+
+fn chat(
+    s: &Window,
+    look: &Look,
+    chat: &Chat,
+    width: f32,
+    (left, right): (f32, f32),
+    faces: bool,
+) -> El {
     let (k, w) = (&look.k, look.w);
     let c = &k.c;
     let open = s.picked.as_ref() == Some(&chat.id);
@@ -485,7 +560,7 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
     let row = row()
         .key("row")
         .role("option")
-        .label(label)
+        .label(label.clone())
         .a11y_selected(open)
         .focus_selected(open)
         .focusable(true)
@@ -494,17 +569,29 @@ fn chat(s: &Window, look: &Look, chat: &Chat, width: f32, (left, right): (f32, f
         .py(9.0)
         .gap(12.0)
         .items_center()
-        .radius(k.radius.lg)
-        .child(look.face(s, &chat.name, chat.picture.as_ref(), 42.0))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(1.0)
-                .child(first)
-                .children(more.then_some(second)),
-        );
+        .radius(k.radius.lg);
+    let face = look.face(s, &chat.name, chat.picture.as_ref(), 42.0);
+    let row = if faces {
+        let mark = if unsent {
+            Some(sign(look, &icons::WARNING, c.danger.icon))
+        } else if chat.unread > 0 {
+            Some(badge(look, chat))
+        } else if chat.call {
+            Some(sign(look, &icons::PHONE, c.text_accent))
+        } else {
+            invited.then(|| sign(look, &icons::PLUS, c.text_accent))
+        };
+        row.justify_center().help(label).child(el().child(face).children(mark.map(on_face)))
+    } else {
+        let words = col().grow(1.0).shrink().min_w(0.0).gap(1.0);
+        row.child(face).child(words.child(first).children(more.then_some(second)))
+    };
+    if invited && faces {
+        // It is answered where there is room for the words.
+        let row = row.hover(c.hover).press_on_return();
+        let row = row.on_press(|s: &mut Window| s.whole_sidebar());
+        return el().pl(8.0 + left).pr(8.0 + right).py(1.0).child(row);
+    }
     if !invited {
         let row = if open { row.fill(c.pressed) } else { row.hover(c.hover) };
         let (menu, held) = (id.clone(), id.clone());

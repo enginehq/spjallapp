@@ -9,9 +9,9 @@ use spjallapp_model::{Ask, ChatId, Device, Kind, Member, Older, OpenChat, Trust}
 
 use crate::call::{self, CallAsk, Current};
 use crate::style::Look;
-use crate::view::Edges;
+use crate::view::{Edges, connection};
 use crate::window::{Sheet, Window};
-use crate::{composer, icons, line, marks, mention, report};
+use crate::{composer, icons, line, marks, mention, report, sidebar};
 
 pub fn view(
     s: &Window,
@@ -22,17 +22,34 @@ pub fn view(
 ) -> El {
     let pane = col().key("chat").role("main").w(width).h_full().min_w(0.0).fill(look.ground());
     let Some(picked) = &s.picked else {
-        return pane.child(el().w_full().h(look.top + edges.top).window_drag()).child(
-            el().w_full().grow(1.0).center().pb(look.top).child(look.quiet(look.w.choose_chat)),
-        );
+        let small = s.list_is_small();
+        let top = row()
+            .w_full()
+            .h(look.top + edges.top)
+            .pt(edges.top)
+            .pl(6.0 + edges.left.max(edges.leading))
+            .items_center()
+            .window_drag()
+            .children(small.then(|| sidebar::button(s, look)));
+        let confirm = || unconfirmed(s, look, edges, 16.0);
+        return pane
+            .child(top)
+            .children(small.then(|| connection(s, look)).flatten())
+            .children(small.then(confirm).flatten())
+            .children(small.then(|| to_call(s, look)).flatten())
+            .child(
+                el().w_full().grow(1.0).center().pb(look.top).child(look.quiet(look.w.choose_chat)),
+            );
     };
     if let Some(call) = s.link_call() {
         let room = height - look.top - edges.top - edges.bottom;
         let panel = call::panel(s, look, call, (width, room), edges.bottom);
-        return pane.child(link_top(look, call, edges, narrow)).child(panel);
+        return pane.child(link_top(s, look, call, edges, narrow)).child(panel);
     }
-    // The list has it when both are on the screen.
-    let confirm = || narrow.then(|| unconfirmed(s, look, edges, 16.0)).flatten();
+    // The list has them when both are on the screen.
+    let small = s.list_is_small();
+    let confirm = || (narrow || small).then(|| unconfirmed(s, look, edges, 16.0)).flatten();
+    let connected = || small.then(|| connection(s, look)).flatten();
     let Some(open) = s.open() else {
         let opening = row()
             .gap(10.0)
@@ -41,6 +58,7 @@ pub fn view(
             .child(look.quiet(look.w.opening));
         return pane
             .child(top(s, look, picked, None, edges, narrow))
+            .children(connected())
             .children(confirm())
             .children(to_call(s, look))
             .child(el().w_full().grow(1.0).center().pb(look.top).child(opening));
@@ -54,6 +72,7 @@ pub fn view(
         })
         .on_drop_hover(|s: &mut Window, on, _| s.dropping = on)
         .child(top(s, look, picked, Some(open), edges, narrow))
+        .children(connected())
         .children(confirm());
     let here = s.calls.current.as_ref().filter(|call| call.chat == open.id);
     if let Some(call) = here {
@@ -120,7 +139,7 @@ fn top(
         .w_full()
         .h(look.top + edges.top)
         .pt(edges.top)
-        .pl(if narrow { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
+        .pl(if narrow || s.list_is_small() { 6.0 } else { 18.0 } + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
         .gap(4.0)
         .items_center()
@@ -134,6 +153,7 @@ fn top(
                 .key("back"),
         );
     }
+    bar = bar.children(s.list_is_small().then(|| sidebar::button(s, look)));
     // A call would be refused in a chat that is not encrypted.
     let calls = |open: &OpenChat| {
         let blocked = s.is_blocked_chat(&open.id);
@@ -299,14 +319,14 @@ fn bar(look: &Look, words: &str, button: El) -> El {
 }
 
 /// Above a call by link.
-fn link_top(look: &Look, call: &Current, edges: Edges, narrow: bool) -> El {
+fn link_top(s: &Window, look: &Look, call: &Current, edges: Edges, narrow: bool) -> El {
     let (k, w) = (&look.k, look.w);
     let bar = row()
         .key("chat-top")
         .w_full()
         .h(look.top + edges.top)
         .pt(edges.top)
-        .pl(if narrow { 6.0 } else { 24.0 } + edges.left.max(edges.leading))
+        .pl(if narrow || s.list_is_small() { 6.0 } else { 24.0 } + edges.left.max(edges.leading))
         .pr(10.0 + edges.right + edges.trailing)
         .gap(8.0)
         .items_center()
@@ -318,6 +338,7 @@ fn link_top(look: &Look, call: &Current, edges: Edges, narrow: bool) -> El {
                 .build(k)
                 .key("back")
         }))
+        .children(s.list_is_small().then(|| sidebar::button(s, look)))
         .child(
             col()
                 .grow(1.0)

@@ -241,6 +241,14 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         }
         s.set_view(view);
     }),
+    ("faces", |s| {
+        s.set_view(view());
+        s.choose_theme(crate::Theme::read("system bilberry plain 304 faces"));
+    }),
+    ("no-list", |s| {
+        s.set_view(view());
+        s.choose_theme(crate::Theme::read("system bilberry plain 304 hidden"));
+    }),
     ("themed", |s| {
         s.set_view(view());
         s.choose_theme(crate::Theme::read("system moss sky"));

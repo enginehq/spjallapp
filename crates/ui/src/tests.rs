@@ -885,8 +885,8 @@ fn how_it_looks_is_chosen_in_the_settings() {
     assert!(!dark(&app));
     app.press("moss");
     app.press("ground-sky");
-    let last = "light moss sky";
-    assert_eq!(*told.borrow(), ["light bilberry plain", "light moss plain", last]);
+    let last = "light moss sky 304";
+    assert_eq!(*told.borrow(), ["light bilberry plain 304", "light moss plain 304", last]);
     // Whoever signs in next finds it so too.
     app.change(|view| view.stage = Stage::SignedOut { busy: false, why: None });
     assert_eq!(app.rt.state.theme().written(), last);
@@ -2432,4 +2432,63 @@ fn a_decoded_picture_is_drawn_without_a_touch() {
     });
     assert!(came);
     app.rt.update(|s, _| assert!(!s.pictures.came()));
+}
+
+#[test]
+fn the_list_can_be_hidden_and_drawn_narrower() {
+    let mut app = App::wide();
+    let kept = Rc::new(RefCell::new(crate::Theme::default()));
+    let told = kept.clone();
+    app.rt.update(|s, _| s.on_theme = Box::new(move |theme| *told.borrow_mut() = theme));
+    let wide = |app: &App| rect(app, "list")[2];
+    let usual = wide(&app);
+    let chat = rect(&app, "chat")[2];
+    app.press("sidebar");
+    app.wait(1.0);
+    assert!(app.rt.find("list").is_none());
+    assert!(kept.borrow().sidebar.hidden);
+    assert_eq!(rect(&app, "chat")[2], chat + usual);
+    // The same button is there without it.
+    app.press("sidebar");
+    app.wait(1.0);
+    assert_eq!(wide(&app), usual);
+
+    app.wait(1.0);
+    let draw = |app: &mut App, to: f32| {
+        let (x, y) = app.at("sidebar-edge");
+        app.rt.pointer_move(x, y);
+        app.rt.pointer_down(x, y);
+        for step in 1..=4 {
+            app.rt.pointer_move(x + (to - x) * step as f32 / 4.0, y);
+            app.wait(0.02);
+        }
+        app.rt.pointer_up(to, y);
+        app.wait(1.0);
+    };
+    draw(&mut app, 380.0);
+    assert_eq!((wide(&app), kept.borrow().sidebar.wide), (380.0, 380));
+    draw(&mut app, 90.0);
+    assert_eq!(kept.borrow().sidebar.wide, 380);
+    assert_eq!(wide(&app), crate::sidebar::FACES);
+    assert!(kept.borrow().sidebar.faces);
+    // It goes, and comes back as it was.
+    app.press("sidebar");
+    app.wait(1.0);
+    assert!(app.rt.find("list").is_none());
+    app.press("sidebar");
+    app.wait(1.0);
+    assert_eq!(wide(&app), crate::sidebar::FACES);
+    // Looking for something takes the words.
+    app.press("find");
+    app.wait(1.0);
+    assert_eq!(wide(&app), 380.0);
+    assert!(app.rt.find("find-chat").is_some());
+    // Twice on the edge does what drawing does.
+    app.wait(1.0);
+    app.press("sidebar-edge");
+    app.press("sidebar-edge");
+    app.wait(1.0);
+    assert_eq!(wide(&app), crate::sidebar::FACES);
+    draw(&mut app, 300.0);
+    assert_eq!(wide(&app), 300.0);
 }
