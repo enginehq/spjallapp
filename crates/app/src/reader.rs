@@ -7,6 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
