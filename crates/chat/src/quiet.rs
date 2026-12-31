@@ -87,7 +87,10 @@ impl House {
         if self::until(&rule.actions) != Some(until) {
             return Ok(());
         }
-        self.mute(&id.as_str().into(), Mute::No).await
+        // Only this rule: it may be muted for good by now, and that is another one.
+        let ask = delete_pushrule::v3::Request::new(RuleKind::Room, id.to_string());
+        self.client.send(ask).await?;
+        Ok(())
     }
 
     pub async fn mute(&self, id: &ChatId, mute: Mute) -> Result<()> {

@@ -21,6 +21,8 @@ pub type Id = [u8; 16];
 const COMES: Millis = 15_000;
 /// Two that Apple and the chat know end this close to each other are the same call.
 const SAME: Millis = 5000;
+/// How long the app may take to mute.
+const MUTES: Millis = 3_000;
 /// How long joining may take to begin once it was asked for.
 const BEGINS: Millis = 10_000;
 
@@ -56,6 +58,8 @@ enum Stage {
     Joins,
     On {
         muted: bool,
+        /// The app was told so, and may need until then to do it.
+        waits: Option<Millis>,
     },
     /// It was declined there, and the chat does not know the call yet.
     Declined,
@@ -171,13 +175,17 @@ impl Ringing {
     }
 
     /// Somebody muted it there, or the other way round.
-    pub fn muted(&mut self, id: Id, on: bool) -> Option<Do> {
+    pub fn muted(&mut self, id: Id, on: bool, now: Millis) -> Option<Do> {
         let known = self.known.iter_mut().find(|known| known.id == id)?;
-        let Stage::On { muted } = &mut known.stage else {
+        let Stage::On { muted, waits } = &mut known.stage else {
             known.muted = Some(on);
             return None;
         };
-        (std::mem::replace(muted, on) != on).then_some(Do::Mute(on))
+        if std::mem::replace(muted, on) == on {
+            return None;
+        }
+        *waits = Some(now + MUTES);
+        Some(Do::Mute(on))
     }
 
     /// The phone has forgotten all of them.
@@ -253,7 +261,7 @@ impl Known {
         match (&mut self.stage, current) {
             // Pressed in the app.
             (Stage::Rings, Some(current)) => {
-                self.stage = Stage::On { muted: current.muted };
+                self.stage = Stage::On { muted: current.muted, waits: None };
                 all.push(Do::AnswerThere(self.id));
                 true
             }
@@ -268,7 +276,8 @@ impl Known {
             (Stage::Answered | Stage::Joins, Some(current)) => {
                 let there = self.muted.take();
                 let muted = there.unwrap_or(current.muted);
-                self.stage = Stage::On { muted };
+                let waits = (muted != current.muted).then_some(now + MUTES);
+                self.stage = Stage::On { muted, waits };
                 if muted != current.muted {
                     all.push(Do::Mute(muted));
                 } else if muted != there.unwrap_or(false) {
@@ -295,9 +304,11 @@ impl Known {
                 }
                 there
             }
-            (Stage::On { muted }, Some(current)) => {
-                if *muted != current.muted {
-                    *muted = current.muted;
+            (Stage::On { muted, waits }, Some(current)) => {
+                if *muted == current.muted {
+                    *waits = None;
+                } else if waits.is_none_or(|until| now >= until) {
+                    (*muted, *waits) = (current.muted, None);
                     all.push(Do::MuteThere(self.id, current.muted));
                 }
                 true
@@ -353,14 +364,16 @@ mod tests {
             calls.pushed("a".into(), 60_000, A, 0);
             calls.answered(A, 100);
             if before {
-                assert_eq!(calls.muted(A, true), None);
+                assert_eq!(calls.muted(A, true, 150), None);
             }
             calls.look(&[call("a", "$1")], None, 200, || B);
             if !before {
-                assert_eq!(calls.muted(A, true), None);
+                assert_eq!(calls.muted(A, true, 150), None);
             }
             let now = calls.look(&[], Some(&here("a", false)), 300, || B);
             assert_eq!(now, [Do::Mute(true)]);
+            let slow = calls.look(&[], Some(&here("a", false)), 310, || B);
+            assert_eq!(slow, [], "the app has not come to it yet");
             assert_eq!(calls.look(&[], Some(&here("a", true)), 400, || B), []);
         }
     }
@@ -377,8 +390,8 @@ mod tests {
         assert_eq!(calls.look(&[], None, 1100, || B), [], "it is being joined");
         assert_eq!(calls.look(&[], Some(&here("a", false)), 1200, || B), []);
         assert_eq!(calls.look(&[], Some(&here("a", true)), 1300, || B), [Do::MuteThere(A, true)]);
-        assert_eq!(calls.muted(A, true), None, "that is what we said");
-        assert_eq!(calls.muted(A, false), Some(Do::Mute(false)));
+        assert_eq!(calls.muted(A, true, 1310), None, "that is what we said");
+        assert_eq!(calls.muted(A, false, 1320), Some(Do::Mute(false)));
         assert_eq!(calls.look(&[], Some(&here("a", false)), 1400, || B), []);
         assert_eq!(calls.look(&[], None, 1500, || B), [Do::Over(A)], "the other hung up");
         assert!(!calls.waits());

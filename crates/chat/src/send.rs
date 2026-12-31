@@ -15,7 +15,7 @@ use matrix_sdk::ruma::events::room::message::{
     AddMentions, MessageType, RoomMessageEventContent, TextMessageEventContent,
 };
 use matrix_sdk::ruma::{OwnedEventId, RoomId, UInt, UserId};
-use matrix_sdk::{ComposerDraft, ComposerDraftType};
+use matrix_sdk::{ComposerDraft, ComposerDraftType, RoomState};
 use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, SendTarget,
     TimelineItemContent,
@@ -219,6 +219,7 @@ impl Here {
             );
             let room = self.house().client.get_room(&RoomId::parse(&*chat.0)?);
             let room = room.context("no such chat")?;
+            ensure!(room.state() == RoomState::Joined, "{}", words::not_in_it());
             // What somebody wrote to be read by few does not go where the server reads along.
             let sealed = room.latest_encryption_state().await?.is_encrypted();
             ensure!(sealed, "{}", words::goes_nowhere_open());

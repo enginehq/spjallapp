@@ -450,7 +450,7 @@ define_class!(
         fn mute(&self, _: &AnyObject, action: &AnyObject) {
             // SAFETY: CallKit's property as its header has it.
             let on: bool = unsafe { msg_send![action, isMuted] };
-            self.did(action, |phone, id| (true, phone.ringing.lock().unwrap().muted(id, on)));
+            self.did(action, |phone, id| (true, phone.ringing.lock().unwrap().muted(id, on, now())));
         }
 
         #[unsafe(method(provider:didActivateAudioSession:))]
@@ -554,18 +554,12 @@ pub fn pressed(click: &rune_notify::Click) -> Option<ChatId> {
 
 /// Takes away all notices: whoever comes next is not to read them.
 pub fn forget() {
-    let gone = || -> Result<()> {
-        // SAFETY: the center's documented methods, which any thread may call.
-        unsafe {
-            let center: Retained<AnyObject> =
-                msg_send![class(c"UNUserNotificationCenter")?, currentNotificationCenter];
-            let () = msg_send![&*center, removeAllDeliveredNotifications];
-            let () = msg_send![&*center, removeAllPendingNotificationRequests];
-        }
-        Ok(())
-    };
-    if let Err(error) = gone() {
-        log::warn!("old notices stay: {error:#}");
+    let kind = class(c"UNUserNotificationCenter");
+    // SAFETY: the center's documented methods, which any thread may call.
+    unsafe {
+        let center: Retained<AnyObject> = msg_send![kind, currentNotificationCenter];
+        let () = msg_send![&*center, removeAllDeliveredNotifications];
+        let () = msg_send![&*center, removeAllPendingNotificationRequests];
     }
 }
 

@@ -78,6 +78,10 @@ impl House {
             *known = stars;
             changed
         };
+        self.starred_changed(changed).await;
+    }
+
+    async fn starred_changed(&self, changed: bool) {
         if changed {
             if let Ok(here) = self.here().await {
                 here.look_again();
@@ -92,7 +96,7 @@ impl House {
 
     pub async fn star(&self, chat: &ChatId, message: &str, on: bool) -> Result<()> {
         let (chat, message) = (RoomId::parse(&*chat.0)?, EventId::parse(message)?);
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.lock().await;
         let account = self.client.account();
         // Another device may have starred something that has not come here yet.
         let kept = account.fetch_account_data(KIND.into()).await?;
@@ -102,7 +106,10 @@ impl House {
         stars.set(&chat, &message, on, now());
         let content = Raw::new(&stars)?.cast_unchecked();
         account.set_account_data_raw(KIND.into(), content).await?;
-        self.now_starred(stars).await;
+        let changed = std::mem::replace(&mut *self.stars.lock().unwrap(), stars.clone()) != stars;
+        // Looking them up takes a while, and nobody else has to wait for that.
+        drop(turn);
+        self.starred_changed(changed).await;
         Ok(())
     }
 
@@ -142,7 +149,12 @@ impl House {
     async fn changed_to(&self, room: &matrix_sdk::Room, event: &TimelineEvent) -> Option<Arc<str>> {
         let (cache, _keeps) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
         let only = Some(vec![RelationType::Replacement]);
-        let changes = cache.find_event_relations(event.event_id()?, only).await.ok()?;
+        let id = event.event_id()?;
+        let changes = match cache.find_event(id).await.ok()? {
+            Some(_) => cache.find_event_relations(id, only).await.ok()?,
+            // What is older than what is kept here: the changes to it may not be here either.
+            None => room.load_or_fetch_event_with_relations(id, only, None).await.ok()?.1,
+        };
         let who = |event: &TimelineEvent| event.raw().get_field::<String>("sender").ok().flatten();
         let mut newest: Option<Hit> = None;
         // Nobody else can change it.

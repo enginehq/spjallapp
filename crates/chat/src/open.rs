@@ -193,6 +193,8 @@ struct Work {
     new_wanted: Notify,
     /// There is a locked message that was not there before.
     new_locked: Notify,
+    /// There may be more to show than is there.
+    emptied: Notify,
     showing: tokio::sync::Mutex<()>,
     /// What is pinned, and what is in it as far as that is known.
     pins: Mutex<Vec<OwnedEventId>>,
@@ -299,6 +301,7 @@ impl House {
             wanted: Mutex::default(),
             new_wanted: Notify::new(),
             new_locked: Notify::new(),
+            emptied: Notify::new(),
             showing: tokio::sync::Mutex::default(),
             pins: Mutex::default(),
         });
@@ -311,6 +314,7 @@ impl House {
         let mut running = JoinSet::new();
         running.spawn(shared.clone().watch_lines());
         running.spawn(shared.clone().watch_past());
+        running.spawn(shared.clone().watch_emptied());
         running.spawn(shared.clone().watch_people());
         running.spawn(shared.clone().watch_identities());
         running.spawn(shared.clone().watch_typing());
@@ -362,6 +366,12 @@ impl House {
         let open = open.as_ref().context("no chat is open")?;
         Ok(Here(open.work.clone()))
     }
+}
+
+/// Whether anything is there that the server has. What is only on its way stays when the SDK forgets
+/// the rest.
+fn is_there(items: &matrix_sdk_ui::eyeball_im::Vector<Arc<TimelineItem>>) -> bool {
+    items.iter().any(|item| item.as_event().is_some_and(|event| event.event_id().is_some()))
 }
 
 impl Work {
@@ -516,13 +526,13 @@ impl Work {
                         self.look_at_pins(true);
                     }
                     let mut items = self.items.lock().unwrap();
-                    let before = items.len();
+                    let before = is_there(&items);
                     for change in changes {
                         change.apply(&mut items);
                     }
                     // The SDK forgets every chat when somebody is blocked, or no longer.
-                    if items.is_empty() && before > 0 {
-                        self.house.run(self.clone().fill());
+                    if before && !is_there(&items) {
+                        self.emptied.notify_one();
                     }
                 }
                 () = self.new_people.notified() => made.clear(),
@@ -674,7 +684,7 @@ impl Work {
     }
 
     /// Gets the last lines of the chat. More than once if it was emptied meanwhile.
-    async fn fill(self: Arc<Self>) {
+    async fn fill(&self) {
         for _ in 0..5 {
             match self.timeline.paginate_backwards(PAGE).await {
                 Ok(true) => return,
@@ -682,9 +692,17 @@ impl Work {
                 Err(error) => log::debug!("the past of a chat: {error}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if !self.items.lock().unwrap().is_empty() {
+            if is_there(&self.items.lock().unwrap()) {
                 return;
             }
+        }
+    }
+
+    /// One at a time, and once more for what happens meanwhile.
+    async fn watch_emptied(self: Arc<Self>) {
+        loop {
+            self.emptied.notified().await;
+            self.fill().await;
         }
     }
 
@@ -695,7 +713,7 @@ impl Work {
         pin_mut!(changes);
         // What came with the sync may be only a line or two.
         if self.items.lock().unwrap().len() < usize::from(PAGE) {
-            self.house.run(self.clone().fill());
+            self.emptied.notify_one();
         }
         loop {
             let older = match now {

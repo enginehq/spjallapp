@@ -67,7 +67,9 @@ pub fn photos_folder() -> std::path::PathBuf {
 pub fn photo_is_sent(path: &std::path::Path) {
     let place = path.parent().filter(|place| place.parent() == Some(&photos_folder()));
     if let Some(place) = place {
-        let _ = std::fs::remove_dir_all(place);
+        let _ = std::fs::remove_file(path);
+        // Only when nothing else is in it.
+        let _ = std::fs::remove_dir(place);
     }
 }
 

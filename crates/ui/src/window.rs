@@ -858,6 +858,7 @@ impl Window {
     fn leave_chat_sheet(&mut self) {
         if self.sheet.as_ref().is_some_and(Sheet::of_chat) {
             self.sheet = None;
+            self.stop_unseen();
             self.tell_secret();
             self.form = Form::default();
             self.pictures.shrink();

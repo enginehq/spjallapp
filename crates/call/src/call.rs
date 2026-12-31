@@ -827,7 +827,12 @@ async fn listen(socket: &mut Socket) -> Next {
         Socket::None => std::future::pending().await,
         Socket::Reaching(reaching) => Next::Reached(reaching.await),
         Socket::Open(open) => loop {
-            let Some(Ok(message)) = open.from.next().await else { return Next::Heard(None) };
+            let message = tokio::select! {
+                message = open.from.next() => message,
+                // Nothing can be said any more.
+                () = open.to.closed() => None,
+            };
+            let Some(Ok(message)) = message else { return Next::Heard(None) };
             open.heard = Instant::now();
             let Message::Text(text) = message else { continue };
             match serde_json::from_str(&text) {
