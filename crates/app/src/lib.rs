@@ -5,6 +5,8 @@ mod calls;
 #[cfg(all(windows, not(debug_assertions)))]
 mod console;
 mod devices;
+#[cfg(any(target_os = "ios", target_os = "macos", test))]
+mod documents;
 #[cfg(target_os = "ios")]
 mod iphone;
 mod links;
@@ -13,6 +15,8 @@ mod lock;
 mod notices;
 #[cfg(target_os = "ios")]
 mod phone;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod reader;
 mod ring;
 #[cfg(any(target_os = "ios", test))]
 mod ringing;
@@ -143,6 +147,8 @@ fn run(mut args: Args) -> Result<()> {
     let choice = home.join("devices");
     let welcome = home.join("welcome");
     let theme = theme::Chosen::new(home.join("theme"));
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    let wanted = documents::Wanted::new(home.join("documents"));
     let first = theme.first;
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     let lock = lock::Kept(home.join("lock"));
@@ -325,6 +331,20 @@ fn run(mut args: Args) -> Result<()> {
         } else {
             window
         }
+    };
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    let window = {
+        let handle = shown.clone();
+        let system = reader::System::new(move |said| {
+            let Some(handle) = handle.get() else { return };
+            handle.update(move |window, tx| match said {
+                reader::Said::Follow(to) => window.follow_from_document(&to, tx),
+                reader::Said::Failed => window.cannot_read(),
+                #[cfg(target_os = "macos")]
+                reader::Said::Leave => window.leave_document(),
+            });
+        });
+        window.with_reader(system, wanted.now(), move |on| wanted.keep(on))
     };
     #[cfg(target_os = "ios")]
     let window = {

@@ -1,5 +1,6 @@
 //! Several pictures and videos in one message: four of them in the chat, and all on a page.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rune::{Cursor, El, SurfaceFit, Tx, col, el, row, text};
@@ -172,24 +173,51 @@ pub fn page(s: &Window, look: &Look, line: &LineId, wide: f32, over: &mut Vec<El
         .build(&look.k, over);
 }
 
+fn sheet(body: &Body) -> Option<Sheet> {
+    let Body::Picture(file) = body else { return None };
+    Some(Sheet::Picture { media: file.media.clone(), name: file.name.clone() })
+}
+
+/// Which of them it is, when there are others.
+fn which(mut all: Vec<Sheet>, media: &MediaId) -> Option<(Vec<Sheet>, usize)> {
+    let of = |one: &Sheet| match one {
+        Sheet::Picture { media, .. } => Some(media.clone()),
+        _ => None,
+    };
+    // The same one may be in a chat twice, and from the second there would be no way on.
+    let mut seen = HashSet::new();
+    all.retain(|one| seen.insert(of(one)));
+    let at = all.iter().position(|one| of(one).as_ref() == Some(media))?;
+    (all.len() > 1).then_some((all, at))
+}
+
 impl Window {
-    /// The pictures that the one on show was opened among, and which of them it is.
+    /// The pictures that the one on show was opened among, and which of them it is: those of a page,
+    /// or all in the chat.
     pub(crate) fn among(&self, media: &MediaId) -> Option<(Vec<Sheet>, usize)> {
-        let sheet = |body: &Body| match body {
-            Body::Picture(file) => {
-                Some(Sheet::Picture { media: file.media.clone(), name: file.name.clone() })
+        if self.over_page().is_some() {
+            return self.together(media);
+        }
+        let mut all = Vec::new();
+        for row in self.open()?.lines.iter() {
+            let spjallapp_model::What::Message(message) = &row.what else { continue };
+            match &message.body {
+                Body::Album(album) => all.extend(album.all.iter().filter_map(sheet)),
+                body => all.extend(sheet(body)),
             }
-            _ => None,
-        };
+        }
+        which(all, media)
+    }
+
+    /// The same, of only those that were sent together or are on the same page.
+    pub(crate) fn together(&self, media: &MediaId) -> Option<(Vec<Sheet>, usize)> {
         let all: Vec<_> = match (self.over_page(), &self.view.shared) {
             (Some(Sheet::Shared), Some(shared)) => {
                 shared.pictures.iter().filter_map(|sent| sheet(&sent.body)).collect()
             }
             _ => self.album_with(media)?.all.iter().filter_map(sheet).collect(),
         };
-        let is = |one: &Sheet| matches!(one, Sheet::Picture { media: other, .. } if other == media);
-        let at = all.iter().position(is)?;
-        (all.len() > 1).then_some((all, at))
+        which(all, media)
     }
 
     fn album_with(&self, media: &MediaId) -> Option<&Arc<Album>> {
@@ -216,6 +244,14 @@ impl Window {
         }
         self.show(all.swap_remove(to));
         true
+    }
+
+    /// The one before or after the picture on show.
+    pub(crate) fn beside(&self, on: bool) -> Option<Sheet> {
+        let Some(Sheet::Picture { media, .. }) = &self.sheet else { return None };
+        let (mut all, at) = self.among(media)?;
+        let to = if on { at + 1 } else { at.checked_sub(1)? };
+        (to < all.len()).then(|| all.swap_remove(to))
     }
 
     /// So that the ones beside it are there when somebody goes on.

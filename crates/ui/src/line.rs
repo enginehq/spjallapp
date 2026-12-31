@@ -595,9 +595,21 @@ impl Shown<'_> {
                 .unwrap_or_else(|| look.body(name).truncate()),
             None => look.body(&*file.name).truncate_middle(),
         };
-        let mut shown = row().w(whole).gap(10.0).items_center().child(sign).child(
-            col().grow(1.0).shrink().min_w(0.0).child(title).child(look.small(facts).wrap()),
-        );
+        let words =
+            col().grow(1.0).shrink().min_w(0.0).child(title).child(look.small(facts).wrap());
+        let mut shown = row().w(whole).gap(10.0).items_center().child(sign).child(words);
+        if !sending && sort.is_none() && self.s.reads(file) {
+            // It is saved from there, and from the menu of the message.
+            let file = file.clone();
+            return shown
+                .key(format!("read {}", file.media))
+                .role("button")
+                .label(format!("{} {}", look.w.open_file, file.name))
+                .focusable(true)
+                .press_on_return()
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut Window| s.read(&file));
+        }
         if !sending {
             shown = shown.child(
                 look.icon_button(&icons::SAVE, look.save())

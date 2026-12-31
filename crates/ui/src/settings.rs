@@ -134,7 +134,11 @@ fn inside(s: &Window, look: &Look, me: &Person, lists: &mut Vec<El>) -> El {
         }
         Part::Notices => inside.child(notices(s, look)),
         Part::Chats => {
-            inside.child(theme(s, look)).child(look.group([starred(look), archived(s, look)]))
+            let documents = s.documents.is_there().then(|| look.group([documents(s, look)]));
+            inside
+                .child(theme(s, look))
+                .children(documents)
+                .child(look.group([starred(look), archived(s, look)]))
         }
         Part::About => inside.child(about(s, look)),
         Part::Devices => inside.children(devices(s, look)),
@@ -465,6 +469,13 @@ fn notices(s: &Window, look: &Look) -> El {
         s.choose_notices(Notices { sound: !now.sound, ..now })
     });
     look.group([words, sound])
+}
+
+/// Whether a press on a document opens it here.
+fn documents(s: &Window, look: &Look) -> El {
+    let (w, on) = (look.w, s.documents.is_on());
+    let to = move |s: &mut Window| s.read_here(!on);
+    look.switch("read-here", w.read_here, Some(w.read_here_help), on, to)
 }
 
 fn starred(look: &Look) -> El {

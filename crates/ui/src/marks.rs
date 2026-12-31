@@ -271,11 +271,20 @@ fn files(s: &Window, look: &Look, shared: &spjallapp_model::Shared) -> El {
             .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&media, &name, tx))
             .build(k)
             .key("save");
+        let row = look.row().key(file.media.0.to_string()).role("listitem");
+        let row = if !sound && s.reads(file) {
+            let file = file.clone();
+            row.label(format!("{} {}", w.open_file, file.name))
+                .focusable(true)
+                .press_on_return()
+                .hover(c.hover)
+                .press(c.pressed)
+                .on_press(move |s: &mut Window| s.read(&file))
+        } else {
+            row
+        };
         Some(
-            look.row()
-                .key(file.media.0.to_string())
-                .role("listitem")
-                .child(sign)
+            row.child(sign)
                 .child(
                     col()
                         .grow(1.0)

@@ -2625,3 +2625,167 @@ fn faces_stay_faces_for_archived_chats_and_invitations() {
     });
     assert!(app.rt.state.sheet.is_none());
 }
+
+/// A phone with a picture open, of an album in the chat.
+fn phone_with_picture(id: &str) -> App {
+    let mut app = App::new(scenes::albums(), (390.0, 844.0));
+    app.rt.set_touch_controls(true);
+    let sheet = Sheet::Picture { media: id.into(), name: "a.jpg".into() };
+    app.rt.update(|s, _| s.show(sheet));
+    app.wait(0.5);
+    app
+}
+
+fn picture_shown(app: &App) -> Option<String> {
+    match &app.rt.state.sheet {
+        Some(Sheet::Picture { media, .. }) => Some(media.0.to_string()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_finger_goes_from_picture_to_picture() {
+    let mut app = phone_with_picture("p0");
+    let shown = picture_shown;
+    // Nothing is before the first in the chat, and a little is not far enough.
+    app.finger((100.0, 400.0), (330.0, 410.0), 0.3);
+    assert_eq!(shown(&app).unwrap(), "p0");
+    app.finger((300.0, 400.0), (260.0, 400.0), 0.6);
+    assert_eq!(shown(&app).unwrap(), "p0");
+    app.finger((300.0, 400.0), (90.0, 380.0), 0.3);
+    assert_eq!(shown(&app).unwrap(), "p1");
+    // Past the end of the album come the other pictures in the chat.
+    let mut seen = vec![];
+    for _ in 0..40 {
+        app.finger((300.0, 400.0), (90.0, 400.0), 0.2);
+        let now = shown(&app).unwrap();
+        if seen.last() == Some(&now) {
+            break;
+        }
+        seen.push(now);
+    }
+    assert_eq!(seen.last().unwrap(), "p11", "{seen:?}");
+    app.finger((90.0, 400.0), (300.0, 400.0), 0.2);
+    assert_eq!(shown(&app).unwrap(), "p10");
+}
+
+#[test]
+fn a_finger_puts_a_picture_away() {
+    for to in [180.0, 700.0] {
+        let mut app = phone_with_picture("p1");
+        app.finger((200.0, 440.0), (205.0, 440.0 + (to - 440.0) * 0.1), 0.6);
+        assert_eq!(picture_shown(&app).unwrap(), "p1");
+        app.finger((200.0, 440.0), (220.0, to), 0.3);
+        assert!(app.rt.state.sheet.is_none());
+    }
+}
+
+#[test]
+fn a_finger_moves_about_in_a_large_picture() {
+    let mut app = phone_with_picture("p1");
+    app.rt.update(|s, tx| s.zoom.zoom_in(tx));
+    app.wait(0.5);
+    assert!(app.rt.state.zoom.zoomed());
+    app.finger((300.0, 400.0), (90.0, 400.0), 0.3);
+    app.finger((200.0, 600.0), (200.0, 200.0), 0.3);
+    assert_eq!(picture_shown(&app).unwrap(), "p1");
+}
+
+/// Reads what ends with "pdf", and says what is done with it.
+struct Reads(Rc<RefCell<Vec<String>>>);
+
+impl crate::Reader for Reads {
+    fn reads(&self, name: &str) -> bool {
+        name.ends_with("pdf")
+    }
+
+    fn open(&mut self, name: &str, bytes: &Arc<[u8]>, _: &rune::NativeView) -> bool {
+        self.0.borrow_mut().push(format!("{name} {}", bytes.len()));
+        bytes.starts_with(b"%PDF")
+    }
+
+    fn close(&mut self) {
+        self.0.borrow_mut().push("closed".into());
+    }
+}
+
+/// The open chat with a file in it, and what was read of it and chosen.
+fn with_document(name: &str) -> (App, Rc<RefCell<Vec<String>>>) {
+    let did = Rc::new(RefCell::new(vec![]));
+    let mut app = App::wide();
+    let (reads, kept) = (Reads(did.clone()), did.clone());
+    app.rt.update(|s, _| {
+        let window = std::mem::replace(s, Window::new(|_| ()));
+        *s = window.with_reader(reads, true, move |on| kept.borrow_mut().push(format!("{on}")));
+    });
+    let file = File {
+        media: "paper".into(),
+        name: name.into(),
+        caption: None,
+        bytes: Some(2000),
+        size: None,
+        millis: None,
+    };
+    app.change(|view| {
+        let open = Arc::make_mut(view.open.as_mut().unwrap());
+        let lines = Arc::make_mut(&mut open.lines);
+        let last = lines.iter_mut().rev().find_map(|row| match &mut row.what {
+            What::Message(message) => Some(message),
+            _ => None,
+        });
+        let last = Arc::make_mut(last.unwrap());
+        (last.body, last.sent) = (Body::File(file), Sent::Yes);
+    });
+    app.wait(0.5);
+    app.asked();
+    (app, did)
+}
+
+#[test]
+fn a_document_is_read_in_the_app() {
+    let (mut app, did) = with_document("plan.pdf");
+    app.asks.borrow_mut().clear();
+    app.press("read paper");
+    assert!(app.asks.borrow().contains(&Ask::Fetch("paper".into())));
+    assert!(app.rt.find("document-sheet-dialog").is_some());
+    assert!(app.rt.native_views().is_empty());
+    let came = |view: &mut View, bytes: &[u8]| {
+        Arc::make_mut(&mut view.media).insert("paper".into(), Media::Ready(bytes.into()));
+    };
+    app.change(|view| came(view, b"%PDF-1.7"));
+    assert_eq!(app.rt.native_views().len(), 1);
+    // The way to a copy is on the page too.
+    assert!(app.rt.find("save-document").is_some());
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.native_views().is_empty());
+    assert_eq!(*did.borrow(), ["plan.pdf 8", "closed"]);
+    // One that is something else is not shown, and can still be saved.
+    app.change(|view| came(view, b"<html>"));
+    app.press("read paper");
+    assert!(app.rt.native_views().is_empty());
+    assert!(app.rt.find("save-document").is_some());
+}
+
+#[test]
+fn whoever_does_not_want_documents_here_saves_them() {
+    let (mut app, did) = with_document("plan.pdf");
+    let saves = |app: &mut App| {
+        let all = app.rt.elements();
+        all.iter().filter(|e| e.key.as_deref() == Some("save")).count()
+    };
+    let before = saves(&mut app);
+    app.rt.update(|s, _| s.show_part(Part::Chats));
+    app.wait(0.4);
+    app.press("read-here");
+    assert_eq!(*did.borrow(), ["false"]);
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.find("read paper").is_none());
+    // Of this one, and of another that is in the chat.
+    assert_eq!(saves(&mut app), before + 2);
+    // What cannot be read is saved in any case.
+    let (mut app, _) = with_document("plan.zip");
+    assert!(app.rt.find("read paper").is_none());
+    assert_eq!(saves(&mut app), before + 1);
+}

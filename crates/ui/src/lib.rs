@@ -30,6 +30,7 @@ mod people;
 mod photos;
 mod pictures;
 mod player;
+mod reader;
 mod report;
 #[cfg(any(test, feature = "tooling"))]
 pub mod scenes;
@@ -40,6 +41,7 @@ mod sign_in;
 #[cfg(any(test, feature = "tooling"))]
 mod site;
 mod style;
+mod swipe;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -50,6 +52,7 @@ mod window;
 mod words;
 
 pub use photos::place_for_photo;
+pub use reader::Reader;
 pub use sidebar::Sidebar;
 pub use theme::Theme;
 pub use view::view;

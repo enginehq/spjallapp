@@ -23,8 +23,10 @@ use crate::mention;
 use crate::photos::{For, Photos};
 use crate::pictures::Pictures;
 use crate::player::Playing;
+use crate::reader::Documents;
 use crate::sidebar::Sidebar;
 use crate::style;
+use crate::swipe::Swipe;
 use crate::theme::Theme;
 use crate::welcome::{AllowAsk, May, Need};
 use crate::words::WORDS;
@@ -122,6 +124,8 @@ pub struct Window {
     pub(crate) pull: Option<Pull>,
     pub(crate) emoji: Option<EmojiFor>,
     pub(crate) zoom: ImageZoom,
+    pub(crate) swipe: Swipe,
+    pub(crate) documents: Documents,
     /// The list and the chat take turns. Set while drawing, read by the keyboard.
     pub(crate) narrow: Cell<bool>,
     /// The details stand beside the chat and not over it. Set while drawing too.
@@ -260,6 +264,11 @@ pub enum Sheet {
         media: MediaId,
         name: Arc<str>,
     },
+    /// A file that is read in the app.
+    Document {
+        media: MediaId,
+        name: Arc<str>,
+    },
     /// Fills the window with what is playing.
     Video {
         media: MediaId,
@@ -307,6 +316,7 @@ impl Sheet {
                 | Self::Delete(_)
                 | Self::Picture { .. }
                 | Self::Video { .. }
+                | Self::Document { .. }
                 | Self::Forward(_)
                 | Self::Shared
                 | Self::Album(_)
@@ -441,6 +451,8 @@ impl Window {
             pull: None,
             emoji: None,
             zoom: ImageZoom::new(),
+            swipe: Swipe::default(),
+            documents: Documents::default(),
             narrow: Cell::new(false),
             roomy: Cell::new(true),
             touch: Cell::new(false),
@@ -802,6 +814,7 @@ impl Window {
     /// Somebody has signed out: nothing of theirs is for whoever comes next.
     fn forget(&mut self) {
         self.stop_playing();
+        self.stop_reading();
         let old = std::mem::replace(self, Self::new(|_| ()));
         self.view = old.view;
         self.send = old.send;
@@ -819,6 +832,7 @@ impl Window {
         (self.lock, self.version) = (old.lock.signed_out(), old.version);
         (self.waker, self.on_sound) = (old.waker, old.on_sound);
         self.photos = old.photos.empty();
+        self.documents = old.documents;
         self.active = old.active;
         self.looking_at = old.looking_at;
         self.sign = old.sign;
@@ -893,6 +907,7 @@ impl Window {
     fn leave_chat_sheet(&mut self) {
         if self.sheet.as_ref().is_some_and(Sheet::of_chat) {
             self.sheet = None;
+            self.stop_reading();
             self.stop_unseen();
             self.tell_secret();
             self.form = Form::default();
@@ -1706,6 +1721,7 @@ impl Window {
         (self.chat_menu, self.member_menu, self.attaching) = (None, None, false);
         self.form = Form::default();
         self.leave_find();
+        self.stop_reading();
         self.leaving = Leaving::No;
         match &sheet {
             Sheet::NewChat { .. } | Sheet::AddPeople => self.form.find = field(""),
@@ -1744,6 +1760,9 @@ impl Window {
             Sheet::Welcome => self.ask_allow(AllowAsk::Look),
             Sheet::Picture { media, .. } => {
                 self.zoom = ImageZoom::new();
+                if !matches!(self.sheet, Some(Sheet::Picture { .. })) {
+                    self.swipe = Swipe::default();
+                }
                 if self.pictures.enlarge(media, &self.view.media) {
                     self.ask(Ask::Fetch(media.clone()));
                 }
@@ -1754,7 +1773,8 @@ impl Window {
         self.over_settings = settings && sheet != Sheet::Settings;
         self.in_part &= settings;
         // The photos of a chat are there again after one of them.
-        let of_page = matches!(sheet, Sheet::Picture { .. } | Sheet::Video { .. });
+        let of_page =
+            matches!(sheet, Sheet::Picture { .. } | Sheet::Video { .. } | Sheet::Document { .. });
         self.over_page = match self.sheet.take() {
             _ if !of_page => None,
             Some(page @ (Sheet::Shared | Sheet::Album(_))) => Some(page),
@@ -1836,6 +1856,7 @@ impl Window {
             return;
         }
         self.leave_find();
+        self.stop_reading();
         if self.sheet.take() == Some(Sheet::Welcome) {
             self.ask_allow(AllowAsk::Seen);
         }
@@ -2016,6 +2037,7 @@ impl Window {
         self.quiet_if_locked();
         changed |= self.look_at_player(now, tx) | self.take_photos();
         changed |= self.hand_over_when_there(tx) | self.pictures.came();
+        changed |= self.read_when_there();
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();

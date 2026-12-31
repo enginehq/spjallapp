@@ -88,7 +88,7 @@ So each setting has one place:
 | Account | Name, picture, password, sign out, delete account |
 | Privacy | Read marks, blocked people, app lock, disappearing messages, recovery key |
 | Notifications | What the message says, sound, muted chats |
-| Chats | Theme, colour, chat background, quality of photos, archived chats, space used |
+| Chats | Theme, colour, chat background, documents, quality of photos, archived chats, space used |
 | Calls | Camera, microphone, speaker |
 | Devices | One's devices |
 | About | Version, updates, privacy policy, licences |
@@ -97,6 +97,18 @@ So each setting has one place:
 - A page is only there when it has something on it.
 - What is about one chat, like muting it, stays in that chat.
 - On a phone each is a page of its own; on a computer they are beside the list. Both are there already.
+
+## Documents in the app
+
+PDF, web pages, text, Word, Excel and PowerPoint open in the app on a Mac and an iPhone, unless that is
+turned off in Settings → Chats. Saving is always in the menu of the message and on the page itself.
+
+- A file is from somebody else. It must not run anything, and nobody may learn that it was opened, or
+  from where. So a page is shown without scripts and fetches nothing (`crates/app/src/reader.rs`).
+- The Finder's own viewer fetches what a web page asks for. On a Mac it only gets Word and the like, and
+  only files that begin as such files do.
+- Word and the like are read from a copy that is deleted when the page is closed.
+- Windows, Linux and Android have no viewer yet. There a press saves the file, as before.
 
 ## Where this is from
 

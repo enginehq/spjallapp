@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rune::{Image, ImageCache, Waker};
+use rune::{El, Image, ImageCache, SurfaceFit, Waker, el};
 use spjallapp_model::{Media, MediaId};
 
 /// The largest a picture stands in a chat, in points. Decoding is kept to that, so that a chat
@@ -131,5 +131,20 @@ impl Pictures {
         full.and_then(|(_, image)| image.as_ref())
             .filter(|image| image.size().is_some())
             .or_else(|| self.shown(id))
+    }
+
+    /// Draws [`Pictures::large`] in a box, with the small one beneath it: the full one is not on
+    /// the screen at once when it is ready, and the box would be empty for a moment.
+    pub fn draw(&self, id: &MediaId, on: El, round: f32) -> El {
+        let fill = |on: El, image: &Image| on.pixels_fit(image.pixels(), SurfaceFit::Fill);
+        let Some(large) = self.large(id) else { return on };
+        let on = on.radius(round);
+        match self.shown(id) {
+            Some(small) if !std::ptr::eq(small, large) => {
+                let full = el().key("full").absolute(0.0, 0.0).w_full().h_full().radius(round);
+                fill(on, small).child(fill(full, large))
+            }
+            _ => fill(on, large),
+        }
     }
 }

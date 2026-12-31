@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::{Align, Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextArea, TextInput,
 };
@@ -14,7 +14,7 @@ use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{album, find, icons, marks, past, player, report, settings, welcome};
+use crate::{album, find, icons, marks, past, player, reader, report, settings, swipe, welcome};
 
 pub fn view(
     s: &Window,
@@ -143,6 +143,9 @@ pub fn view(
                 wide,
                 over,
             );
+        }
+        Some(Sheet::Document { media, name }) => {
+            reader::view(s, look, media, name, (width, height), over);
         }
         Some(Sheet::Picture { media, name }) => {
             picture(s, cx, look, media, name, (width, height), over)
@@ -906,7 +909,7 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
 }
 
 /// To the pictures beside it, over the one on show.
-fn turns(s: &Window, look: &Look, media: &MediaId) -> Vec<El> {
+fn turns(s: &Window, look: &Look, media: &MediaId, buttons: bool) -> Vec<El> {
     let Some((all, at)) = s.among(media) else { return vec![] };
     let white = rune::Color::WHITE;
     let dark = rune::Color::BLACK.alpha(0.5);
@@ -927,12 +930,18 @@ fn turns(s: &Window, look: &Look, media: &MediaId) -> Vec<El> {
                 .child(look.icon(icon, 22.0, white)),
         )
     };
-    let count = rune::text(look.w.of(at + 1, all.len())).font(look.k.ty.small_medium).color(white);
-    let count = el().px(10.0).py(4.0).radius(12.0).fill(dark).child(count);
-    let place = el().key("which").role("status").w_full().justify_center();
-    let mut turns = vec![
-        el().pin(Some(0.0), Some(look.high + 16.0), Some(0.0), None).child(place.child(count)),
-    ];
+    let mut turns = Vec::new();
+    // How many there are in a chat is not known before all of it was read.
+    if let Some((all, at)) = s.together(media) {
+        let count = rune::text(look.w.of(at + 1, all.len()));
+        let count = count.font(look.k.ty.small_medium).color(white);
+        let count = el().px(10.0).py(4.0).radius(12.0).fill(dark).child(count);
+        let place = el().key("which").role("status").w_full().justify_center().child(count);
+        turns.push(el().pin(Some(0.0), Some(look.high + 16.0), Some(0.0), None).child(place));
+    }
+    if !buttons {
+        return turns;
+    }
     if at > 0 {
         turns.push(button(false, &icons::BACK, look.w.previous, "previous"));
     }
@@ -955,7 +964,12 @@ fn picture(
     let shown = el().w_full().h_full().role("img").label(name);
     let (shown, [wide, high]) = match s.pictures.large(media) {
         Some(image) => {
-            (shown.pixels_fit(image.pixels(), SurfaceFit::Fill), image.size().unwrap_or([1, 1]))
+            let size = image.size().unwrap_or([1, 1]);
+            let strip = look.touch.then(|| swipe::strip(s, cx, look, media, name)).flatten();
+            match strip {
+                Some(strip) => (el().w_full().h_full().child(strip), size),
+                None => (s.pictures.draw(media, shown, 0.0), size),
+            }
         }
         None => {
             let wait = Spinner::new().size(24.0).color(rune::Color::WHITE).build(k);
@@ -985,7 +999,10 @@ fn picture(
     let behind = el()
         .key("picture-viewer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(rune::Color::BLACK.alpha(0.86));
+        .child(swipe::behind(s, look));
+    let finger = look.touch.then(|| swipe::over(cx, look)).flatten();
+    // A finger needs no buttons, unless the phone is read aloud.
+    let buttons = !look.touch || cx.system_screen_reader();
     // In it, because it lets nothing through to what is beside it.
-    over.push(behind.child(viewer.children(turns(s, look, media))));
+    over.push(behind.child(viewer.children(finger).children(turns(s, look, media, buttons))));
 }

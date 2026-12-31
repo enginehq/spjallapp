@@ -125,6 +125,10 @@ words! {
     pause: "Pause";
     play_at: "Position";
     loading: "Loading…";
+    cannot_show: "This file cannot be shown here. Save it to open it in another app.";
+    open_file: "Open";
+    read_here: "Open documents in Spjallapp";
+    read_here_help: "PDF, Word, Excel, web pages and text. When this is off, a press saves the file.";
     cannot_play: "This cannot be played here. Save it to open it in another app.";
     not_in_call: "Not during a call";
     zoom_in: "Zoom in";
