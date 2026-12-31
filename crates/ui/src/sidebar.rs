@@ -7,9 +7,8 @@ use crate::icons;
 use crate::style::Look;
 use crate::window::Window;
 
-/// As wide as a face with room around it, which is also the room that the buttons of a Mac's
-/// window take.
-pub const FACES: f32 = 78.0;
+/// The buttons of a Mac's window stand over it, with as much room after them as before them.
+pub const FACES: f32 = 92.0;
 const USUAL: u16 = 304;
 const LEAST: f32 = 220.0;
 const MOST: f32 = 440.0;
