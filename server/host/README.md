@@ -116,7 +116,8 @@ in Anna's list. An admin can remove anybody, so choose a good password.
 ## Reports
 
 People can report a person or a message in the app. The report comes to you, in the chat about the
-server that an admin has, with what they wrote and what was in the message. That chat is not encrypted.
+server that an admin has, with what they wrote and what was in the message. Of a long one only the
+beginning comes. That chat is not encrypted.
 Until somebody is admin nobody sees the reports, but they wait there. Look at them now and then if you
 have people on your server that you do not know, and answer: the app only says that you got it.
 
@@ -149,7 +150,9 @@ On a new server, first point the DNS record at it. Put this folder there. In it:
     sudo ./admin.sh "users clear-one-time-keys"
     sudo docker compose up -d --force-recreate
 
-with your domain and the new server's address. On the same server, first run
+with your domain and the new server's address. If the server wakes iPhones or has its own certificate,
+put `data/web/apple.p8` and `data/web/certificate.pem` back before the second line: they are not in the
+backup. On the same server, first run
 `sudo docker compose down` and move the old `data/chat` and `data/web/links.toml` away. Do not leave out the
 third line: without it some new messages cannot be read. Whatever was sent after the backup is gone
 from the server.
