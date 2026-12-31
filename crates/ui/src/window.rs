@@ -1616,6 +1616,13 @@ impl Window {
         }
     }
 
+    /// The picture on show as large as the window lets it be. Nothing when there is none.
+    pub fn fit_picture(&mut self, tx: &mut Tx) {
+        if matches!(self.sheet, Some(Sheet::Picture { .. })) {
+            self.zoom.fit(tx);
+        }
+    }
+
     pub(crate) fn show_part(&mut self, part: Part) {
         self.part = part;
         if self.sheet != Some(Sheet::Settings) {

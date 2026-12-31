@@ -5,7 +5,7 @@ use spjallapp_meet::{Stage, Why};
 
 use crate::links::Trouble;
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn open() -> &'static str {
     "Open Spjallapp"
 }

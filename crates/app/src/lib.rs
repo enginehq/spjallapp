@@ -513,7 +513,7 @@ fn look(app: Option<&AppHandle<Window>>, scheme: rune::ColorScheme) {
     }
 }
 
-/// What people look for in the menu that has the app's name.
+/// What people look for in the menu that has the app's name, and the way back to a closed window.
 #[cfg(target_os = "macos")]
 fn menu(app: rune::App<Window>) -> rune::App<Window> {
     use rune::MenuItem;
@@ -529,7 +529,17 @@ fn menu(app: rune::App<Window>) -> rune::App<Window> {
         // The app goes on without its window.
         handle.open();
     });
+    let handle = app.handle();
+    let open = MenuItem::with_action(words::open(), move |window: &mut Window, tx| {
+        // The same keys are for this where a picture is shown.
+        window.fit_picture(tx);
+        handle.open();
+    });
     app.menu_item(settings.id("settings").key_equivalent("cmd+,".parse().expect("a shortcut")))
+        .menu_item(MenuItem::separator().menu("Window"))
+        .menu_item(
+            open.id("open").menu("Window").key_equivalent("cmd+0".parse().expect("a shortcut")),
+        )
 }
 
 /// A window that only says why there is no other.
