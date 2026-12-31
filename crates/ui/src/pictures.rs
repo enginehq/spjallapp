@@ -23,6 +23,8 @@ pub struct Pictures {
     asked: HashSet<MediaId>,
     /// The one picture that fills the window, at its full size once it has been fetched.
     large: Option<(MediaId, Option<Image>)>,
+    /// Those that are being decoded.
+    undone: Vec<Image>,
 }
 
 type Fetched = HashMap<MediaId, Media>;
@@ -61,7 +63,11 @@ impl Pictures {
             self.broken.remove(id);
             self.small.remove(id);
         }
-        self.small.entry(id.clone()).or_insert_with(|| cache.load_scaled(bytes.clone(), SIDE, 2.0));
+        if !self.small.contains_key(id) {
+            let image = cache.load_scaled(bytes.clone(), SIDE, 2.0);
+            self.undone.push(image.clone());
+            self.small.insert(id.clone(), image);
+        }
     }
 
     /// Lets go of every picture but these.
@@ -75,6 +81,14 @@ impl Pictures {
 
     pub fn shown(&self, id: &MediaId) -> Option<&Image> {
         self.small.get(id).filter(|image| image.size().is_some())
+    }
+
+    /// True when one has been decoded, well or not, since this was asked. That happens beside
+    /// everything else, and nothing is drawn again because of it alone.
+    pub fn came(&mut self) -> bool {
+        let before = self.undone.len();
+        self.undone.retain(|image| !image.is_ready() && image.error().is_none());
+        self.undone.len() < before
     }
 
     /// It came, but it is no picture that we can read.
@@ -97,6 +111,7 @@ impl Pictures {
             (Some(cache), Some(Media::Ready(bytes))) => Some(cache.load(bytes.clone())),
             _ => None,
         };
+        self.undone.extend(image.clone());
         self.large = Some((id.clone(), image));
         !fetched.contains_key(id) && self.asked.insert(id.clone())
     }

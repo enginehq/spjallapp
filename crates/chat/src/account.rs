@@ -4,7 +4,7 @@ use crate::keep::{Session, StoreKey};
 use crate::open::{Here, Open};
 use crate::safety::{Safe, There};
 use crate::shelf::Shelf;
-use crate::unsent::Kept;
+use crate::unsent::{Kept, PICTURE};
 use crate::words;
 use crate::{
     Desk, block, files::Files, list, marks, past, peek, people, quiet, reading, received, safety,
@@ -17,7 +17,7 @@ use matrix_sdk::config::RequestConfig;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::ruma::api::client::account::register;
 use matrix_sdk::ruma::api::client::uiaa::{self, AuthData, AuthType, UiaaInfo};
-use matrix_sdk::ruma::{OwnedRoomId, RoomId, TransactionId};
+use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk::search_index::SearchIndexStoreKind;
 use matrix_sdk::store::QueuedRequestKind;
 use matrix_sdk::{
@@ -25,7 +25,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
 use matrix_sdk_ui::sync_service::{State, SyncService};
-use spjallapp_model::{Ask, Backup, ChatId, Line, NewAccount, Person, Stage, Unsent};
+use spjallapp_model::{Ask, Backup, ChatId, Line, NewAccount, Pasted, Person, Stage, Unsent};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -882,7 +882,6 @@ impl House {
             | Ask::KeyWrittenDown
             | Ask::Say { .. }
             | Ask::SendFiles { .. }
-            | Ask::SendPicture { .. }
             | Ask::Edit { .. }
             | Ask::Dismiss
             | Ask::SignIn { .. }
@@ -896,22 +895,14 @@ impl House {
 /// What was written in `chat`, if that is what the ask is about.
 fn written(ask: Ask, chat: Option<ChatId>) -> Result<Unsent, Ask> {
     let Some(chat) = chat else { return Err(ask) };
-    let plain = |text, reply| Unsent {
-        chat,
-        text,
-        reply,
-        edit: None,
-        files: vec![],
-        picture: None,
-        called: None,
-    };
+    let plain =
+        |text, reply| Unsent { chat, text, reply, edit: None, files: vec![], pictures: vec![] };
     Ok(match ask {
         Ask::Say { text, reply } => plain(Some(text), reply),
-        Ask::SendFiles { paths, caption, reply } => {
-            Unsent { files: paths, ..plain(caption, reply) }
-        }
-        Ask::SendPicture { png, caption, reply } => {
-            Unsent { picture: Some(png), ..plain(caption, reply) }
+        Ask::SendFiles { pictures, paths, caption, reply } => {
+            let pasted = |bytes| Pasted { name: PICTURE.into(), bytes };
+            let pictures = pictures.into_iter().map(pasted).collect();
+            Unsent { files: paths, pictures, ..plain(caption, reply) }
         }
         Ask::Edit { line, text } => Unsent { edit: Some(line), ..plain(Some(text), None) },
         ask => return Err(ask),
@@ -982,16 +973,18 @@ impl House {
                 // for nothing, or hold up what comes after it. Its message is still written down.
                 let waits = store.load_dependent_queued_requests(chat).await?;
                 for request in line {
-                    // One that was uploaded may still be in line too, but its picture is not where
-                    // it would look for it.
-                    let waits = |name: &TransactionId| {
-                        waits.iter().any(|other| {
-                            *other.own_transaction_id == *name && other.parent_key.is_none()
-                        })
+                    let QueuedRequestKind::MediaUpload { related_to, .. } = &request.kind else {
+                        continue;
                     };
-                    if let QueuedRequestKind::MediaUpload { related_to, .. } = &request.kind
-                        && !waits(related_to)
-                    {
+                    let told = waits.iter().any(|other| *other.own_transaction_id == **related_to);
+                    // One that was uploaded may still be in line too, but its picture is not where
+                    // it would look for it. What waits for it knows: its message, or the next
+                    // picture of an album.
+                    let there = waits.iter().any(|other| {
+                        other.parent_transaction_id == request.transaction_id
+                            && other.parent_key.is_some()
+                    });
+                    if !told || there {
                         store.remove_send_queue_request(chat, &request.transaction_id).await?;
                     }
                 }

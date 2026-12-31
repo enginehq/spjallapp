@@ -170,7 +170,7 @@ pub fn instead(look: &Look, who: &Person, edges: Edges) -> El {
         .gap(8.0)
         .padding(14.0)
         .radius(k.radius.xl)
-        .fill(look.bubble(false))
+        .fill(look.grouped())
         .child(look.quiet(w.blocked_here).wrap().align(rune::Align::Center))
         .child(
             look.button(w.unblock)

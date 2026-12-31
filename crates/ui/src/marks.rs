@@ -6,11 +6,12 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::{ButtonVariant, ControlSize, TextInput};
 use spjallapp_model::{Ask, Chat, ChatId, Hit, LineId, OpenChat, Standing};
 
+use crate::album;
 use crate::icons;
 use crate::list;
 use crate::style::Look;
 use crate::view::Edges;
-use crate::window::{Sheet, Window};
+use crate::window::Window;
 
 /// Of one chat, or of all of them.
 pub fn starred(s: &Window, look: &Look, chat: Option<&ChatId>, wide: f32, over: &mut Vec<El>) {
@@ -180,7 +181,7 @@ pub fn shared(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         .build(k)
         .key("tabs");
     let width = wide.min(520.0);
-    let inside = width - 2.0 * if look.phone { crate::panel::SIDE } else { 24.0 };
+    let inside = album::inside(look, width);
     let mut body = col().w_full().gap(12.0).child(tabs);
     let Some(shared) = shared else {
         let wait = rune_kit::Spinner::new().size(20.0).build(k);
@@ -225,59 +226,17 @@ pub fn shared(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
 }
 
 fn photos(s: &Window, look: &Look, shared: &spjallapp_model::Shared, width: f32) -> El {
-    use spjallapp_model::Body;
-    const GAP: f32 = 4.0;
-    let across = if width > 420.0 { 4 } else { 3 };
-    let size = ((width - GAP * (across - 1) as f32) / across as f32).floor();
-    let c = &look.k.c;
-    let tiles = shared.pictures.iter().filter_map(|sent| {
-        let tile = el()
-            .key(sent.message.to_string())
-            .role("button")
-            .focusable(true)
-            .press_on_return()
-            .size(size, size)
-            .radius(look.k.radius.sm)
-            .clip_rounded(look.k.radius.sm)
-            .fill(look.bubble(false))
-            .center()
-            .hover(c.hover);
+    let (across, size) = album::across(width);
+    let tiles = shared.pictures.iter().map(|sent| {
         let when = look.now.at(sent.at, look.w);
-        match &sent.body {
-            Body::Picture(file) => {
-                let sheet = Sheet::Picture { media: file.media.clone(), name: file.name.clone() };
-                let tile = tile
-                    .label(format!("{}, {}, {when}", look.w.picture, sent.from))
-                    .on_press(move |s: &mut Window| s.show(sheet.clone()));
-                Some(match s.pictures.shown(&file.media) {
-                    Some(image) => tile.pixels_fit(image.pixels(), rune::SurfaceFit::Fill),
-                    None => tile.child(look.icon(&icons::PICTURE, 24.0, c.icon_faint)),
-                })
-            }
-            Body::Video(file) => {
-                let playing = file.clone();
-                let tile = tile
-                    .label(format!("{}, {}, {when}", look.w.video, sent.from))
-                    .child(look.icon(&icons::PLAY, 26.0, c.icon_muted))
-                    .children(file.millis.map(|long| {
-                        let words = look.small(crate::time::length(long));
-                        words.pin(None, None, Some(6.0), Some(4.0))
-                    }));
-                Some(tile.on_press(move |s: &mut Window| s.play(&playing, true)))
-            }
-            _ => None,
-        }
+        let about = format!(", {}, {when}", sent.from);
+        // Several may be of one message.
+        let key = sent.body.file().map_or(&*sent.message, |file| &file.media.0);
+        album::tile(s, look, &sent.body, (size, size), &about)
+            .key(key.to_string())
+            .radius(look.k.radius.sm)
     });
-    let mut rows = col().w_full().gap(GAP);
-    let tiles: Vec<_> = tiles.collect();
-    let mut tiles = tiles.into_iter();
-    loop {
-        let some: Vec<_> = tiles.by_ref().take(across).collect();
-        if some.is_empty() {
-            return rows;
-        }
-        rows = rows.child(row().gap(GAP).children(some));
-    }
+    album::tiles(tiles.collect(), across)
 }
 
 /// Who sent it and when, as a line below something.
@@ -307,14 +266,14 @@ fn files(s: &Window, look: &Look, shared: &spjallapp_model::Shared) -> El {
         facts.push(said);
         let (media, name) = (file.media.clone(), file.name.clone());
         let save = look
-            .icon_button(&icons::SAVE, w.save_as)
+            .icon_button(&icons::SAVE, look.save())
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&media, &name, tx))
             .build(k)
             .key("save");
         Some(
             look.row()
-                .key(sent.message.to_string())
+                .key(file.media.0.to_string())
                 .role("listitem")
                 .child(sign)
                 .child(

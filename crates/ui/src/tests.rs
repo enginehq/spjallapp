@@ -348,7 +348,10 @@ fn files_wait_for_their_caption() {
     app.write("look");
     app.key(Key::Enter);
     let paths = vec!["/tmp/a.png".into(), "/tmp/b.pdf".into()];
-    assert_eq!(app.asked(), [Ask::SendFiles { paths, caption: Some("look".into()), reply: None }]);
+    assert_eq!(
+        app.asked(),
+        [Ask::SendFiles { pictures: vec![], paths, caption: Some("look".into()), reply: None }]
+    );
 }
 
 /// Where a line stands on the screen.
@@ -863,23 +866,43 @@ fn others_are_not_told_what_is_read_when_i_say_so() {
 }
 
 #[test]
-fn light_or_dark_is_chosen_in_the_settings() {
-    use rune::ColorScheme::{Dark, System};
+fn how_it_looks_is_chosen_in_the_settings() {
+    use rune::ColorScheme::{Dark, Light};
     let mut app = App::wide();
     let told = Rc::new(RefCell::new(vec![]));
     let to = told.clone();
     app.rt.update(|s, _| {
+        let first = crate::Theme { scheme: Dark, ..Default::default() };
         *s = std::mem::replace(s, Window::new(|_| ()))
-            .on_scheme(Dark, move |scheme| to.borrow_mut().push(scheme));
+            .on_theme(first, move |theme| to.borrow_mut().push(theme.written()));
         s.show_part(Part::Chats);
     });
     app.wait(0.6);
-    assert!(app.rt.state.scheme() == Dark);
-    app.press("theme-system");
-    assert_eq!(*told.borrow(), [System]);
+    // The system is light, and everything is drawn dark all the same.
+    let dark = |app: &App| app.rt.state.kit.kit(&rune_kit::KitEnv::new(false)).dark;
+    assert!(dark(&app));
+    app.press("theme-light");
+    assert!(!dark(&app));
+    app.press("moss");
+    app.press("ground-sky");
+    let last = "light moss sky";
+    assert_eq!(*told.borrow(), ["light bilberry plain", "light moss plain", last]);
     // Whoever signs in next finds it so too.
     app.change(|view| view.stage = Stage::SignedOut { busy: false, why: None });
-    assert!(app.rt.state.scheme() == System);
+    assert_eq!(app.rt.state.theme().written(), last);
+    assert!(app.rt.state.theme().scheme == Light);
+}
+
+#[test]
+fn the_words_looked_for_are_taken_out_with_a_press() {
+    let mut app = App::wide();
+    app.press("find-chat");
+    app.write("anna");
+    app.press("find-chat/action");
+    assert_eq!(app.rt.state.filter.text, "");
+    // And others can be written at once.
+    app.write("b");
+    assert_eq!(app.rt.state.filter.text, "b");
 }
 
 #[test]
@@ -1134,8 +1157,7 @@ fn what_could_not_be_sent_can_be_sent_again() {
         reply: None,
         edit: None,
         files: vec!["/tmp/a.png".into()],
-        picture: None,
-        called: None,
+        pictures: vec![],
     };
     let all = [
         (4, unsent(&chat, "first")),
@@ -1265,8 +1287,7 @@ fn what_was_written_in_a_chat_that_is_gone_can_still_be_read() {
         reply: None,
         edit: None,
         files: vec![],
-        picture: None,
-        called: None,
+        pictures: vec![],
     };
     app.change(|view| view.unsent = Arc::new(vec![(1, what("!dora:example.org"))]));
     assert!(app.rt.find("unsent").is_none());
@@ -2228,7 +2249,7 @@ fn a_photo_of_a_chat_leads_back_to_all_of_them() {
     let mut app = App::new(scenes::everything(), (1080.0, 760.0));
     app.rt.update(|s, _| s.show(Sheet::Shared));
     app.wait(0.4);
-    app.press("$m4");
+    app.press("house");
     assert!(matches!(app.rt.state.sheet, Some(Sheet::Picture { .. })));
     app.key(Key::Escape);
     app.wait(0.4);
@@ -2318,4 +2339,97 @@ fn what_a_notice_may_say_is_chosen() {
     app.press("notice-sound");
     let quiet = Notices { words: false, sound: true };
     assert_eq!(*told.borrow(), [quiet, Notices { words: false, sound: false }]);
+}
+
+#[test]
+fn several_pictures_are_shown_together() {
+    let mut app = App::new(scenes::albums(), (1080.0, 2000.0));
+    assert!(app.rt.find("album-0").is_some());
+    let shown = |app: &App| match &app.rt.state.sheet {
+        Some(Sheet::Picture { media, .. }) => media.0.to_string(),
+        _ => panic!("no picture is shown"),
+    };
+    // The last of six leads to all of them, and those lead back to it.
+    app.press("album-all");
+    assert!(app.rt.state.sheet == Some(Sheet::Album("a3".into())));
+    app.press("one-4");
+    assert_eq!(shown(&app), "p10");
+    assert!(app.rt.find("previous").is_some());
+    app.key(Key::Right);
+    app.wait(0.4);
+    assert_eq!(shown(&app), "p11");
+    assert!(app.rt.find("next").is_none());
+    app.key(Key::Right);
+    assert_eq!(shown(&app), "p11");
+    app.press("previous");
+    assert_eq!(shown(&app), "p10");
+    app.press("previous");
+    assert_eq!(shown(&app), "p9");
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.state.sheet == Some(Sheet::Album("a3".into())));
+    app.key(Key::Escape);
+    app.wait(0.4);
+    assert!(app.rt.state.sheet.is_none());
+    // One that was opened in the chat leads back to the chat.
+    app.rt.update(|s, _| s.show(Sheet::Picture { media: "p0".into(), name: "0.jpg".into() }));
+    app.wait(0.4);
+    app.press("next");
+    assert_eq!(shown(&app), "p1");
+    app.key(Key::Escape);
+    assert!(app.rt.state.sheet.is_none());
+}
+
+#[test]
+fn pasted_and_chosen_pictures_go_together() {
+    let mut app = App::wide();
+    let path = std::path::PathBuf::from("/tmp/a.jpg");
+    app.rt.update(|s, _| {
+        s.attach(std::slice::from_ref(&path));
+        s.draft_mut().pictures = vec![vec![1], vec![2]];
+    });
+    app.press("write");
+    app.key(Key::Enter);
+    let pictures = vec![vec![1], vec![2]];
+    let sent = Ask::SendFiles { pictures, paths: vec![path], caption: None, reply: None };
+    assert!(app.asked().contains(&sent));
+}
+
+#[test]
+fn files_are_chosen_in_the_systems_window() {
+    let mut app = App::wide();
+    app.press("attach-trigger");
+    assert!(app.rt.file_dialog().is_some());
+    let path = std::path::PathBuf::from("/tmp/a.jpg");
+    app.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    app.wait(0.2);
+    assert_eq!(app.rt.state.draft().files, [path]);
+}
+
+#[test]
+fn many_chosen_files_leave_room_for_the_chat() {
+    let mut app = App::wide();
+    let many: Vec<_> = (0..30).map(|i| std::path::PathBuf::from(format!("/tmp/{i}.jpg"))).collect();
+    app.rt.update(|s, _| s.attach(&many));
+    app.wait(0.2);
+    assert!(rect(&app, "attached")[3] < 200.0);
+}
+
+#[test]
+fn a_decoded_picture_is_drawn_without_a_touch() {
+    let mut app = App::wide();
+    let house = scenes::view().media[&MediaId::from("house")].clone();
+    app.rt.update(|s, _| {
+        s.pictures = Default::default();
+        s.pictures.start(Arc::new(|| {}), &[(MediaId::from("house"), house)].into());
+        s.pictures.want(&"house".into(), &s.view.media);
+    });
+    let came = (0..200).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut came = false;
+        app.rt.update(|s, tx| came = s.poll(tx.clock(), tx));
+        came && app.rt.state.pictures.shown(&"house".into()).is_some()
+    });
+    assert!(came);
+    app.rt.update(|s, _| assert!(!s.pictures.came()));
 }

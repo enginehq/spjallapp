@@ -10,6 +10,7 @@
 //! app.run();
 //! ```
 
+mod album;
 pub mod call;
 mod chat;
 mod composer;
@@ -39,6 +40,7 @@ mod site;
 mod style;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod time;
 mod view;
 pub mod welcome;
@@ -46,6 +48,7 @@ mod window;
 mod words;
 
 pub use photos::place_for_photo;
+pub use theme::Theme;
 pub use view::view;
 pub use window::{Notices, Window};
 

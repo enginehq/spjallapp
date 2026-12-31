@@ -20,7 +20,7 @@ pub fn view(
     (width, height): (f32, f32),
     narrow: bool,
 ) -> El {
-    let pane = col().key("chat").role("main").w(width).h_full().min_w(0.0);
+    let pane = col().key("chat").role("main").w(width).h_full().min_w(0.0).fill(look.ground());
     let Some(picked) = &s.picked else {
         return pane.child(el().w_full().h(look.top + edges.top).window_drag()).child(
             el().w_full().grow(1.0).center().pb(look.top).child(look.quiet(look.w.choose_chat)),
@@ -292,7 +292,7 @@ fn bar(look: &Look, words: &str, button: El) -> El {
         .py(8.0)
         .gap(10.0)
         .items_center()
-        .fill(look.bubble(true))
+        .fill(look.picked())
         .child(look.icon(&icons::PHONE, 20.0, look.k.c.text_accent).a11y_hidden())
         .child(look.strong(words).truncate().grow(1.0).shrink())
         .child(button)
@@ -507,12 +507,9 @@ pub fn unsent(s: &Window, look: &Look, chat: Option<&ChatId>, most: usize) -> Op
             };
             let names = what.files.iter().map(|path| path.file_name().unwrap_or_default());
             let names = names.map(|name| name.to_string_lossy().into_owned());
-            let picture = what.picture.as_ref().map(|_| match &what.called {
-                Some(name) => name.clone(),
-                None => w.pasted.to_string(),
-            });
+            let pasted = what.pictures.iter().map(|it| it.name.clone());
             let text = what.text.as_ref().map(|text| text.chars().take(160).collect());
-            let about: Vec<String> = text.into_iter().chain(picture).chain(names).collect();
+            let about: Vec<String> = text.into_iter().chain(pasted).chain(names).collect();
             let small = |key: &'static str, label: &str| {
                 look.button(label).control_size(ControlSize::Small).build(k).key(key)
             };
@@ -556,7 +553,7 @@ fn drop_here(look: &Look) -> El {
         .pin(Some(12.0), Some(look.top + 12.0), Some(12.0), Some(12.0))
         .center()
         .radius(k.radius.xl)
-        .fill(k.c.bg_base.alpha(0.92))
+        .fill(look.ground().alpha(0.92))
         .border(2.0, k.c.bg_accent)
         .border_dash(8.0, 6.0)
         .child(

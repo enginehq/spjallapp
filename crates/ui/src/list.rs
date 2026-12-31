@@ -49,9 +49,15 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .leading_icon(&icons::SEARCH)
         .leading_icon_size(18.0)
         .clear_button()
-        .clear_button_label(w.cancel)
+        .clear_button_label(w.clear)
         .on_edit(|s: &mut Window| &mut s.filter)
         .on_change(|s: &mut Window, tx| s.search_typed(tx))
+        // The kit draws the button, and leaves what it does to us.
+        .on_action(|s: &mut Window, tx| {
+            s.filter = Default::default();
+            s.search = None;
+            tx.focus("find-chat", false);
+        })
         .on_submit(|s: &mut Window, tx| {
             if let Some(chat) = matching(s).first().map(|i| s.view.chats[*i].clone())
                 && chat.standing == Standing::In

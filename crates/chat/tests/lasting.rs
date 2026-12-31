@@ -55,6 +55,7 @@ async fn files_and_pictures() {
     let list = folder.path().join("shopping list.txt");
     std::fs::write(&list, "milk, eggs, a ladder").unwrap();
     anna.chat.ask(Ask::SendFiles {
+        pictures: vec![],
         paths: vec![list],
         caption: Some("For **Saturday**".into()),
         reply: None,
@@ -78,7 +79,12 @@ async fn files_and_pictures() {
     }
     assert!(saved);
 
-    bjorn.chat.ask(Ask::SendPicture { png: PNG.into(), caption: None, reply: None });
+    bjorn.chat.ask(Ask::SendFiles {
+        pictures: vec![PNG.into()],
+        paths: vec![],
+        caption: None,
+        reply: None,
+    });
     let (_, message) = anna
         .until("the picture", |view| find(view, |message| matches!(message.body, Body::Picture(_))))
         .await;
@@ -213,6 +219,7 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
     std::fs::write(&there, "here it is").unwrap();
     let gone = folder.path().join("gone.txt");
     anna.chat.ask(Ask::SendFiles {
+        pictures: vec![],
         paths: vec![there.clone(), gone.clone()],
         caption: Some("Both of these".into()),
         reply: None,
@@ -228,7 +235,8 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
     for text in ["Never mind", ""] {
         anna.chat.ask(Ask::Draft { chat: id.clone(), text: text.into() });
     }
-    let picture = Ask::SendPicture { png: PNG.into(), caption: None, reply: None };
+    let picture =
+        Ask::SendFiles { pictures: vec![PNG.into()], paths: vec![], caption: None, reply: None };
     let elsewhere: ChatId = "!gone:spjallapp.test".into();
     anna.chat.ask(Ask::In(elsewhere.clone(), Box::new(picture)));
     anna.until("both", |view| (view.unsent.len() == 2).then_some(())).await;
@@ -243,7 +251,7 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
         .until("both again", |view| (view.unsent.len() == 2).then(|| view.unsent.clone()))
         .await;
     assert_eq!(all[0], (number, back.clone()));
-    assert_eq!((&all[1].1.chat, all[1].1.picture.as_deref()), (&elsewhere, Some(PNG)));
+    assert_eq!((&all[1].1.chat, &*all[1].1.pictures[0].bytes), (&elsewhere, PNG));
     anna.chat.ask(Ask::Drop(all[1].0));
     anna.until("one left", |view| (view.unsent.len() == 1).then_some(())).await;
     anna.until("the list", |view| view.chats.first().map(|_| ())).await;
@@ -302,7 +310,12 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
 
     // Whoever leaves waits for what is on its way, and it may come back only then.
     let gone = folder.path().join("never there.txt");
-    let files = Ask::SendFiles { paths: vec![gone], caption: Some("Last one".into()), reply: None };
+    let files = Ask::SendFiles {
+        pictures: vec![],
+        paths: vec![gone],
+        caption: Some("Last one".into()),
+        reply: None,
+    };
     anna.chat.ask(Ask::In(id.clone(), Box::new(files)));
     anna.chat.ask(Ask::Leave(id.clone()));
     anna.until("why not", |view| view.trouble.as_ref()?.contains("not been sent").then_some(()))
@@ -322,6 +335,84 @@ async fn what_was_written_is_not_lost_when_it_cannot_be_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn several_pictures_are_one_message() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn, _) = a_chat(&servers).await;
+    let folder = tempfile::tempdir().unwrap();
+    // Told apart by what comes after the picture, which nobody looks at.
+    let picture = |n: u8| [PNG, &[n; 9]].concat();
+    let mut paths = vec![folder.path().join("plan.txt")];
+    std::fs::write(&paths[0], "first the roof").unwrap();
+    for n in 2..5 {
+        paths.push(folder.path().join(format!("{n}.png")));
+        std::fs::write(paths.last().unwrap(), picture(n)).unwrap();
+    }
+    anna.chat.ask(Ask::SendFiles {
+        pictures: vec![picture(0), picture(1)],
+        paths,
+        caption: Some("The **house**, see https://example.org/house".into()),
+        reply: None,
+    });
+    let is_album = |message: &Message| matches!(message.body, Body::Album(_));
+    let (line, message) = bjorn.until("them", |view| find(view, is_album)).await;
+    let Body::Album(album) = &message.body else { unreachable!() };
+    assert_eq!(album.caption.as_deref(), Some("The **house**, see https://example.org/house"));
+    let names: Vec<_> = message.body.files().map(|one| &*one.file().unwrap().name).collect();
+    assert_eq!(names, ["picture.png", "picture.png", "2.png", "3.png", "4.png"]);
+    for (n, one) in message.body.files().enumerate() {
+        let Body::Picture(file) = one else { panic!("not a picture") };
+        assert_eq!(file.size, Some((1, 1)));
+        bjorn.chat.ask(Ask::Fetch(file.media.clone()));
+        let there = bjorn.until("its bytes", |view| match view.media.get(&file.media) {
+            Some(Media::Ready(bytes)) => Some(bytes.clone()),
+            _ => None,
+        });
+        assert_eq!(*there.await, *picture(n as u8));
+    }
+    // What cannot be shown is a message of its own, after them and without the words.
+    let (_, plan) = bjorn.until("the file", |view| find(view, is_file("plan.txt"))).await;
+    assert_eq!(plan.body.caption(), None);
+
+    // All of them are on the page of what was sent, in their order, and it is one line of the list.
+    bjorn.chat.ask(Ask::Shared { more: false });
+    let shared = bjorn.until("what was sent", |view| {
+        view.shared.clone().filter(|all| all.files.len() == 1 && all.links.len() == 1)
+    });
+    let shared = shared.await;
+    let sent: Vec<_> = shared.pictures.iter().map(|one| one.body.clone()).collect();
+    assert_eq!(sent, album.all);
+
+    // They go on together, and the words can be changed.
+    let (anna_line, _) =
+        anna.until("sent", |view| find(view, |m| is_album(m) && m.sent == Sent::Yes)).await;
+    anna.chat.ask(Ask::Edit { line: anna_line, text: "The barn".into() });
+    bjorn
+        .until("the new words", |view| {
+            find(view, |m| {
+                is_album(m) && m.body.caption().is_some_and(|words| **words == *"The barn")
+            })
+        })
+        .await;
+    let id = bjorn.open().await.id.clone();
+    bjorn.chat.ask(Ask::Forward { line, to: vec![id] });
+    let forwarded = |m: &Message| is_album(m) && m.forwarded;
+    let (_, again) = anna.until("the same once more", |view| find(view, forwarded)).await;
+    assert_eq!(again.body.files().count(), 5);
+
+    // Without words it says how many there are.
+    let pictures = vec![picture(0), picture(1)];
+    anna.chat.ask(Ask::SendFiles { pictures, paths: vec![], caption: None, reply: None });
+    bjorn
+        .until("it in the list", |view| {
+            let last = view.chats.first()?.last.as_ref()?;
+            (&*last.text == "2 photos").then_some(())
+        })
+        .await;
+    let secrets = [&b"The barn"[..], b"2.png", &PNG[37..60]];
+    nowhere([servers.kept(), anna.store(), bjorn.store()], &secrets);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_lost_or_there_twice_when_the_app_just_ends() {
     let Some(servers) = servers() else { return };
     let servers = std::sync::Arc::new(servers);
@@ -337,9 +428,20 @@ async fn nothing_is_lost_or_there_twice_when_the_app_just_ends() {
     for n in 0..20 {
         let ask = match n % 4 {
             0 => Ask::Say { text: words(n), reply: None },
-            1 => Ask::SendPicture { png: PNG.into(), caption: Some(words(n)), reply: None },
+            // One, or two together.
+            1 => Ask::SendFiles {
+                pictures: vec![PNG.into(); 1 + n / 4 % 2],
+                paths: vec![],
+                caption: Some(words(n)),
+                reply: None,
+            },
             2 => Ask::Say { text: format!("/me {}", words(n)), reply: None },
-            _ => Ask::SendFiles { paths: vec![file.clone()], caption: Some(words(n)), reply: None },
+            _ => Ask::SendFiles {
+                pictures: vec![],
+                paths: vec![file.clone()],
+                caption: Some(words(n)),
+                reply: None,
+            },
         };
         anna.chat.ask(Ask::In(id.clone(), Box::new(ask)));
     }
@@ -351,8 +453,7 @@ async fn nothing_is_lost_or_there_twice_when_the_app_just_ends() {
             let words = words(*n);
             let said = |message: &Message| match &message.body {
                 Body::Text(text) | Body::Emote(text) => **text == *words,
-                Body::File(file) | Body::Picture(file) => file.caption.as_deref() == Some(&*words),
-                _ => false,
+                body => body.caption().is_some_and(|caption| **caption == *words),
             };
             let lines = view.open.as_ref().map_or(&[][..], |open| &open.lines);
             let lines = lines.iter().filter(|row| matches!(&row.what, What::Message(m) if said(m)));
@@ -387,10 +488,13 @@ async fn what_is_sent_together_arrives_in_order() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("large.bin");
     std::fs::write(&file, vec![7; 3_000_000]).unwrap();
-    let picture = Ask::SendPicture { png: PNG.into(), caption: None, reply: None };
-    let files = Ask::SendFiles { paths: vec![file], caption: None, reply: None };
+    let picture =
+        Ask::SendFiles { pictures: vec![PNG.into()], paths: vec![], caption: None, reply: None };
+    let files = Ask::SendFiles { pictures: vec![], paths: vec![file], caption: None, reply: None };
     let say = |text: &str| Ask::Say { text: text.into(), reply: None };
-    for ask in [picture, files, say("What do you think?"), say("Hello?")] {
+    let pictures = vec![PNG.into(); 3];
+    let album = Ask::SendFiles { pictures, paths: vec![], caption: None, reply: None };
+    for ask in [picture, files, album, say("What do you think?"), say("Hello?")] {
         anna.chat.ask(Ask::In(id.clone(), Box::new(ask)));
     }
     // And the app is closed before any of it can have been sent.
@@ -405,6 +509,7 @@ async fn what_is_sent_together_arrives_in_order() {
             What::Message(message) => Some(match &message.body {
                 Body::Picture(_) => "picture",
                 Body::File(_) => "file",
+                Body::Album(album) if album.all.len() == 3 => "album",
                 Body::Text(text) => text,
                 _ => "something else",
             }),
@@ -412,7 +517,7 @@ async fn what_is_sent_together_arrives_in_order() {
         })
         .map(ToOwned::to_owned)
         .collect();
-    assert_eq!(kinds, ["picture", "file", "What do you think?", "Hello?"]);
+    assert_eq!(kinds, ["picture", "file", "album", "What do you think?", "Hello?"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -445,11 +550,12 @@ async fn words_that_wait_come_back_when_somebody_is_removed() {
     bjorn.say("/me leaves");
     // Pasted, so there is no other copy of it.
     let words = || Some("Look".to_string());
-    bjorn.chat.ask(Ask::SendPicture { png: PNG.into(), caption: words(), reply: None });
+    let pictures = vec![PNG.into(); 2];
+    bjorn.chat.ask(Ask::SendFiles { pictures, paths: vec![], caption: words(), reply: None });
     bjorn
-        .until("the picture", |view| {
+        .until("the pictures", |view| {
             let is = |message: &Message| {
-                matches!(message.body, Body::Picture(_)) && matches!(message.sent, Sent::Sending(_))
+                matches!(message.body, Body::Album(_)) && matches!(message.sent, Sent::Sending(_))
             };
             together::find(view, is)
         })
@@ -472,7 +578,8 @@ async fn words_that_wait_come_back_when_somebody_is_removed() {
     let all = bjorn.until("all of it", back).await;
     let texts: Vec<_> = all.iter().filter_map(|(_, what)| what.text.clone()).collect();
     assert_eq!(texts, ["I was not done", "/me leaves", "Look"]);
-    assert_eq!(all[2].1.picture.as_deref(), Some(PNG));
+    assert_eq!(all[2].1.pictures.len(), 2);
+    assert!(all[2].1.pictures.iter().all(|it| it.bytes == PNG && it.name == "picture.png"));
     let bjorn = bjorn.restart().await;
     assert_eq!(bjorn.until("all of it again", back).await, all);
 }
@@ -532,7 +639,7 @@ async fn files_from_while_the_server_was_away_are_not_lost_by_closing() {
             path
         })
         .collect();
-    anna.chat.ask(Ask::SendFiles { paths, caption: None, reply: None });
+    anna.chat.ask(Ask::SendFiles { pictures: vec![], paths, caption: None, reply: None });
     anna.say("That was all");
     // Closed at once.
     let anna = anna.restart().await;

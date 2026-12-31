@@ -28,11 +28,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 # Google's WebRTC, as LiveKit builds and wraps it.
 libwebrtc = "0.5.2"
 # The revision that matrix-rust-rtc uses: both must have the same `Client`.
-matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4354", "experimental-send-custom-to-device", "experimental-search"] }
-matrix-sdk-base = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["e2e-encryption"] }
+matrix-sdk = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["bundled-sqlite", "markdown", "unstable-msc4274", "unstable-msc4354", "experimental-send-custom-to-device", "experimental-search"] }
+matrix-sdk-base = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["e2e-encryption", "unstable-msc4274"] }
 matrix-sdk-sqlite = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["crypto-store"] }
 matrix-sdk-store-encryption = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8" }
-matrix-sdk-ui = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["unstable-msc4354"] }
+matrix-sdk-ui = { git = "https://github.com/matrix-org/matrix-rust-sdk", rev = "1278a0d747d772b387fd301afbf7ac788c3dfae8", features = ["unstable-msc4274", "unstable-msc4354"] }
 # Who is in a call, everybody's keys, ringing. Not what it has for sending voice and video: that is
 # `crates/call`.
 matrix-rtc-core = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
@@ -40,7 +40,8 @@ matrix-rtc-call = { git = "https://github.com/element-hq/matrix-rust-rtc", rev =
 matrix-rtc-matrix-sdk = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 matrix-rtc-transport = { git = "https://github.com/element-hq/matrix-rust-rtc", rev = "c6f371337d652e17afdcd640b3fa6b2135597a29" }
 # Pre-release: pinned to one rev, moved by hand.
-rune = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4" }
+# The dialogs to open and to save files are not in it unless asked for.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4", features = ["native-file-dialog"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4" }
 
 # Third-party code is optimised in debug builds too: video is unusable otherwise.

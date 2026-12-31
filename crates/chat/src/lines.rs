@@ -4,7 +4,7 @@ use crate::files::Files;
 use crate::send::{FORWARDED, my_reactions};
 use crate::words::{self, Event};
 use matrix_sdk::ruma::events::room::MediaSource;
-use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::room::message::{GalleryItemType, MessageType};
 use matrix_sdk::ruma::events::{MessageLikeEventType, StateEventContentChange};
 use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedUserId, UserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
@@ -16,7 +16,8 @@ use matrix_sdk_ui::timeline::{
 };
 use serde_json::Value;
 use spjallapp_model::{
-    Body, File, LineId, Message, Millis, PastCall, Person, Quote, Reaction, Reader, Row, Sent, What,
+    Album, Body, File, LineId, Message, Millis, PastCall, Person, Quote, Reaction, Reader, Row,
+    Sent, What,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -73,10 +74,36 @@ pub fn in_short(message: &MessageType) -> Option<Arc<str>> {
         MessageType::Video(it) => it.caption().map_or_else(|| words::video(), Into::into),
         MessageType::Audio(it) => it.caption().map_or_else(|| words::sound(), Into::into),
         MessageType::File(it) => it.caption().unwrap_or(it.filename()).into(),
+        MessageType::Gallery(it) => match it.body.trim() {
+            "" => album_in_short(&it.itemtypes),
+            caption => caption.into(),
+        },
         MessageType::Location(_) => words::place(),
         MessageType::VerificationRequest(_) => return None,
         // The list shows one line of it.
         _ => message.body().split_whitespace().collect::<Vec<_>>().join(" ").into(),
+    })
+}
+
+fn album_in_short(all: &[GalleryItemType]) -> Arc<str> {
+    let count = |of: fn(&GalleryItemType) -> bool| all.iter().filter(|one| of(one)).count();
+    let pictures = count(|one| matches!(one, GalleryItemType::Image(_)));
+    let videos = count(|one| matches!(one, GalleryItemType::Video(_)));
+    match (pictures, videos, all.len()) {
+        (1, 0, 1) => words::picture(),
+        (0, 1, 1) => words::video(),
+        (pictures, videos, all) => words::album(pictures, videos, all - pictures - videos),
+    }
+}
+
+/// One of an album, as the message that it would be by itself.
+pub fn alone(item: &GalleryItemType) -> Option<MessageType> {
+    Some(match item.clone() {
+        GalleryItemType::Image(it) => MessageType::Image(it),
+        GalleryItemType::Video(it) => MessageType::Video(it),
+        GalleryItemType::Audio(it) => MessageType::Audio(it),
+        GalleryItemType::File(it) => MessageType::File(it),
+        _ => return None,
     })
 }
 
@@ -204,9 +231,16 @@ impl Maker<'_> {
             match state {
                 EventSendState::NotSentYet { progress } => {
                     sent = Sent::Sending(progress.as_ref().and_then(|progress| {
-                        let progress = &progress.progress;
-                        (progress.total > 0)
-                            .then(|| progress.current as f32 / progress.total as f32)
+                        // Of an album this is said of each by itself.
+                        let all = event.content().as_message().map_or(1, |message| {
+                            match message.msgtype() {
+                                MessageType::Gallery(it) => it.itemtypes.len().max(1),
+                                _ => 1,
+                            }
+                        });
+                        let (before, progress) = (progress.index, &progress.progress);
+                        let part = progress.current as f32 / progress.total.max(1) as f32;
+                        (progress.total > 0).then_some((before as f32 + part) / all as f32)
                     }));
                 }
                 // It goes by itself when the server is there again.
@@ -398,6 +432,11 @@ pub fn body(files: &Files, message: &MessageType) -> Option<Body> {
             bytes: it.info.as_deref().and_then(|info| info.size).map(Into::into),
             ..file(files, &it.source, it.filename(), it.caption())
         }),
+        MessageType::Gallery(it) => {
+            let all = it.itemtypes.iter().filter_map(|one| body(files, &alone(one)?)).collect();
+            let caption = Some(it.body.trim()).filter(|text| !text.is_empty());
+            Body::Album(Arc::new(Album { all, caption: caption.map(Into::into) }))
+        }
         MessageType::Location(_) => Body::Unknown(words::place()),
         // Comparing pictures has its own window.
         MessageType::VerificationRequest(_) => return None,
@@ -422,17 +461,26 @@ pub fn told(content: &TimelineItemContent) -> Option<String> {
     let MsgLikeKind::Message(message) = &content.kind else {
         return summary_of(content).map(|text| text.to_string());
     };
+    Some(told_of(message.msgtype()))
+}
+
+fn told_of(message: &MessageType) -> String {
     let file = |kind: Arc<str>, name: &str, caption: Option<&str>| match caption {
         Some(caption) => format!("[{kind}: {name}] {caption}"),
         None => format!("[{kind}: {name}]"),
     };
-    Some(match message.msgtype() {
+    match message {
+        MessageType::Gallery(it) => {
+            let all = it.itemtypes.iter().filter_map(|one| Some(told_of(&alone(one)?)));
+            let caption = (!it.body.is_empty()).then(|| it.body.clone());
+            all.chain(caption).collect::<Vec<_>>().join(" ")
+        }
         MessageType::Image(it) => file(words::picture(), it.filename(), it.caption()),
         MessageType::Video(it) => file(words::video(), it.filename(), it.caption()),
         MessageType::Audio(it) => file(words::sound(), it.filename(), it.caption()),
         MessageType::File(it) => file(words::file(), it.filename(), it.caption()),
         other => other.body().to_owned(),
-    })
+    }
 }
 
 fn is_forwarded(event: &EventTimelineItem) -> bool {

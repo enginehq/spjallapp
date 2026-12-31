@@ -2,7 +2,7 @@
 
 use crate::account::House;
 use crate::open::{Here, named};
-use crate::unsent::{NAME, PICTURE, name, went};
+use crate::unsent::{NAME, Together, name, one, went};
 use crate::{movie, words};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::attachment::{
@@ -17,8 +17,8 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::{OwnedEventId, RoomId, UInt, UserId};
 use matrix_sdk::{ComposerDraft, ComposerDraftType, RoomState};
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, SendTarget,
-    TimelineItemContent,
+    AttachmentConfig, AttachmentSource, EventSendState, EventTimelineItem, GalleryConfig,
+    GalleryItemInfo, SendTarget, TimelineItemContent,
 };
 use spjallapp_model::{ChatId, LineId, Member, Unsent};
 use std::path::Path;
@@ -63,29 +63,33 @@ impl Here {
             ensure!(about.is_file(), unreadable(path));
             self.fits(about.len())?;
         }
+        // Pictures and videos go first: they are shown together.
+        what.pictures.sort_by_key(|it| !is_shown(&it.name));
+        what.files.sort_by_key(|path| !name(path).is_some_and(|name| is_shown(&name)));
         // Now, because the line may be gone when the first file has been read.
         let mut reply = self.answered(what.reply.as_ref()).await?;
         // Or it would be there again, or all of the files, if the app ends when it is in line.
         let house = self.house();
-        if let Some(png) = &what.picture {
-            let going = house.begin(number, what).await?;
-            let name = what.called.clone().unwrap_or_else(|| PICTURE.to_owned());
-            self.send_file(png.clone(), name, what.text.as_deref(), reply.take(), going).await?;
-            went(what);
+        while !what.pictures.is_empty() || !what.files.is_empty() {
+            let together = together(what).await;
+            let mut files = Vec::new();
+            for it in &what.pictures[..together.0] {
+                files.push(self.file(it.bytes.clone(), it.name.clone())?);
+            }
+            let paths = what.files[..together.1].to_vec();
+            for path in &paths {
+                let name = name(path).context("that is not a file")?;
+                let bytes = tokio::fs::read(path).await.with_context(|| unreadable(path))?;
+                files.push(self.file(bytes, name)?);
+            }
+            let going = house.begin(number, what, together).await?;
+            self.send_files(files, what.text.as_deref(), reply.take(), going).await?;
+            went(what, together);
             house.went(number, what).await?;
-        }
-        while let Some(path) = what.files.first() {
-            let name = name(path).context("that is not a file")?;
-            let bytes = tokio::fs::read(path).await.with_context(|| unreadable(path))?;
-            let going = house.begin(number, what).await?;
-            let sent = path.clone();
-            self.send_file(bytes, name, what.text.as_deref(), reply.take(), going).await?;
-            went(what);
-            house.went(number, what).await?;
-            spjallapp_model::photo_is_sent(&sent);
+            paths.iter().for_each(|path| spjallapp_model::photo_is_sent(path));
         }
         if let Some(text) = &what.text {
-            let going = house.begin(number, what).await?;
+            let going = house.begin(number, what, (0, 0)).await?;
             self.say(text, reply, going).await?;
             what.text = None;
         }
@@ -125,14 +129,8 @@ impl Here {
         Ok(())
     }
 
-    async fn send_file(
-        &self,
-        bytes: Vec<u8>,
-        name: String,
-        caption: Option<&str>,
-        reply: Option<OwnedEventId>,
-        going: String,
-    ) -> Result<()> {
+    /// What is said about a file, and the file without the place where it was made.
+    fn file(&self, bytes: Vec<u8>, name: String) -> Result<GalleryItemInfo> {
         self.fits(bytes.len() as u64)?;
         let kind = mime_guess::from_path(&name).first_or_octet_stream();
         let mut bytes = if kind == mime_guess::mime::IMAGE_JPEG {
@@ -169,17 +167,48 @@ impl Here {
         } else {
             AttachmentInfo::File(BaseFileInfo { size })
         };
+        Ok(GalleryItemInfo {
+            source: AttachmentSource::Data { bytes, filename: name },
+            content_type: kind,
+            attachment_info: info,
+            caption: None,
+            thumbnail: None,
+            extra_content: None,
+        })
+    }
+
+    /// One, or several in one message.
+    async fn send_files(
+        &self,
+        mut files: Vec<GalleryItemInfo>,
+        caption: Option<&str>,
+        reply: Option<OwnedEventId>,
+        going: String,
+    ) -> Result<()> {
         let caption = caption.filter(|text| !text.trim().is_empty());
+        let mentions = caption.and_then(|text| mentioned(text, &self.members()));
+        let caption = caption.map(TextMessageEventContent::markdown);
+        if files.len() > 1 {
+            let album = GalleryConfig::new()
+                .txn_id(going.into())
+                .caption(caption)
+                .mentions(mentions)
+                .in_reply_to(reply);
+            let album = files.into_iter().fold(album, GalleryConfig::add_item);
+            self.timeline().send_gallery(album).await?;
+            return Ok(());
+        }
+        let file = files.pop().context("there is nothing to send")?;
         let config = AttachmentConfig {
-            info: Some(info),
-            mentions: caption.and_then(|text| mentioned(text, &self.members())),
-            caption: caption.map(TextMessageEventContent::markdown),
+            info: Some(file.attachment_info),
+            mentions,
+            caption,
             in_reply_to: reply,
             txn_id: Some(going.into()),
             ..Default::default()
         };
-        let source = AttachmentSource::Data { bytes, filename: name };
-        self.timeline().send_attachment(source, kind, config).use_send_queue().await?;
+        let sending = self.timeline().send_attachment(file.source, file.content_type, config);
+        sending.use_send_queue().await?;
         Ok(())
     }
 
@@ -293,6 +322,43 @@ pub fn my_reactions<'a>(
     })
 }
 
+/// As many as can be in one message: what is said about each has to fit in it.
+const MOST: usize = 30;
+/// All of a message is in memory when it is put in line.
+const MOST_BYTES: u64 = 100 << 20;
+
+fn is_shown(name: &str) -> bool {
+    let kind = mime_guess::from_path(name).first_or_octet_stream();
+    matches!(kind.type_().as_str(), "image" | "video")
+}
+
+/// How many of what is to be sent go in the next message: the pictures and videos at the front, or
+/// one of anything else.
+async fn together(what: &Unsent) -> Together {
+    let (mut pictures, mut files, mut bytes) = (0, 0, 0);
+    let fits = |count: usize, bytes: u64| count == 0 || count < MOST && bytes <= MOST_BYTES;
+    for it in what.pictures.iter().take_while(|it| is_shown(&it.name)) {
+        bytes += it.bytes.len() as u64;
+        if !fits(pictures, bytes) {
+            return (pictures, 0);
+        }
+        pictures += 1;
+    }
+    if pictures == what.pictures.len() {
+        for path in &what.files {
+            if !name(path).is_some_and(|name| is_shown(&name)) {
+                break;
+            }
+            bytes += tokio::fs::metadata(path).await.map_or(0, |about| about.len());
+            if !fits(pictures + files, bytes) {
+                break;
+            }
+            files += 1;
+        }
+    }
+    if (pictures, files) == (0, 0) { one(what) } else { (pictures, files) }
+}
+
 fn unreadable(path: &Path) -> String {
     format!("{} could not be read", path.display())
 }
@@ -305,6 +371,7 @@ fn has_file(content: &TimelineItemContent) -> bool {
                 | MessageType::Video(_)
                 | MessageType::Audio(_)
                 | MessageType::File(_)
+                | MessageType::Gallery(_)
         )
     })
 }

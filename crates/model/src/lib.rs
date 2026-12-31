@@ -354,6 +354,8 @@ pub enum Body {
     Video(File),
     Sound(File),
     File(File),
+    /// Several of those four in one message.
+    Album(Arc<Album>),
     /// Taken back.
     Deleted,
     /// We do not have the key: why, in words for the person. It may still come.
@@ -374,6 +376,43 @@ pub struct File {
     pub millis: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Album {
+    /// Only pictures, videos, sounds and files.
+    pub all: Vec<Body>,
+    /// What is said with all of them.
+    pub caption: Option<Arc<str>>,
+}
+
+impl Body {
+    /// What was sent with the message, if that is one file.
+    pub fn file(&self) -> Option<&File> {
+        match self {
+            Self::Picture(file) | Self::Video(file) | Self::Sound(file) | Self::File(file) => {
+                Some(file)
+            }
+            _ => None,
+        }
+    }
+
+    /// The files of the message, one or several.
+    pub fn files(&self) -> impl Iterator<Item = &Self> {
+        let all = match self {
+            Self::Album(album) => &album.all[..],
+            one => std::slice::from_ref(one),
+        };
+        all.iter().filter(|one| one.file().is_some())
+    }
+
+    /// What is said with a file, or with several.
+    pub fn caption(&self) -> Option<&Arc<str>> {
+        match self {
+            Self::Album(album) => album.caption.as_ref(),
+            one => one.file()?.caption.as_ref(),
+        }
+    }
+}
+
 /// The message this one answers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quote {
@@ -392,14 +431,19 @@ pub struct Unsent {
     /// The message that `text` was to take the place of.
     pub edit: Option<LineId>,
     pub files: Vec<PathBuf>,
-    /// A picture that is not a file: a PNG. Or what `called` is the name of, which was one.
-    pub picture: Option<Vec<u8>>,
-    pub called: Option<String>,
+    /// Pictures that are not files. Or what was one, and was in line to be sent.
+    pub pictures: Vec<Pasted>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Pasted {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 impl std::fmt::Debug for Unsent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Unsent, {} files", self.files.len())
+        write!(f, "Unsent, {} files", self.files.len() + self.pictures.len())
     }
 }
 

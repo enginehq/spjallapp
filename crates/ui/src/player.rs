@@ -316,7 +316,7 @@ pub fn viewer(s: &Window, look: &Look, media: &MediaId, name: &str, over: &mut V
         .child(round("sheet-close", &icons::CLOSE, w.close).on_press(|s: &mut Window| s.back()))
         .child(look.strong(name).color(ink).truncate_middle().grow(1.0).shrink())
         .child(
-            round("save-video", &icons::SAVE, w.save_as)
+            round("save-video", &icons::SAVE, look.save())
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&id, &file, tx)),
         );
     let picture = col().key("video").w_full().grow(1.0).min_h(0.0).center();

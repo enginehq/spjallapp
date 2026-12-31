@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime};
 
-use rune::{FileHandle, PhotoFilter, PhotoPickerOptions, Tx, Waker};
-use spjallapp_model::{Ask, ChatId, photos_folder as folder};
+use rune::{FileHandle, PhotoFilter, PhotoPickerOptions, Share, Tx, Waker};
+use spjallapp_model::{Ask, ChatId, Media, MediaId, photos_folder as folder};
 
 use crate::welcome::{May, Need};
 use crate::window::{Sheet, Window};
@@ -33,13 +33,22 @@ pub struct Photos {
     /// Opens the camera. Nothing where we cannot.
     pub camera: Option<Box<dyn Fn()>>,
     taken_for: Option<ChatId>,
+    /// What goes to where somebody wants it as soon as it has come, and what it is called.
+    saving: Option<(MediaId, String)>,
     waker: Option<Waker>,
     chosen: (Sender<Chosen>, Receiver<Chosen>),
 }
 
 impl Default for Photos {
     fn default() -> Self {
-        Self { here: false, camera: None, taken_for: None, waker: None, chosen: channel() }
+        Self {
+            here: false,
+            camera: None,
+            taken_for: None,
+            saving: None,
+            waker: None,
+            chosen: channel(),
+        }
     }
 }
 
@@ -56,7 +65,7 @@ impl Photos {
         if self.here {
             std::thread::spawn(|| std::fs::remove_dir_all(folder()));
         }
-        Self { taken_for: None, chosen: channel(), ..self }
+        Self { taken_for: None, saving: None, chosen: channel(), ..self }
     }
 
     /// Copies them to where they stay: a phone takes its own away when nobody holds them any more.
@@ -131,10 +140,10 @@ impl Window {
             filters: vec![(title.into(), kinds)],
             ..rune::FileDialogOptions::default()
         };
-        tx.open_file(options, move |s: &mut Window, answer, _| {
-            if let Ok(Some(path)) = answer {
-                s.use_photo(what, path);
-            }
+        tx.open_file(options, move |s: &mut Window, answer, _| match answer {
+            Ok(Some(path)) => s.use_photo(what, path),
+            Ok(None) => {}
+            Err(_) => s.no_dialog(),
         });
     }
 
@@ -144,6 +153,49 @@ impl Window {
             Ok(Some(handles)) => self.photos.keep(handles, what),
             Err(_) => self.note(crate::words::WORDS.no_photo),
         }
+    }
+
+    /// A phone has no folders to choose from. It asks what is to be done with the file: put it with
+    /// the photos, with the files, or give it to another app.
+    pub(crate) fn hand_over(&mut self, media: &MediaId, name: String, tx: &mut Tx) {
+        match self.view.media.get(media) {
+            Some(Media::Ready(_) | Media::Loading) => {}
+            Some(Media::Failed(_)) => self.ask(Ask::FetchAgain(media.clone())),
+            None => self.ask(Ask::Fetch(media.clone())),
+        }
+        // One that has just been asked for again has not failed again.
+        let failed = matches!(self.view.media.get(media), Some(Media::Failed(_)));
+        self.photos.saving = Some((media.clone(), name));
+        if !failed {
+            self.hand_over_when_there(tx);
+        }
+    }
+
+    pub(crate) fn hand_over_when_there(&mut self, tx: &mut Tx) -> bool {
+        let Some((media, name)) = &self.photos.saving else { return false };
+        let kept = match self.view.media.get(media) {
+            Some(Media::Ready(bytes)) => {
+                place_for_photo(name).and_then(|path| std::fs::write(&path, bytes).map(|()| path))
+            }
+            Some(Media::Failed(_)) => Err(io::ErrorKind::NotFound.into()),
+            _ => return false,
+        };
+        self.photos.saving = None;
+        match kept {
+            Ok(path) => {
+                tx.share(Share::new().file(&path), "spjallapp", move |s: &mut Window, went, _| {
+                    // It was only there for this, and anybody with the phone open could read it.
+                    if let Some(place) = path.parent() {
+                        let _ = std::fs::remove_dir_all(place);
+                    }
+                    if went.is_err() {
+                        s.note(crate::words::WORDS.not_saved);
+                    }
+                })
+            }
+            Err(_) => self.note(crate::words::WORDS.not_saved),
+        }
+        true
     }
 
     pub(crate) fn open_camera(&mut self) {

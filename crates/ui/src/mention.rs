@@ -100,7 +100,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges) -> Option<El> {
             .child(look.body(&*person.name).truncate().shrink())
             .on_press(move |s: &mut Window, tx: &mut Tx| choose(s, at, &person, tx));
         // A finger points at what it wants.
-        if i == now && !look.touch { line.fill(look.bubble(true)) } else { line }
+        if i == now && !look.touch { line.fill(look.picked()) } else { line }
     });
     let list = col()
         .key("mentions")

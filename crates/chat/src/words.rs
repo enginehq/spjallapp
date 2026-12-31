@@ -92,6 +92,16 @@ pub fn new_from(name: &str) -> String {
 pub fn picture() -> Arc<str> {
     "Picture".into()
 }
+/// Several in one message.
+pub fn album(pictures: usize, videos: usize, others: usize) -> Arc<str> {
+    match (pictures, videos, others) {
+        (all, 0, 0) => format!("{all} photos"),
+        (0, all, 0) => format!("{all} videos"),
+        (pictures, videos, 0) => format!("{} photos and videos", pictures + videos),
+        (pictures, videos, others) => format!("{} files", pictures + videos + others),
+    }
+    .into()
+}
 pub fn video() -> Arc<str> {
     "Video".into()
 }

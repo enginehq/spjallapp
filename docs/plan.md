@@ -12,7 +12,8 @@ what to skip is decided yet. Take a line out when it is done.
 - **Messages:** replies, reactions, editing, deleting, forwarding, drafts, pictures and files with a
   caption, typing, and marks for sent, received and read. Starred for oneself, pinned for everybody.
 - **Photos and sound:** the photo library on a phone, the camera on an iPhone, and playing videos and sounds in
-  the app.
+  the app. Several photos and videos go in one message (MSC4274), with a page for all of them.
+- **Looks:** light, dark or as the system is, a colour, and what is behind the chat, on each device.
 - **Chats:** private and group chats, invitations, pinning, archiving, search in chats and messages, and
   the photos, files and links of a chat on a page of their own.
 - **Groups:** a picture, a description, admins, and names after an @.
@@ -45,7 +46,7 @@ answers that has to be found out before it is sent in.
 - **Quality of photos:** smaller, or as they are.
 
 Small things that were also missing: marking a chat as unread, going straight to the message that names
-me, the marks for sent and read in the list of chats, and swiping back from the edge on an iPhone. And
+me, finding several photos by what was said with them (the SDK does not look there), the marks for sent and read in the list of chats, and swiping back from the edge on an iPhone. And
 the place where it was taken stays in a HEIC photo that is sent as a file: it is only taken out of JPEG
 photos and videos.
 
@@ -84,7 +85,7 @@ So each setting has one place:
 | Account | Name, picture, password, sign out, delete account |
 | Privacy | Read marks, blocked people, app lock, disappearing messages, recovery key |
 | Notifications | What the message says, sound, muted chats |
-| Chats | Theme, quality of photos, archived chats, space used |
+| Chats | Theme, colour, chat background, quality of photos, archived chats, space used |
 | Calls | Camera, microphone, speaker |
 | Devices | One's devices |
 | About | Version, updates, privacy policy, licences |

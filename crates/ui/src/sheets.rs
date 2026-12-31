@@ -14,7 +14,7 @@ use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{icons, marks, past, player, report, settings, welcome};
+use crate::{album, icons, marks, past, player, report, settings, welcome};
 
 pub fn view(
     s: &Window,
@@ -50,8 +50,10 @@ pub fn view(
     let list = (!look.phone).then(|| (height - 300.0).clamp(120.0, 320.0));
     let here = s.open().map(|open| open.id.clone());
     // The page that a photo was opened from is there behind it.
-    if look.phone && s.over_shared() {
-        marks::shared(s, look, wide, over);
+    match s.over_page().filter(|_| look.phone) {
+        Some(Sheet::Shared) => marks::shared(s, look, wide, over),
+        Some(Sheet::Album(line)) => album::page(s, look, line, wide, over),
+        _ => (),
     }
     match &s.sheet {
         None => (),
@@ -60,6 +62,7 @@ pub fn view(
         Some(Sheet::Starred(chat)) => marks::starred(s, look, chat.as_ref(), wide, over),
         Some(Sheet::Forward(line)) => marks::forward(s, look, line, wide, list, over),
         Some(Sheet::Shared) => marks::shared(s, look, wide, over),
+        Some(Sheet::Album(line)) => album::page(s, look, line, wide, over),
         Some(Sheet::Block(who)) => report::block(s, look, who, wide, over),
         Some(Sheet::Blocked) => report::blocked(s, look, wide, over),
         Some(Sheet::Report { who, message }) => {
@@ -221,7 +224,7 @@ fn new_chat(
                 .gap(6.0)
                 .items_center()
                 .radius(20.0)
-                .fill(look.bubble(true))
+                .fill(look.picked())
                 .hover(k.c.hover)
                 .on_press(move |s: &mut Window| {
                     s.toggle_person(&person);
@@ -703,7 +706,7 @@ fn new_key(look: &Look, key: &str, wide: f32, over: &mut Vec<El>) {
                     .padding(16.0)
                     .justify_center()
                     .radius(k.radius.lg)
-                    .fill(look.bubble(true))
+                    .fill(look.picked())
                     .child(shown.shrink()),
             ),
         )
@@ -875,6 +878,43 @@ fn checks(s: &Window, look: &Look, checking: &Checking, wide: f32, over: &mut Ve
     .build(k, over);
 }
 
+/// To the pictures beside it, over the one on show.
+fn turns(s: &Window, look: &Look, media: &MediaId) -> Vec<El> {
+    let Some((all, at)) = s.among(media) else { return vec![] };
+    let white = rune::Color::WHITE;
+    let dark = rune::Color::BLACK.alpha(0.5);
+    let size = if look.touch { 44.0 } else { 40.0 };
+    let button = |on: bool, icon, label: &str, key: &'static str| {
+        let (left, right) = if on { (None, Some(12.0)) } else { (Some(12.0), None) };
+        el().pin(left, Some((look.window.1 - size) / 2.0), right, None).child(
+            el().key(key)
+                .role("button")
+                .label(label)
+                .help(label)
+                .size(size, size)
+                .center()
+                .radius(size / 2.0)
+                .fill(dark)
+                .hover(rune::Color::BLACK.alpha(0.75))
+                .on_press(move |s: &mut Window| _ = s.turn(on))
+                .child(look.icon(icon, 22.0, white)),
+        )
+    };
+    let count = rune::text(look.w.of(at + 1, all.len())).font(look.k.ty.small_medium).color(white);
+    let count = el().px(10.0).py(4.0).radius(12.0).fill(dark).child(count);
+    let place = el().key("which").role("status").w_full().justify_center();
+    let mut turns = vec![
+        el().pin(Some(0.0), Some(look.high + 16.0), Some(0.0), None).child(place.child(count)),
+    ];
+    if at > 0 {
+        turns.push(button(false, &icons::BACK, look.w.previous, "previous"));
+    }
+    if at + 1 < all.len() {
+        turns.push(button(true, &icons::FORWARD, look.w.next, "next"));
+    }
+    turns
+}
+
 fn picture(
     s: &Window,
     cx: &Cx<Window>,
@@ -885,30 +925,40 @@ fn picture(
     over: &mut Vec<El>,
 ) {
     let (w, k) = (look.w, &look.k);
-    let Some(image) = s.pictures.large(media) else {
-        let wait = Spinner::new().size(24.0).build(k);
-        return dialog("picture-wait", name, window.0 - 24.0, look)
-            .child(el().w_full().h(120.0).center().child(wait))
-            .build(k, over);
+    let shown = el().w_full().h_full().role("img").label(name);
+    let (shown, [wide, high]) = match s.pictures.large(media) {
+        Some(image) => {
+            (shown.pixels_fit(image.pixels(), SurfaceFit::Fill), image.size().unwrap_or([1, 1]))
+        }
+        None => {
+            let wait = Spinner::new().size(24.0).color(rune::Color::WHITE).build(k);
+            (shown.center().child(wait), [240, 160])
+        }
     };
-    let [wide, high] = image.size().unwrap_or([1, 1]);
-    let shown =
-        el().w_full().h_full().pixels_fit(image.pixels(), SurfaceFit::Fill).role("img").label(name);
     let (id, file) = (media.clone(), name.to_string());
     let save = look
-        .icon_button(&icons::SAVE, w.save_as)
+        .icon_button(&icons::SAVE, look.save())
         .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&id, &file, tx))
         .build(k)
+        // As the bar beside it, or it is not seen on the dark.
+        .fill(k.c.layer_01)
+        .radius(k.radius.lg)
         .key("save-picture");
     let viewer = Preview::new(|s: &mut Window| &mut s.zoom, [wide as f32, high as f32], shown)
         .label(name)
         .labels(w.zoom_out, w.zoom_fit, w.zoom_in, w.close)
         .trailing(save)
         .on_close(|s: &mut Window, _| s.back())
+        .on_key(|s: &mut Window, key, _| match key.key {
+            rune::Key::Left => s.turn(false),
+            rune::Key::Right => s.turn(true),
+            _ => false,
+        })
         .build(&s.zoom, k, [window.0, window.1], cx.is_reduced_motion());
     let behind = el()
         .key("picture-viewer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(rune::Color::BLACK.alpha(0.86));
-    over.push(behind.child(viewer));
+    // In it, because it lets nothing through to what is beside it.
+    over.push(behind.child(viewer.children(turns(s, look, media))));
 }

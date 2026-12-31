@@ -181,12 +181,14 @@ cat > "$app/Info.plist" <<PLIST
   </array>
   <!-- A call goes on when somebody looks at another app, and wakes this one. -->
   <key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>To save photos and videos that you were sent.</string>
   <key>NSCameraUsageDescription</key><string>So that the others in a call see you, and to send photos and videos.</string>
   <key>NSMicrophoneUsageDescription</key><string>So that the others in a call hear you, and for the sound of videos that you send.</string>
   <key>NSFaceIDUsageDescription</key><string>So that only you can open your chats.</string>
 </dict></plist>
 PLIST
 cat > "$app/en.lproj/InfoPlist.strings" <<'STRINGS'
+"NSPhotoLibraryAddUsageDescription" = "To save photos and videos that you were sent.";
 "NSCameraUsageDescription" = "So that the others in a call see you, and to send photos and videos.";
 "NSMicrophoneUsageDescription" = "So that the others in a call hear you, and for the sound of videos that you send.";
 "NSFaceIDUsageDescription" = "So that only you can open your chats.";

@@ -241,7 +241,7 @@ fn answer(view: &mut View, ask: Ask, n: usize) {
             };
             match ask {
                 Ask::Say { text, reply } => say(Body::Text(text.into()), reply, open),
-                Ask::SendFiles { paths, caption, reply } => {
+                Ask::SendFiles { paths, caption, reply, .. } => {
                     for path in paths {
                         let name =
                             path.file_name().unwrap_or_default().to_string_lossy().into_owned();

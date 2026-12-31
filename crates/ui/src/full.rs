@@ -12,7 +12,6 @@ use crate::call::{self, Current, Shows, Tile};
 use crate::style::Look;
 use crate::view::Edges;
 use crate::window::Window;
-use crate::words::WORDS;
 
 /// The call takes the whole window: no list of chats, and no bar with the chat's name.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -220,8 +219,8 @@ fn video(look: &Look, tile: &Tile, (w, h): (f32, f32)) -> El {
 
 /// What is in a window of its own.
 pub(crate) fn video_window(s: &Window, cx: &mut Cx<Window>) -> El {
-    cx.with_kit(&s.theme, |cx| {
-        let look = Look::new(cx, &WORDS, [0.0; 4]);
+    cx.with_kit(&s.kit, |cx| {
+        let look = Look::new(cx, s.theme, [0.0; 4]);
         let size = cx.window_size();
         let tiles = s.calls.current.as_ref().map_or(&[][..], |call| &call.tiles);
         let id = cx.window_key().and_then(|key| key.strip_prefix(VIDEO));

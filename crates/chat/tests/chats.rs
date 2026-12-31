@@ -339,7 +339,12 @@ async fn what_is_asked_for_in_one_chat_happens_there() {
             path
         })
         .collect();
-    anna.chat.ask(Ask::SendFiles { paths, caption: None, reply: Some(line.clone()) });
+    anna.chat.ask(Ask::SendFiles {
+        pictures: vec![],
+        paths,
+        caption: None,
+        reply: Some(line.clone()),
+    });
     anna.chat.ask(Ask::Edit { line: line.clone(), text: "Changed here".into() });
     anna.chat.ask(Ask::Open(elsewhere.clone()));
     let open = |id: &ChatId| {

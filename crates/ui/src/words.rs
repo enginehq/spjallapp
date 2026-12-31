@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use spjallapp_model::{Album, Body};
+
 macro_rules! words {
     ($($name:ident: $word:literal;)*) => {
         pub struct Words {
@@ -29,6 +31,7 @@ words! {
 
     // Anywhere
     cancel: "Cancel";
+    clear: "Clear";
     close: "Close";
     done: "Done";
     save: "Save";
@@ -113,6 +116,8 @@ words! {
     sound: "Voice message";
     video: "Video";
     picture: "Picture";
+    previous: "Previous";
+    next: "Next";
     play: "Play";
     pause: "Pause";
     play_at: "Position";
@@ -132,6 +137,8 @@ words! {
     take_photo: "Camera";
     from_files: "Files";
     not_kept: "This could not be saved, so it stays as it was.";
+    not_saved: "The file could not be saved.";
+    no_dialog: "The window for choosing a file could not be opened.";
     no_photo: "The photo could not be read.";
     remove_file: "Remove";
     drop_here: "Drop to attach";
@@ -259,6 +266,26 @@ words! {
     theme_system: "System";
     theme_light: "Light";
     theme_dark: "Dark";
+    dye: "Colour";
+    ground: "Chat background";
+    bilberry: "Bilberry";
+    coral: "Coral";
+    amber: "Amber";
+    moss: "Moss";
+    teal: "Teal";
+    blue: "Blue";
+    violet: "Violet";
+    grey: "Grey";
+    plain: "Plain";
+    rose: "Rose";
+    sand: "Sand";
+    mint: "Mint";
+    sky: "Sky";
+    lilac: "Lilac";
+    white: "White";
+    black: "Black";
+    preview_theirs: "See you at eight?";
+    preview_mine: "Yes, see you there";
     show_read: "Show when messages are read";
     show_read_help: "Others see when you have read what they wrote, and you see when they have. Turn it off and neither is shown.";
     no_key: "No recovery key";
@@ -502,6 +529,30 @@ impl Words {
 
     pub fn call_on(&self, server: &str) -> String {
         format!("On {server}")
+    }
+
+    /// What an album is called when nothing was said with it.
+    pub fn album(&self, album: &Album) -> String {
+        let count = |of: fn(&Body) -> bool| album.all.iter().filter(|one| of(one)).count();
+        let photos = count(|one| matches!(one, Body::Picture(_)));
+        let videos = count(|one| matches!(one, Body::Video(_)));
+        match (photos, videos, album.all.len()) {
+            (1, 0, 1) => self.picture.into(),
+            (0, 1, 1) => self.video.into(),
+            (n, 0, all) if n == all => format!("{n} photos"),
+            (0, n, all) if n == all => format!("{n} videos"),
+            (n, m, all) if n + m == all => format!("{all} photos and videos"),
+            (_, _, all) => format!("{all} files"),
+        }
+    }
+
+    pub fn show_all(&self, all: usize) -> String {
+        format!("Show all {all}")
+    }
+
+    /// Which picture of how many.
+    pub fn of(&self, at: usize, all: usize) -> String {
+        format!("{at} of {all}")
     }
 
     pub fn bytes(&self, bytes: u64) -> String {

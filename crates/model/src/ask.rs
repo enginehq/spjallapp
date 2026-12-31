@@ -41,14 +41,11 @@ pub enum Ask {
         text: String,
         reply: Option<LineId>,
     },
+    /// The pictures and videos of these go in one message.
     SendFiles {
+        /// What is not a file, such as a picture from the clipboard: a PNG each.
+        pictures: Vec<Vec<u8>>,
         paths: Vec<PathBuf>,
-        caption: Option<String>,
-        reply: Option<LineId>,
-    },
-    /// A picture that is not a file, such as one from the clipboard: a PNG.
-    SendPicture {
-        png: Vec<u8>,
         caption: Option<String>,
         reply: Option<LineId>,
     },
@@ -236,7 +233,6 @@ impl std::fmt::Debug for Ask {
             Self::Typing(_) => "Typing",
             Self::Say { .. } => "Say",
             Self::SendFiles { .. } => "SendFiles",
-            Self::SendPicture { .. } => "SendPicture",
             Self::Edit { .. } => "Edit",
             Self::Draft { .. } => "Draft",
             Self::Resend(_) => "Resend",

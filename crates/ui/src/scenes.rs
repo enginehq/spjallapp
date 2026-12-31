@@ -241,6 +241,26 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         }
         s.set_view(view);
     }),
+    ("themed", |s| {
+        s.set_view(view());
+        s.choose_theme(crate::Theme::read("system moss sky"));
+    }),
+    ("themed-settings", |s| {
+        s.set_view(view());
+        s.choose_theme(crate::Theme::read("dark blue sand"));
+        s.show_part(Part::Chats);
+    }),
+    ("album", |s| {
+        s.set_view(albums());
+    }),
+    ("album-page", |s| {
+        s.set_view(albums());
+        s.show(Sheet::Album("a3".into()));
+    }),
+    ("album-viewer", |s| {
+        s.set_view(albums());
+        s.show(Sheet::Picture { media: "p1".into(), name: "1.jpg".into() });
+    }),
     ("viewer", |s| {
         s.set_view(view());
         s.show(Sheet::Picture { media: "house".into(), name: "house.jpg".into() });
@@ -284,8 +304,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
             reply: None,
             edit: None,
             files: files.iter().map(Into::into).collect(),
-            picture: None,
-            called: None,
+            pictures: vec![],
         };
         let all = vec![
             (1, what("!summer house:example.org", Some("The drawings"), &["/tmp/gone.pdf"])),
@@ -450,6 +469,64 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
 ];
 
 const LINK: &str = "https://spjallapp.example.org/call/AAAAAAAAAAAAAAAAAAAAAA#BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+/// Two, three and six pictures in a message.
+pub(crate) fn albums() -> View {
+    let mut view = view();
+    let mut media = (*view.media).clone();
+    let picture = |n: usize| {
+        Body::Picture(File {
+            media: format!("p{n}").as_str().into(),
+            name: format!("{n}.jpg").into(),
+            caption: None,
+            bytes: Some(1_200_000),
+            size: Some((800, 534)),
+            millis: None,
+        })
+    };
+    for n in 0..12 {
+        media.insert(format!("p{n}").as_str().into(), Media::Ready(HOUSE.clone()));
+    }
+    view.media = Arc::new(media);
+    let open = Arc::make_mut(view.open.as_mut().unwrap());
+    let mut said = open.lines.iter().filter_map(|row| match &row.what {
+        What::Message(message) => Some(message.clone()),
+        _ => None,
+    });
+    let first = said.next().expect("somebody says something");
+    drop(said);
+    let me = open.members[0].person.clone();
+    let film = Body::Video(File {
+        media: "film".into(),
+        name: "sea.mp4".into(),
+        caption: None,
+        bytes: Some(9_400_000),
+        size: None,
+        millis: Some(42_000),
+    });
+    let of = |from: usize, to: usize| (from..to).map(picture).collect::<Vec<_>>();
+    let words = Some("The **house** from all sides");
+    let all = [
+        (false, of(0, 2), None),
+        (true, [of(2, 4), vec![film]].concat(), words),
+        (false, of(4, 7), None),
+        (true, of(6, 12), None),
+    ];
+    let lines = all.into_iter().enumerate().map(|(i, (mine, all, caption))| Row {
+        id: format!("a{i}").as_str().into(),
+        what: What::Message(Arc::new(Message {
+            mine,
+            from: if mine { me.clone() } else { first.from.clone() },
+            at: first.at + i as Millis * 60_000,
+            event: Some(format!("$a{i}").into()),
+            body: Body::Album(Arc::new(Album { all, caption: caption.map(Into::into) })),
+            ..(*first).clone()
+        })),
+    });
+    open.lines = Arc::new(lines.collect());
+    open.unread = None;
+    view
+}
 
 static HOUSE: LazyLock<Arc<[u8]>> = LazyLock::new(|| house(800, 534).into());
 

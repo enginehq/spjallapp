@@ -141,7 +141,7 @@ pub fn line(s: &Window, look: &Look, call: &PastCall, group: bool) -> El {
         .gap(7.0)
         .items_center()
         .radius(look.k.radius.lg)
-        .fill(look.bubble(false))
+        .fill(look.grouped())
         .child(look.icon(icon, look.k.text_size(16.0), ink).a11y_hidden())
         .child(look.small(words).color(ink).truncate().shrink())
         .child(look.small(when));

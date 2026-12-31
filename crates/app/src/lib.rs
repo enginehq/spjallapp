@@ -143,7 +143,7 @@ fn run(mut args: Args) -> Result<()> {
     let choice = home.join("devices");
     let welcome = home.join("welcome");
     let theme = theme::Chosen::new(home.join("theme"));
-    let scheme = theme.first;
+    let first = theme.first;
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     let lock = lock::Kept(home.join("lock"));
     #[allow(unused_mut)]
@@ -278,11 +278,11 @@ fn run(mut args: Args) -> Result<()> {
         move |windows| *others.lock().unwrap() = windows
     })
     .reads_link(links::server)
-    .on_scheme(scheme, {
+    .on_theme(first, {
         let handle = shown.clone();
-        move |scheme| {
-            theme.keep(scheme);
-            look(handle.get(), scheme);
+        move |chosen| {
+            theme.keep(chosen);
+            look(handle.get(), chosen.scheme);
         }
     })
     .on_look({
@@ -384,7 +384,7 @@ fn run(mut args: Args) -> Result<()> {
             window.became_active(on);
             iphone::cover(!on && (window.shows_secret() || window.hides()));
             // There may not have been a window before.
-            iphone::look(window.scheme());
+            iphone::look(window.theme().scheme);
             if let Some((focused, changed)) = TELLS.get() {
                 focused.store(on, Ordering::Relaxed);
                 changed.notify_one();
@@ -418,7 +418,7 @@ fn run(mut args: Args) -> Result<()> {
 
     let handle = app.handle();
     let _ = shown.set(handle.clone());
-    look(Some(&handle), scheme);
+    look(Some(&handle), first.scheme);
     // Tests use nothing of the system's, so there is nothing to ask about.
     if !args.made_up {
         let handle = handle.clone();
@@ -503,7 +503,7 @@ fn run(mut args: Args) -> Result<()> {
     Ok(())
 }
 
-/// Has everything of the app be light, dark or as the system is.
+/// Has what the system draws of the app be light, dark or as the system is.
 fn look(app: Option<&AppHandle<Window>>, scheme: rune::ColorScheme) {
     #[cfg(target_os = "ios")]
     let _ = (app, iphone::look(scheme));

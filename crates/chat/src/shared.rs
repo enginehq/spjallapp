@@ -68,14 +68,16 @@ impl House {
             let at = said.origin_server_ts.get().into();
             let kind = changed.get(&(said.event_id.clone(), said.sender.clone()));
             let kind = kind.unwrap_or(&said.content.msgtype);
-            if let Some(body) = lines::body(&self.files, kind) {
-                let list = match &body {
+            let said = lines::body(&self.files, kind);
+            // The first of an album is the first here too.
+            for body in said.iter().flat_map(Body::files) {
+                let list = match body {
                     Body::Picture(_) | Body::Video(_) => Some(&mut shared.pictures),
                     Body::Sound(_) | Body::File(_) => Some(&mut shared.files),
                     _ => None,
                 };
                 if let Some(list) = list {
-                    let (message, from) = (message.clone(), from.clone());
+                    let (message, from, body) = (message.clone(), from.clone(), body.clone());
                     list.push(SharedFile { message, from, at, body });
                 }
             }
@@ -98,6 +100,7 @@ fn words(message: &MessageType) -> &str {
         MessageType::Video(it) => it.caption(),
         MessageType::Audio(it) => it.caption(),
         MessageType::File(it) => it.caption(),
+        MessageType::Gallery(it) => Some(&*it.body),
         other => Some(other.body()),
     }
     .unwrap_or_default()

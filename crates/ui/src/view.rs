@@ -8,7 +8,6 @@ use spjallapp_model::{Line, Stage};
 
 use crate::style::{DETAILS, LIST, Look, NARROW, ROOMY};
 use crate::window::Window;
-use crate::words::WORDS;
 use crate::{
     call, chat, composer, details, emoji, full, icons, line, list, lock, people, sheets, sign_in,
 };
@@ -26,11 +25,10 @@ pub struct Edges {
 }
 
 pub fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    cx.with_kit(&s.theme, |cx| {
-        let w = &WORDS;
+    cx.with_kit(&s.kit, |cx| {
         cx.focus_ring(2.0, 1.0, cx.kit().c.border_focus);
         let safe = if s.as_phone { [59.0, 0.0, 34.0, 0.0] } else { cx.safe_area() };
-        let look = Rc::new(Look::new(cx, w, safe));
+        let look = Rc::new(Look::new(cx, s.theme, safe));
         whole(s, cx, &look, safe)
     })
 }

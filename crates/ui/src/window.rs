@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{
-    ClipboardContent, ColorScheme, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker,
-    WindowHandle,
+    ClipboardContent, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, WakeKey, Waker, WindowHandle,
 };
 use rune_kit::{ImageZoom, KitTheme, SelectState};
 use spjallapp_model::*;
 
+use crate::album;
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
 use crate::full::{Around, Full, Out};
 use crate::line::Pull;
@@ -23,6 +23,7 @@ use crate::photos::{For, Photos};
 use crate::pictures::Pictures;
 use crate::player::Playing;
 use crate::style;
+use crate::theme::Theme;
 use crate::welcome::{AllowAsk, May, Need};
 use crate::words::WORDS;
 
@@ -51,9 +52,9 @@ pub struct Window {
     greet: bool,
     /// Whether it was asked by itself that this device be confirmed.
     asked_to_confirm: bool,
-    pub(crate) theme: KitTheme,
-    pub(crate) scheme: ColorScheme,
-    on_scheme: Box<dyn Fn(ColorScheme)>,
+    pub(crate) theme: Theme,
+    pub(crate) kit: KitTheme,
+    on_theme: Box<dyn Fn(Theme)>,
     /// What a notice may say and whether it is heard, on this device.
     pub(crate) notices: Notices,
     on_notices: Box<dyn Fn(Notices) -> bool>,
@@ -93,7 +94,8 @@ pub struct Window {
     pub(crate) details: bool,
     pub(crate) sheet: Option<Sheet>,
     over_settings: bool,
-    over_shared: bool,
+    /// The page that a picture or a video was opened from.
+    over_page: Option<Sheet>,
     /// Where every part is a page: `part` is open, and not only the list of them.
     pub(crate) in_part: bool,
     pub(crate) form: Form,
@@ -145,7 +147,7 @@ pub struct Window {
     /// When something was last typed, and in which chat.
     typed: Option<(f64, ChatId)>,
     find: Option<f64>,
-    search: Option<f64>,
+    pub(crate) search: Option<f64>,
     /// When what is being written is to be kept.
     keep: Option<f64>,
     /// What has been kept, or came back, by chat.
@@ -226,6 +228,8 @@ pub enum Sheet {
     Forward(LineId),
     /// The photos, files and links of the open chat.
     Shared,
+    /// All the pictures of one message.
+    Album(LineId),
     Block(Person),
     Blocked,
     Report {
@@ -297,6 +301,7 @@ impl Sheet {
                 | Self::Video { .. }
                 | Self::Forward(_)
                 | Self::Shared
+                | Self::Album(_)
                 | Self::Report { .. }
         )
     }
@@ -382,9 +387,9 @@ impl Window {
             needs: Vec::new(),
             greet: false,
             asked_to_confirm: false,
-            theme: style::theme(),
-            scheme: ColorScheme::System,
-            on_scheme: Box::new(|_| ()),
+            theme: Theme::default(),
+            kit: style::theme(Theme::default(), false),
+            on_theme: Box::new(|_| ()),
             notices: Notices::default(),
             on_notices: Box::new(|_| true),
             lock: Lock::default(),
@@ -411,7 +416,7 @@ impl Window {
             details: false,
             sheet: None,
             over_settings: false,
-            over_shared: false,
+            over_page: None,
             in_part: false,
             form: Form::default(),
             sign: Sign::default(),
@@ -494,19 +499,25 @@ impl Window {
         }
     }
 
-    /// Light, dark or as the system is, and what is to be done when that is changed.
-    pub fn on_scheme(mut self, now: ColorScheme, tell: impl Fn(ColorScheme) + 'static) -> Self {
-        (self.scheme, self.on_scheme) = (now, Box::new(tell));
+    /// How the app looks, and what is to be done when that is changed.
+    pub fn on_theme(mut self, now: Theme, tell: impl Fn(Theme) + 'static) -> Self {
+        self.on_theme = Box::new(tell);
+        self.wear(now);
         self
     }
 
-    pub fn scheme(&self) -> ColorScheme {
-        self.scheme
+    pub fn theme(&self) -> Theme {
+        self.theme
     }
 
-    pub(crate) fn choose_scheme(&mut self, scheme: ColorScheme) {
-        self.scheme = scheme;
-        (self.on_scheme)(scheme);
+    fn wear(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.kit = style::theme(theme, self.as_phone);
+    }
+
+    pub(crate) fn choose_theme(&mut self, theme: Theme) {
+        self.wear(theme);
+        (self.on_theme)(theme);
     }
 
     /// What a notice may say and whether it is heard, and what is to be done when that is changed.
@@ -563,7 +574,8 @@ impl Window {
 
     /// Look as on a phone, to take pictures of.
     pub fn as_phone(mut self) -> Self {
-        (self.theme, self.as_phone) = (style::phone_theme(), true);
+        self.as_phone = true;
+        self.wear(self.theme);
         self
     }
 
@@ -778,8 +790,8 @@ impl Window {
         self.reads_link = old.reads_link;
         self.on_secret = old.on_secret;
         self.secret = old.secret;
-        (self.theme, self.as_phone) = (old.theme, old.as_phone);
-        (self.scheme, self.on_scheme) = (old.scheme, old.on_scheme);
+        (self.theme, self.kit, self.as_phone) = (old.theme, old.kit, old.as_phone);
+        self.on_theme = old.on_theme;
         (self.notices, self.on_notices) = (old.notices, old.on_notices);
         (self.lock, self.version) = (old.lock.signed_out(), old.version);
         (self.waker, self.on_sound) = (old.waker, old.on_sound);
@@ -893,8 +905,14 @@ impl Window {
         };
         let chats = self.view.chats.iter().filter(|chat| of.contains(&chat.id));
         faces.extend(chats.filter_map(|chat| chat.picture.clone()));
-        if self.sheet == Some(Sheet::Shared) || self.over_shared() {
+        let page = self.over_page().or(self.sheet.as_ref());
+        if page == Some(&Sheet::Shared) {
             faces.extend(self.shared_pictures().cloned());
+        }
+        if let Some(Sheet::Album(line)) = page
+            && let Some(message) = self.message(line)
+        {
+            faces.extend(pictures(&message.body, usize::MAX).cloned());
         }
         faces
     }
@@ -1185,8 +1203,8 @@ impl Window {
             let What::Message(message) = &row.what else {
                 continue;
             };
-            if let Body::Picture(file) = &message.body {
-                self.want(&file.media);
+            for picture in pictures(&message.body, album::SHOWN) {
+                self.want(picture);
             }
             let faces = message.seen.iter().map(|reader| &reader.who).chain(Some(&message.from));
             for picture in faces.filter_map(|p| p.picture.as_ref()) {
@@ -1237,6 +1255,14 @@ impl Window {
         let mut near = self.faces();
         if let Some(Sheet::Picture { media, .. }) = &self.sheet {
             near.insert(media.clone());
+            let beside = self
+                .among(media)
+                .into_iter()
+                .flat_map(|(all, at)| all.into_iter().skip(at.saturating_sub(1)).take(3));
+            near.extend(beside.filter_map(|one| match one {
+                Sheet::Picture { media, .. } => Some(media),
+                _ => None,
+            }));
         }
         if self.details {
             near.extend(member_faces(open).cloned());
@@ -1245,9 +1271,7 @@ impl Window {
         let to = (self.lines.end + AROUND).min(open.lines.len());
         for row in &open.lines[from..to] {
             if let What::Message(message) = &row.what {
-                if let Body::Picture(file) = &message.body {
-                    near.insert(file.media.clone());
-                }
+                near.extend(pictures(&message.body, album::SHOWN).cloned());
                 let faces =
                     message.seen.iter().map(|reader| &reader.who).chain(Some(&message.from));
                 near.extend(faces.filter_map(|person| person.picture.clone()));
@@ -1376,13 +1400,9 @@ impl Window {
         let pictures = std::mem::take(&mut draft.pictures);
         let mut caption = Some(text).filter(|text| !text.is_empty());
         self.stop_typing();
-        for png in pictures {
+        if !files.is_empty() || !pictures.is_empty() {
             let (caption, reply) = (caption.take(), reply.take());
-            self.ask_here(Ask::SendPicture { png, caption, reply });
-        }
-        if !files.is_empty() {
-            let (caption, reply) = (caption.take(), reply.take());
-            self.ask_here(Ask::SendFiles { paths: files, caption, reply });
+            self.ask_here(Ask::SendFiles { pictures, paths: files, caption, reply });
         }
         if let Some(text) = caption {
             self.ask_here(Ask::Say { text, reply });
@@ -1524,13 +1544,14 @@ impl Window {
     pub(crate) fn choose_files(&mut self, tx: &mut Tx) {
         // The chat may be another one by the time the dialog closes.
         let chat = self.picked.clone();
-        tx.open_files(FileDialogOptions::default(), move |s: &mut Window, answer, _| {
-            if let Ok(Some(paths)) = answer
-                && s.picked == chat
-            {
-                s.attach(&paths);
-            }
-        });
+        tx.open_files(
+            FileDialogOptions::default(),
+            move |s: &mut Window, answer, _| match answer {
+                Ok(Some(paths)) if s.picked == chat => s.attach(&paths),
+                Ok(_) => {}
+                Err(_) => s.no_dialog(),
+            },
+        );
     }
 
     pub(crate) fn paste(&mut self, content: &ClipboardContent) -> bool {
@@ -1552,16 +1573,23 @@ impl Window {
     pub(crate) fn save_file(&mut self, media: &MediaId, name: &str, tx: &mut Tx) {
         // The name is the sender's: only its last part, so that it cannot choose the folder.
         let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim_start_matches('.');
-        let options = FileDialogOptions {
-            file_name: Some(if name.is_empty() { "file".into() } else { name.into() }),
-            ..FileDialogOptions::default()
-        };
+        let name = if name.is_empty() { "file" } else { name };
+        if self.photos.here {
+            return self.hand_over(media, name.into(), tx);
+        }
+        let options =
+            FileDialogOptions { file_name: Some(name.into()), ..FileDialogOptions::default() };
         let media = media.clone();
-        tx.save_file(options, move |s: &mut Window, answer, _| {
-            if let Ok(Some(to)) = answer {
-                s.ask(Ask::Save { media, to });
-            }
+        tx.save_file(options, move |s: &mut Window, answer, _| match answer {
+            Ok(Some(to)) => s.ask(Ask::Save { media, to }),
+            Ok(None) => {}
+            Err(_) => s.no_dialog(),
         });
+    }
+
+    /// Or a press on the button would do nothing, and nobody would know why.
+    pub(crate) fn no_dialog(&mut self) {
+        self.note(WORDS.no_dialog);
     }
 
     pub(crate) fn choose_my_picture(&mut self, title: &str, tx: &mut Tx) {
@@ -1678,20 +1706,26 @@ impl Window {
         self.over_settings = settings && sheet != Sheet::Settings;
         self.in_part &= settings;
         // The photos of a chat are there again after one of them.
-        self.over_shared = matches!(sheet, Sheet::Picture { .. } | Sheet::Video { .. })
-            && (self.sheet == Some(Sheet::Shared) || self.over_shared());
+        let of_page = matches!(sheet, Sheet::Picture { .. } | Sheet::Video { .. });
+        self.over_page = match self.sheet.take() {
+            _ if !of_page => None,
+            Some(page @ (Sheet::Shared | Sheet::Album(_))) => Some(page),
+            Some(_) => self.over_page.take(),
+            None => None,
+        };
         if settings || sheet == Sheet::Settings {
             self.fill_in_me();
         }
         self.sheet = Some(sheet);
+        self.want_beside();
         self.stop_unseen();
         self.tell_secret();
         self.want_faces();
         self.look_at_lines();
     }
 
-    pub(crate) fn over_shared(&self) -> bool {
-        self.over_shared && self.sheet.is_some()
+    pub(crate) fn over_page(&self) -> Option<&Sheet> {
+        self.over_page.as_ref().filter(|_| self.sheet.is_some())
     }
 
     /// The pictures on the page of the open chat, as many as fit on a few screens.
@@ -1731,8 +1765,8 @@ impl Window {
 
     /// Puts away what is shown, for what it was opened from.
     pub(crate) fn back(&mut self) {
-        if self.over_shared() {
-            return self.show(Sheet::Shared);
+        if let Some(page) = self.over_page().cloned() {
+            return self.show(page);
         }
         if !self.over_settings() {
             return self.hide();
@@ -1745,7 +1779,7 @@ impl Window {
 
     /// Everything that was opened from another is put away with it.
     pub(crate) fn over_nothing(&mut self) {
-        (self.over_settings, self.over_shared) = (false, false);
+        (self.over_settings, self.over_page) = (false, None);
         self.hide();
     }
 
@@ -1908,6 +1942,7 @@ impl Window {
         changed |= self.lock.poll(ready, tx);
         self.quiet_if_locked();
         changed |= self.look_at_player(now, tx) | self.take_photos();
+        changed |= self.hand_over_when_there(tx) | self.pictures.came();
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();
@@ -1975,6 +2010,15 @@ pub fn written(body: &Body) -> Option<String> {
     }
 }
 
+/// The first pictures of a message, in the order they are shown in.
+fn pictures(body: &Body, most: usize) -> impl Iterator<Item = &MediaId> {
+    let shown = body.files().filter(|one| matches!(one, Body::Picture(_) | Body::Video(_)));
+    shown.take(most).filter_map(|one| match one {
+        Body::Picture(file) => Some(&file.media),
+        _ => None,
+    })
+}
+
 /// A line of a message, for the message that answers it.
 pub fn excerpt(body: &Body) -> Option<Arc<str>> {
     match body {
@@ -1984,6 +2028,9 @@ pub fn excerpt(body: &Body) -> Option<Arc<str>> {
         }
         Body::Picture(file) | Body::Video(file) | Body::Sound(file) | Body::File(file) => {
             Some(file.caption.clone().unwrap_or_else(|| file.name.clone()))
+        }
+        Body::Album(album) => {
+            Some(album.caption.clone().unwrap_or_else(|| WORDS.album(album).into()))
         }
         Body::Deleted | Body::Locked(_) => None,
     }

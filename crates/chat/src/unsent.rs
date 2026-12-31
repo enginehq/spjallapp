@@ -3,6 +3,7 @@
 //! again with success or lets it be.
 
 use crate::account::House;
+use crate::lines::alone;
 use crate::words;
 use anyhow::{Context, Result};
 use matrix_sdk::Room;
@@ -12,10 +13,11 @@ use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{MessageType, Relation, RoomMessageEventContent};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, RoomId, TransactionId};
 use matrix_sdk::store::{
-    ChildTransactionId, DependentQueuedRequestKind, QueuedRequest, SentRequestKey,
+    ChildTransactionId, DependentQueuedRequest, DependentQueuedRequestKind, QueuedRequest,
+    QueuedRequestKind, SentMediaInfo, SentRequestKey,
 };
 use serde::{Deserialize, Serialize};
-use spjallapp_model::{ChatId, LineId, Unsent};
+use spjallapp_model::{ChatId, LineId, Pasted, Unsent};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,16 +40,32 @@ struct Note {
     /// What it was in line as, when it came back from there.
     #[serde(default)]
     was: Option<String>,
+    /// How many of the pictures and of the files are in what goes next.
+    #[serde(default)]
+    together: Option<Together>,
     chat: String,
     text: Option<String>,
     reply: Option<String>,
     edit: Option<String>,
     files: Vec<PathBuf>,
-    #[serde(with = "serde_bytes")]
-    picture: Option<Vec<u8>>,
     #[serde(default)]
+    pictures: Vec<Picture>,
+    /// From when there could be only one.
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    picture: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     called: Option<String>,
 }
+
+#[derive(Serialize, Deserialize)]
+struct Picture {
+    name: String,
+    #[serde(with = "serde_bytes")]
+    bytes: Vec<u8>,
+}
+
+/// How many of the pictures, and then of the files, go in one message.
+pub type Together = (usize, usize);
 
 impl From<&Unsent> for Note {
     fn from(what: &Unsent) -> Self {
@@ -55,13 +73,17 @@ impl From<&Unsent> for Note {
         Self {
             going: None,
             was: None,
+            together: None,
             chat: what.chat.0.to_string(),
             text: what.text.clone(),
             reply: line(&what.reply),
             edit: line(&what.edit),
             files: what.files.clone(),
-            picture: what.picture.clone(),
-            called: what.called.clone(),
+            pictures: (what.pictures.iter())
+                .map(|it| Picture { name: it.name.clone(), bytes: it.bytes.clone() })
+                .collect(),
+            picture: None,
+            called: None,
         }
     }
 }
@@ -69,14 +91,16 @@ impl From<&Unsent> for Note {
 impl From<Note> for Unsent {
     fn from(note: Note) -> Self {
         let line = |id: Option<String>| id.as_deref().map(LineId::from);
+        let called = note.called.unwrap_or_else(|| PICTURE.into());
+        let only = note.picture.map(|bytes| Picture { name: called, bytes });
+        let pictures = only.into_iter().chain(note.pictures);
         Self {
             chat: note.chat.as_str().into(),
             text: note.text,
             reply: line(note.reply),
             edit: line(note.edit),
             files: note.files,
-            picture: note.picture,
-            called: note.called,
+            pictures: pictures.map(|it| Pasted { name: it.name, bytes: it.bytes }).collect(),
         }
     }
 }
@@ -93,16 +117,24 @@ pub fn name(path: &Path) -> Option<String> {
 }
 
 /// Takes out what goes next, when it is in line.
-pub fn went(what: &mut Unsent) {
+pub fn went(what: &mut Unsent, (pictures, files): Together) {
+    what.pictures.drain(..pictures.min(what.pictures.len()));
+    what.files.drain(..files.min(what.files.len()));
     // The words and the answer belong to the first one.
-    if what.picture.take().is_none() && !what.files.is_empty() {
-        what.files.remove(0);
+    (what.text, what.reply) = (None, None);
+}
+
+/// What goes next by itself.
+pub fn one(what: &Unsent) -> Together {
+    match (what.pictures.is_empty(), what.files.is_empty()) {
+        (false, _) => (1, 0),
+        (true, false) => (0, 1),
+        (true, true) => (0, 0),
     }
-    (what.text, what.reply, what.called) = (None, None, None);
 }
 
 fn is_over(what: &Unsent) -> bool {
-    what.picture.is_none() && what.files.is_empty() && what.text.is_none()
+    what.pictures.is_empty() && what.files.is_empty() && what.text.is_none()
 }
 
 /// The name that a message has in line. It is among what is encrypted, so that the message can be told
@@ -127,17 +159,54 @@ fn message(request: &QueuedRequest) -> Option<RoomMessageEventContent> {
     }
 }
 
-/// The file in a message: where it is, what it is called and what is said with it.
-fn file(message: &RoomMessageEventContent) -> Option<(MediaSource, String, Option<String>)> {
-    use matrix_sdk::ruma::events::room::message::MessageType::*;
-    let caption = |words: Option<&str>| words.map(ToOwned::to_owned);
-    Some(match &message.msgtype {
-        Image(it) => (it.source.clone(), it.filename().to_owned(), caption(it.caption())),
-        Video(it) => (it.source.clone(), it.filename().to_owned(), caption(it.caption())),
-        Audio(it) => (it.source.clone(), it.filename().to_owned(), caption(it.caption())),
-        File(it) => (it.source.clone(), it.filename().to_owned(), caption(it.caption())),
-        _ => return None,
-    })
+/// The files in a message, where they are and what they are called, and what is said with them.
+/// Nothing for one that is only words.
+fn files(message: &MessageType) -> Option<(Vec<(MediaSource, String)>, Option<String>)> {
+    use MessageType::*;
+    let one = |source: &MediaSource, name: &str, caption: Option<&str>| {
+        Some((vec![(source.clone(), name.to_owned())], caption.map(ToOwned::to_owned)))
+    };
+    match message {
+        Image(it) => one(&it.source, it.filename(), it.caption()),
+        Video(it) => one(&it.source, it.filename(), it.caption()),
+        Audio(it) => one(&it.source, it.filename(), it.caption()),
+        File(it) => one(&it.source, it.filename(), it.caption()),
+        Gallery(it) => {
+            let all = it.itemtypes.iter().filter_map(|one| Some(files(&alone(one)?)?.0));
+            let words = Some(it.body.clone()).filter(|words| !words.is_empty());
+            Some((all.flatten().collect(), words))
+        }
+        _ => None,
+    }
+}
+
+/// Where the first pictures of an album have been uploaded, whose message has this name. Each waits
+/// for the one before it, and is told of all that were.
+fn uploaded(
+    waits: &[DependentQueuedRequest],
+    line: &[QueuedRequest],
+    name: &TransactionId,
+) -> Vec<MediaSource> {
+    let of = |media: &SentMediaInfo| {
+        let before = media.accumulated.iter().map(|one| one.file.clone());
+        before.chain([media.file.clone()]).collect::<Vec<_>>()
+    };
+    let next = waits.iter().filter(|it| match &it.kind {
+        DependentQueuedRequestKind::FinishGallery { .. } => *it.own_transaction_id == *name,
+        DependentQueuedRequestKind::UploadFileOrThumbnail { related_to, .. } => related_to == name,
+        _ => false,
+    });
+    let waiting = next.filter_map(|it| match &it.parent_key {
+        Some(SentRequestKey::Media(media)) => Some(of(media)),
+        _ => None,
+    });
+    let going = line.iter().filter_map(|it| match &it.kind {
+        QueuedRequestKind::MediaUpload { related_to, accumulated, .. } if related_to == name => {
+            Some(accumulated.iter().map(|one| one.file.clone()).collect())
+        }
+        _ => None,
+    });
+    waiting.chain(going).max_by_key(Vec::len).unwrap_or_default()
 }
 
 fn place(number: u64) -> String {
@@ -164,14 +233,15 @@ impl House {
                     continue;
                 }
             };
-            let going = note.going.clone();
+            let (going, together) = (note.going.clone(), note.together);
             let mut what = Unsent::from(note);
             // The app may have ended when it was in line and this was not known here yet. Nothing
             // is sent before this is done, so it is still there.
             if let Some(name) = going
                 && self.in_line(&what.chat, &name).await
             {
-                went(&mut what);
+                let together = together.unwrap_or_else(|| one(&what));
+                went(&mut what, together);
                 if is_over(&what) {
                     over.push(*number);
                     continue;
@@ -209,9 +279,10 @@ impl House {
 
     /// The next part of it is put in line now, under the name that this gives. What was before that
     /// is in line.
-    pub async fn begin(&self, number: u64, what: &Unsent) -> Result<String> {
+    pub async fn begin(&self, number: u64, what: &Unsent, together: Together) -> Result<String> {
         let name = TransactionId::new().to_string();
-        let note = Note { going: Some(name.clone()), ..Note::from(what) };
+        let (going, together) = (Some(name.clone()), Some(together));
+        let note = Note { going, together, ..Note::from(what) };
         self.put(&place(number), &note).await.context("it could not be written down")?;
         Ok(name)
     }
@@ -234,16 +305,20 @@ impl House {
         let line = store.load_send_queue_requests(chat).await?;
         let messages = line
             .iter()
-            .filter_map(|it| Some((it.created_at, message(it)?, &*it.transaction_id, None)));
+            .filter_map(|it| Some((it.created_at, message(it)?, &*it.transaction_id, vec![])));
         // Files that have not been uploaded yet.
         let files = waits.iter().filter_map(|it| match &it.kind {
             DependentQueuedRequestKind::FinishUpload { local_echo, .. } => {
                 let there = match &it.parent_key {
-                    Some(SentRequestKey::Media(media)) => Some(media.file.clone()),
-                    _ => None,
+                    Some(SentRequestKey::Media(media)) => vec![media.file.clone()],
+                    _ => vec![],
                 };
                 let name: &TransactionId = &it.own_transaction_id;
                 Some((it.created_at, (**local_echo).clone(), name, there))
+            }
+            DependentQueuedRequestKind::FinishGallery { local_echo, .. } => {
+                let name: &TransactionId = &it.own_transaction_id;
+                Some((it.created_at, (**local_echo).clone(), name, uploaded(&waits, &line, name)))
             }
             _ => None,
         });
@@ -272,13 +347,14 @@ impl House {
         Ok(())
     }
 
-    /// Writes down again what was in line under this name. `there` is where its file has been uploaded.
+    /// Writes down again what was in line under this name. `there` is where its files have been
+    /// uploaded, as far as they were.
     async fn come_back(
         &self,
         chat: &RoomId,
         message: RoomMessageEventContent,
         name: &str,
-        there: Option<MediaSource>,
+        there: Vec<MediaSource>,
     ) -> Result<(u64, Unsent)> {
         let mut what = Unsent {
             chat: chat.as_str().into(),
@@ -286,25 +362,28 @@ impl House {
             reply: None,
             edit: None,
             files: vec![],
-            picture: None,
-            called: None,
+            pictures: vec![],
         };
         // It may have been here before, when the app ended before it was out of the line.
         if let Some(back) = self.has_come_back(name).await? {
             return Ok(back);
         }
-        if let Some((source, called, words)) = file(&message) {
+        if let Some((files, words)) = files(&message.msgtype) {
             // From the disk: whoever pasted it has no other copy. It is kept under the place it was
             // uploaded to from then on, which is before the message knows of that.
             let get = async |source| {
                 let request = MediaRequestParameters { source, format: MediaFormat::File };
                 self.client.media().get_media_content(&request, true).await
             };
-            let bytes = match (get(source).await, there) {
-                (Err(_), Some(there)) => get(there).await?,
-                (bytes, _) => bytes?,
-            };
-            (what.picture, what.called, what.text) = (Some(bytes), Some(called), words);
+            let mut there = there.into_iter();
+            for (source, name) in files {
+                let bytes = match (get(source).await, there.next()) {
+                    (Err(_), Some(there)) => get(there).await?,
+                    (bytes, _) => bytes?,
+                };
+                what.pictures.push(Pasted { name, bytes });
+            }
+            what.text = words;
         } else {
             what.text = Some(match &message.msgtype {
                 MessageType::Emote(it) => format!("/me {}", it.body),

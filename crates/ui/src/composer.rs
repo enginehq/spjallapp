@@ -1,6 +1,6 @@
 //! Where messages are written.
 
-use rune::{El, Tx, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::{ControlSize, IconButtonVariant, Menu, MenuItem, TextArea};
 
 use crate::icons;
@@ -166,6 +166,9 @@ fn bar(
         )
 }
 
+/// One chosen file.
+const HIGH: f32 = 34.0;
+
 fn attached(s: &Window, look: &Look, width: f32) -> El {
     let draft = s.draft();
     let names = draft
@@ -187,7 +190,13 @@ fn attached(s: &Window, look: &Look, width: f32) -> El {
         let remove = move |s: &mut Window| drop(s.draft_mut().pictures.remove(i));
         chips.push(chip(look, &icons::PICTURE, look.w.pasted, n, width, remove));
     }
-    row().key("attached").w_full().flex_wrap().gap(6.0).padding(3.0).children(chips)
+    // Many of them must leave room for the chat.
+    col()
+        .key("attached")
+        .w_full()
+        .max_h(HIGH * 4.5)
+        .scroll(ScrollSpec::default())
+        .child(row().w_full().flex_wrap().gap(6.0).padding(3.0).children(chips))
 }
 
 fn chip(
@@ -201,14 +210,14 @@ fn chip(
     let k = &look.k;
     row()
         .key(format!("file {i}"))
-        .h(34.0)
+        .h(HIGH)
         .max_w((width - 60.0).min(260.0))
         .pl(10.0)
         .pr(4.0)
         .gap(7.0)
         .items_center()
         .radius(k.radius.md)
-        .fill(look.bubble(false))
+        .fill(look.grouped())
         .child(look.icon(icon, 18.0, k.c.icon_muted).a11y_hidden())
         .child(look.body(name).truncate_middle().shrink())
         .child(

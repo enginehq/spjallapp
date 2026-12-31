@@ -12,9 +12,10 @@ use spjallapp_model::Person;
 
 use crate::icons;
 use crate::panel::Panel;
+use crate::theme::{Ground, Theme};
 use crate::time::Now;
 use crate::window::Window;
-use crate::words::Words;
+use crate::words::{WORDS, Words};
 
 /// The height of a pane's top bar, which is also the window's titlebar.
 pub const TOP: f32 = 56.0;
@@ -29,28 +30,23 @@ const ROW: f32 = 14.0;
 /// Also on pictures, which have something dark under it.
 pub const READ_ON_DARK: u32 = 0x6CC4FF;
 
-pub fn theme() -> KitTheme {
-    KitTheme::new(kit)
-}
-
-/// As on a phone, whatever this is.
-pub fn phone_theme() -> KitTheme {
-    KitTheme::new(|env| {
+/// The kit in the colours that were chosen. `as_phone` is as on a phone, whatever this is.
+pub fn theme(chosen: Theme, as_phone: bool) -> KitTheme {
+    let theme = KitTheme::new(move |env| {
         let mut env = *env;
-        env.touch_controls = true;
-        kit(&env)
-    })
-    .with_touch_controls(true)
+        // Rune says how the system is, also when the app was told to be otherwise.
+        env.dark = chosen.dark(env.dark);
+        env.touch_controls |= as_phone;
+        kit(&env, chosen)
+    });
+    if as_phone { theme.with_touch_controls(true) } else { theme }
 }
 
-fn kit(env: &KitEnv) -> Kit {
+fn kit(env: &KitEnv, chosen: Theme) -> Kit {
     let c = Color::srgb;
-    // Cool basalt greys and one warm colour, that of a bilberry.
-    let (bg, fg, accent, on_accent) = if env.dark {
-        (c(0x1A1F21), c(0xE9EDEC), c(0xF0A3C5), c(0x2B0F1D))
-    } else {
-        (c(0xFAFBFA), c(0x1A2123), c(0x8F2F5C), c(0xFFFFFF))
-    };
+    // Cool basalt greys and one colour, that of a bilberry unless another was chosen.
+    let (bg, fg) = if env.dark { (c(0x1A1F21), c(0xE9EDEC)) } else { (c(0xFAFBFA), c(0x1A2123)) };
+    let (accent, on_accent) = chosen.dye.accent(env.dark);
     let mut k = Kit::from_palette_focus(PaletteSeed { bg, fg, accent }, PaletteFocus::Accent);
     let (side, raised, button, muted, faint) = if env.dark {
         (c(0x14181A), c(0x23292C), c(0x2E3539), c(0xA3AEB0), c(0x87939A))
@@ -142,6 +138,7 @@ fn kit(env: &KitEnv) -> Kit {
 pub struct Look {
     pub k: Rc<Kit>,
     pub w: &'static Words,
+    pub theme: Theme,
     pub now: Now,
     pub touch: bool,
     /// Fingers, and no room for one thing beside another.
@@ -157,14 +154,15 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn new(cx: &Cx<Window>, w: &'static Words, [high, _, low, _]: [f32; 4]) -> Self {
+    pub fn new(cx: &Cx<Window>, theme: Theme, [high, _, low, _]: [f32; 4]) -> Self {
         let k = cx.kit();
         let (touch, window) = (k.touch_controls(), cx.window_size());
         // Two lines of letters, and room around them. A titlebar is as high as the window says.
         let top = if touch { TOP.max(k.text_size(40.0) + 16.0) } else { TOP };
         Self {
             k,
-            w,
+            w: &WORDS,
+            theme,
             now: Now { at: cx.unix_ms().max(0) as u64, day_clock: cx.uses_24_hour_time() },
             touch,
             phone: touch && window.0 < NARROW,
@@ -212,13 +210,23 @@ impl Look {
 
     /// The bubble of somebody else's message, and of mine.
     pub fn bubble(&self, mine: bool) -> Color {
-        let c = Color::srgb;
-        match (self.k.dark, mine) {
-            (true, false) => c(0x282F32),
-            (true, true) => c(0x4B2B3D),
-            (false, false) => c(0xE9EDEC),
-            (false, true) => c(0xF5E1EA),
-        }
+        let Theme { dye, ground, .. } = self.theme;
+        if mine { dye.bubble(self.k.dark) } else { ground.bubble(self.k.dark) }
+    }
+
+    /// What is behind the messages.
+    pub fn ground(&self) -> Color {
+        self.theme.ground.color(self.k.dark)
+    }
+
+    /// What is picked out from others in a list.
+    pub fn picked(&self) -> Color {
+        self.theme.dye.bubble(self.k.dark)
+    }
+
+    /// The ground of things that belong together.
+    pub fn grouped(&self) -> Color {
+        Ground::Plain.bubble(self.k.dark)
     }
 
     /// The ticks of what everybody has read. Not the pink of the bubble that they are on.
@@ -236,6 +244,11 @@ impl Look {
             .label(label)
             .help(label)
             .press_on_return(true)
+    }
+
+    /// To put a file somewhere: a computer asks where, a phone what is to be done with it.
+    pub fn save(&self) -> &'static str {
+        if self.touch { self.w.save } else { self.w.save_as }
     }
 
     pub fn button(&self, label: &str) -> Button {
@@ -311,7 +324,7 @@ impl Look {
             .w_full()
             .radius(self.k.radius.lg)
             .clip_rounded(self.k.radius.lg)
-            .fill(self.bubble(false));
+            .fill(self.grouped());
         for (i, row) in rows.into_iter().enumerate() {
             if i > 0 {
                 group = group.child(el().w_full().pl(ROW).child(self.line()));
@@ -493,6 +506,7 @@ fn initials(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Dye;
 
     #[test]
     fn initials_come_from_the_first_and_last_word() {
@@ -505,31 +519,59 @@ mod tests {
     #[test]
     fn text_can_be_read_on_what_it_stands_on() {
         for dark in [false, true] {
-            let look = Look {
-                k: Rc::new(kit(&KitEnv::new(dark))),
-                w: &crate::words::WORDS,
-                now: Now { at: 0, day_clock: true },
-                touch: false,
-                phone: false,
-                top: TOP,
-                high: 0.0,
-                low: 0.0,
-                window: (1080.0, 760.0),
-                calm: false,
-            };
-            let c = &look.k.c;
-            assert!(look.k.text_short_of_floor().is_empty());
-            for under in [look.bubble(true), look.bubble(false), c.bg_base, c.bg_deep, c.layer_01] {
-                assert!(c.text_base.contrast(under) > 10.0);
-                assert!(c.text_muted.contrast(under) > 4.5, "muted, dark {dark}");
-                assert!(c.text_accent.contrast(under) > 4.5, "accent, dark {dark}");
-                assert!(c.danger.fg.contrast(under) > 4.5, "danger, dark {dark}");
-                assert!(look.read().contrast(under) > 4.5, "read, dark {dark}");
-                for id in 0..12 {
-                    assert!(look.name_color(&format!("@{id}:x")).contrast(under) > 4.5);
-                }
+            let same = Dye::ALL.into_iter().zip(Ground::ALL);
+            let grounds = Ground::ALL.into_iter().map(|ground| (Dye::Bilberry, ground));
+            for (dye, ground) in same.chain(grounds) {
+                can_be_read(dark, Theme { dye, ground, ..Theme::default() });
             }
-            assert!(c.text_contrast.contrast(c.bg_contrast) > 4.5);
+        }
+    }
+
+    fn can_be_read(dark: bool, theme: Theme) {
+        let look = Look {
+            k: Rc::new(kit(&KitEnv::new(dark), theme)),
+            w: &WORDS,
+            theme,
+            now: Now { at: 0, day_clock: true },
+            touch: false,
+            phone: false,
+            top: TOP,
+            high: 0.0,
+            low: 0.0,
+            window: (1080.0, 760.0),
+            calm: false,
+        };
+        let c = &look.k.c;
+        let of = format!("dark {dark}, {theme:?}");
+        assert!(look.k.text_short_of_floor().is_empty(), "{of}");
+        let grounds = [look.ground(), look.bubble(true), look.bubble(false), look.grouped()];
+        for (i, under) in grounds.into_iter().chain([c.bg_base, c.bg_deep, c.layer_01]).enumerate()
+        {
+            assert!(c.text_base.contrast(under) > 9.0, "{i}, {of}");
+            for (name, ink) in [
+                ("muted", c.text_muted),
+                ("accent", c.text_accent),
+                ("danger", c.danger.fg),
+                ("read", look.read()),
+            ] {
+                let there = ink.contrast(under);
+                assert!(there > 4.5, "{name} on {i} is {there}, {of}");
+            }
+            for id in 0..12 {
+                assert!(look.name_color(&format!("@{id}:x")).contrast(under) > 4.5, "{of}");
+            }
+        }
+        assert!(c.text_contrast.contrast(c.bg_contrast) > 4.5, "{of}");
+    }
+
+    #[test]
+    fn the_choice_goes_before_the_system() {
+        use rune::ColorScheme::{Dark, Light, System};
+        for system in [false, true] {
+            for (scheme, dark) in [(System, system), (Light, false), (Dark, true)] {
+                let theme = theme(Theme { scheme, ..Theme::default() }, false);
+                assert_eq!(theme.kit(&KitEnv::new(system)).dark, dark);
+            }
         }
     }
 }

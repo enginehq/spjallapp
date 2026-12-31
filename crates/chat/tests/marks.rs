@@ -103,6 +103,7 @@ async fn messages_are_marked_and_sent_on() {
     let path = folder.path().join("plan.txt");
     std::fs::write(&path, b"first the roof").unwrap();
     anna.chat.ask(Ask::SendFiles {
+        pictures: vec![],
         paths: vec![path],
         caption: Some("The plan".into()),
         reply: None,

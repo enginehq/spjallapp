@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use rune::{ColorScheme, El, Icon, ScrollSpec, Tx, col, row};
+use rune::{Color, ColorScheme, El, Icon, ScrollSpec, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, SegmentedControl, TextInput};
 use spjallapp_model::{Ask, Backup, Device, Person};
 
 use crate::icons;
 use crate::sheets::device_fields;
 use crate::style::Look;
+use crate::theme::{Dye, Ground, Theme};
 use crate::window::{Notices, Part, Sheet, Window};
 
 /// The parts and what is in the chosen one stand beside each other from this width and height on.
@@ -132,9 +133,9 @@ fn inside(s: &Window, look: &Look, me: &Person, lists: &mut Vec<El>) -> El {
                 .child(part(look, look.w.safety, look.group([device(s, look), backup(s, look)])))
         }
         Part::Notices => inside.child(notices(s, look)),
-        Part::Chats => inside
-            .child(look.group([theme(s, look)]))
-            .child(look.group([starred(look), archived(s, look)])),
+        Part::Chats => {
+            inside.child(theme(s, look)).child(look.group([starred(look), archived(s, look)]))
+        }
         Part::About => inside.child(about(s, look)),
         Part::Devices => inside.children(devices(s, look)),
         Part::Calls => inside
@@ -179,7 +180,7 @@ fn beside(s: &Window, look: &Look, me: &Person, over: &mut Vec<El>) {
         let waits = (part == Part::Privacy && s.waits().is_some())
             .then(|| look.icon(&icons::WARNING, 16.0, c.warning.icon).a11y_hidden());
         let line = line.children(waits);
-        if on { line.fill(look.bubble(true)) } else { line }
+        if on { line.fill(look.picked()) } else { line }
     });
     let names = col()
         .role("tablist")
@@ -292,20 +293,121 @@ fn name(s: &Window, look: &Look, me: &Person) -> El {
     name.child(look.small(&*me.id.0).truncate_middle())
 }
 
+/// How the app looks, with a piece of a chat that shows it.
 fn theme(s: &Window, look: &Look) -> El {
+    let w = look.w;
+    let dyes = Dye::ALL.map(|dye| {
+        let on = s.theme.dye == dye;
+        // The full colour: one bubble is hardly told from the other when they are this small.
+        let colors = dye.accent(look.k.dark);
+        swatch(look, dye.word(), dye.name(w), colors, on, move |theme| theme.dye = dye)
+    });
+    let grounds = Ground::ALL.map(|ground| {
+        let on = s.theme.ground == ground;
+        let colors = (ground.color(look.k.dark), look.k.c.text_base);
+        let name = ground.name(w, look.k.dark);
+        let key = format!("ground-{}", ground.word());
+        swatch(look, &key, name, colors, on, move |theme| theme.ground = ground)
+    });
+    look.group([
+        scheme(s, look),
+        preview(look),
+        swatches(look, "dyes", w.dye, dyes),
+        swatches(look, "grounds", w.ground, grounds),
+    ])
+}
+
+fn scheme(s: &Window, look: &Look) -> El {
     const ALL: [ColorScheme; 3] = [ColorScheme::System, ColorScheme::Light, ColorScheme::Dark];
     let w = look.w;
     let names = [w.theme_system, w.theme_light, w.theme_dark];
-    let choice = SegmentedControl::new(&names, ALL.iter().position(|one| *one == s.scheme))
+    let choice = SegmentedControl::new(&names, ALL.iter().position(|one| *one == s.theme.scheme))
         .key("theme")
         .label(w.theme)
         .segment_key(0, "theme-system")
         .segment_key(1, "theme-light")
         .segment_key(2, "theme-dark")
         .fit()
-        .on_pick(|s: &mut Window, i, _| s.choose_scheme(ALL[i]))
+        .on_pick(|s: &mut Window, i, _| s.choose_theme(Theme { scheme: ALL[i], ..s.theme }))
         .build(&look.k);
     look.row().flex_wrap().child(look.body(w.theme).grow(1.0).a11y_hidden()).child(choice)
+}
+
+/// Two messages, as they are in a chat.
+fn preview(look: &Look) -> El {
+    let r = look.k.radius.lg;
+    let bubble = |mine: bool, words: &str| {
+        let corners = if mine { [r, 3.0, r, r] } else { [3.0, r, r, r] };
+        let bubble = row()
+            .px(12.0)
+            .py(8.0)
+            .gap(8.0)
+            .items_end()
+            .corners(corners)
+            .fill(look.bubble(mine))
+            .child(look.body(words));
+        let ticks = || look.icon(&icons::TICKS, look.k.text_size(16.0), look.read());
+        let line = row().w_full();
+        if mine { line.justify_end().child(bubble.child(ticks())) } else { line.child(bubble) }
+    };
+    col()
+        .key("preview")
+        .w_full()
+        .padding(14.0)
+        .gap(8.0)
+        .fill(look.ground())
+        .a11y_hidden()
+        .child(bubble(false, look.w.preview_theirs))
+        .child(bubble(true, look.w.preview_mine))
+}
+
+fn swatches(look: &Look, key: &str, name: &str, all: [El; 8]) -> El {
+    col()
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(10.0)
+        .child(look.body(name).a11y_hidden())
+        .child(row().key(key).role("radiogroup").label(name).w_full().children(all))
+}
+
+fn swatch(
+    look: &Look,
+    key: &str,
+    name: &str,
+    (color, ink): (Color, Color),
+    on: bool,
+    choose: impl Fn(&mut Theme) + 'static,
+) -> El {
+    let c = &look.k.c;
+    let (place, size) = if look.touch { (44.0, 30.0) } else { (36.0, 26.0) };
+    let mut dot = el().size(size, size).radius(size / 2.0).center().fill(color);
+    dot = if on {
+        dot.border(1.0, c.border_strong).child(look.icon(&icons::CHECK, size * 0.7, ink))
+    } else {
+        dot.border(1.0, c.border_strong)
+    };
+    el().key(key)
+        .role("radio")
+        .label(name)
+        .help(name)
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .h(place)
+        .w(place)
+        .shrink()
+        .min_w(0.0)
+        .radius(place / 2.0)
+        .center()
+        .hover(c.hover)
+        .press(c.pressed)
+        .on_press(move |s: &mut Window| {
+            let mut theme = s.theme;
+            choose(&mut theme);
+            s.choose_theme(theme);
+        })
+        .child(dot)
 }
 
 /// Whether others see what I have read, and I what they have.

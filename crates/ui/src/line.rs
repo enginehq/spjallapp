@@ -13,7 +13,7 @@ use spjallapp_model::*;
 use crate::emoji::{often, react_button};
 use crate::style::{Look, READ_ON_DARK};
 use crate::window::{EmojiFor, LineMenu, Sheet, Window, written};
-use crate::{icons, past, player, time};
+use crate::{album, icons, past, player, time};
 
 /// Messages of one person stand together while no more than this lies between them.
 const TOGETHER: Millis = 5 * 60 * 1000;
@@ -356,6 +356,14 @@ impl Shown<'_> {
                     None => self.with_tick(shown),
                 }
             }
+            Body::Album(album) => match self.album(album, wide) {
+                Ok(content) => content,
+                // Pictures and nothing else stand by themselves.
+                Err(bare) => match quote {
+                    None => return bare,
+                    Some(quote) => return self.bubble(wide).child(quote).child(bare),
+                },
+            },
             Body::Deleted => self.aside(&icons::BIN, look.w.deleted),
             Body::Locked(why) => self.aside(&icons::LOCK, why),
             Body::Unknown(words) => self.aside(&icons::INFO, words),
@@ -440,6 +448,38 @@ impl Shown<'_> {
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.jump(&line, tx)),
             None => shown,
         })
+    }
+
+    /// Its pictures together, and below them what cannot be shown. An error is one that needs no
+    /// bubble.
+    fn album(&self, album: &Album, wide: f32) -> Result<El, El> {
+        let look = self.look;
+        let r = look.k.radius;
+        let bare = self.m.reply.is_none() && album.caption.is_none();
+        let pictures = album::seen(album).next().is_some().then(|| {
+            let corners = if bare { self.corners(r.lg) } else { [r.md; 4] };
+            let wide = if bare { wide } else { wide - 24.0 };
+            album::grid(self.s, look, self.id, album, wide, corners)
+        });
+        let others: Vec<_> = (album.all.iter())
+            .filter_map(|one| match one {
+                Body::Sound(file) => Some(self.file(file, Some((look.w.sound, false)), wide)),
+                Body::File(file) => Some(self.file(file, None, wide)),
+                _ => None,
+            })
+            .collect();
+        match (pictures, &album.caption) {
+            (Some(pictures), None) if others.is_empty() => {
+                Err(el().child(pictures).children(self.tick(true)))
+            }
+            (pictures, words) => {
+                let all = col().gap(6.0).children(pictures).children(others);
+                Ok(match words {
+                    Some(words) => all.child(self.words(words, wide)),
+                    None => self.with_tick(all),
+                })
+            }
+        }
     }
 
     fn picture(&self, file: &File, wide: f32) -> El {
@@ -560,7 +600,7 @@ impl Shown<'_> {
         );
         if !sending {
             shown = shown.child(
-                look.icon_button(&icons::SAVE, look.w.save_as)
+                look.icon_button(&icons::SAVE, look.save())
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.save_file(&media, &name, tx))
                     .build(k)
                     .key("save"),
@@ -857,15 +897,6 @@ fn can_answer(m: &Message) -> bool {
     m.sent == Sent::Yes && !matches!(m.body, Body::Deleted | Body::Locked(_))
 }
 
-fn file_of(body: &Body) -> Option<&File> {
-    match body {
-        Body::Picture(file) | Body::Video(file) | Body::Sound(file) | Body::File(file) => {
-            Some(file)
-        }
-        _ => None,
-    }
-}
-
 /// One to three emoji and nothing else are drawn large.
 fn emoji_alone(words: &str) -> bool {
     let words = words.trim();
@@ -968,8 +999,7 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
             },
         ));
     }
-    let words =
-        written(&m.body).or_else(|| file_of(&m.body)?.caption.as_ref().map(|c| c.to_string()));
+    let words = written(&m.body).or_else(|| m.body.caption().map(ToString::to_string));
     if let Some(words) = words {
         menu = menu.item(item(w.copy_text, &icons::COPY).key("menu-copy").on_select_tx(
             move |s: &mut Window, tx| {
@@ -1017,9 +1047,9 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
             },
         ));
     }
-    if let Some(file) = file_of(&m.body) {
+    if let Some(file) = m.body.file() {
         let (media, name) = (file.media.clone(), file.name.clone());
-        menu = menu.item(item(w.save_as, &icons::SAVE).key("menu-save").on_select_tx(
+        menu = menu.item(item(look.save(), &icons::SAVE).key("menu-save").on_select_tx(
             move |s: &mut Window, tx| {
                 s.menu = None;
                 s.save_file(&media, &name, tx);
