@@ -538,6 +538,20 @@ async fn an_old_invitation_does_not_end_another_call() {
     assert_eq!(bjorn.meet.view().current.unwrap().chat, from_anna);
 }
 
+/// Android rings while the app is closed. It is answered in the app, which opens for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_still_rings_when_the_app_is_opened_again() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn, chat) = two(&servers).await;
+    anna.meet.ask(CallAsk::Start { chat: chat.clone(), video: false });
+    let before = bjorn.is_rung().await;
+    let bjorn = bjorn.reopens().await;
+    let again = bjorn.is_rung().await;
+    assert_eq!(before.event, again.event);
+    bjorn.answers(&chat);
+    tokio::join!(anna.hears(&bjorn), bjorn.hears(&anna));
+}
+
 /// It is not said to be anything else than what it is, whenever that is found out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_that_nobody_is_in() {

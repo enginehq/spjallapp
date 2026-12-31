@@ -104,6 +104,25 @@ async fn files_and_pictures() {
     nowhere([servers.kept(), anna.store(), bjorn.store()], &secrets);
 }
 
+/// Asked once, as the window does while the first line stays the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_chat_is_known_to_be_whole_when_it_is_opened_again() {
+    let Some(servers) = servers() else { return };
+    let (anna, bjorn, id) = a_chat(&servers).await;
+    let home = bjorn.close().await;
+    anna.say("While you were away");
+    anna.hears("While you were away").await;
+    let bjorn = Device::open_again("bjorn", home);
+    bjorn.chat.ask(Ask::Open(id));
+    bjorn.hears("While you were away").await;
+    bjorn.chat.ask(Ask::Older);
+    bjorn
+        .until("the beginning", |view| {
+            (view.open.as_ref()?.older == Older::Beginning).then_some(())
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_chat_is_loaded_bit_by_bit() {
     let Some(servers) = servers() else { return };

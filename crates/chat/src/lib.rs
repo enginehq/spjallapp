@@ -142,10 +142,13 @@ impl Chat {
     pub fn hurry(&self) {
         let house = self.desk.house.lock().unwrap().upgrade();
         if let Some(house) = house {
-            let sync = house.sync.clone();
-            house.run(async move {
-                sync.stop().await;
-                sync.start().await;
+            house.run({
+                let house = house.clone();
+                async move {
+                    let _alone = house.connecting.lock().await;
+                    house.sync.stop().await;
+                    house.sync.start().await;
+                }
             });
         }
     }

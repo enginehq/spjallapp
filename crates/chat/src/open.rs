@@ -115,8 +115,16 @@ impl Here {
         }
     }
 
+    /// After the app was closed the server may first give what is here already. Nobody asks for
+    /// that again, so this goes on until there is something else.
     pub async fn older(&self) -> Result<()> {
-        self.timeline().paginate_backwards(PAGE).await?;
+        let before = self.timeline().items().await.len();
+        for _ in 0..5 {
+            let all = self.timeline().paginate_backwards(PAGE).await?;
+            if all || self.timeline().items().await.len() > before {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -246,6 +254,7 @@ impl House {
                 return Ok(Some(Here(open.work.clone())));
             }
             self.leave_open(&mut open);
+            *self.near.lock().unwrap() = Some(room_id.clone());
             self.sync.room_list_service().set_room_subscriptions(&[&room_id]).await;
         }
         let timeline = Arc::new(

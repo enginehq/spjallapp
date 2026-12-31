@@ -242,7 +242,7 @@ impl House {
             content: Received,
         }
         let Said { sender, content } = serde_json::from_str(said)?;
-        let mut new = false;
+        let mut new = Vec::new();
         for (id, event) in content.chats {
             let Some(room) = self.client.get_room(&id) else { continue };
             // Whoever is not in it has nothing to say about it.
@@ -267,19 +267,22 @@ impl House {
                 *before = at.max(*before);
                 later
             };
-            new |= later;
-            if later
-                && let Ok(here) = self.here().await
-                && here.room().room_id() == id
-            {
-                here.received();
+            if later {
+                new.push(id);
             }
         }
-        if new {
-            let heard = self.received.lock().unwrap().clone();
-            self.put(HEARD, &heard).await?;
+        if new.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        // Before anybody sees it: they may close the app then.
+        let heard = self.received.lock().unwrap().clone();
+        let kept = self.put(HEARD, &heard).await;
+        if let Ok(here) = self.here().await
+            && new.iter().any(|id| here.room().room_id() == id)
+        {
+            here.received();
+        }
+        kept
     }
 }
 

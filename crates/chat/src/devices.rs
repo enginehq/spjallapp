@@ -66,9 +66,11 @@ impl House {
         // What the server says of our old identity may still be on its way. The
         // SDK would take that for news, and throw the new keys away.
         let _alone = self.making_key.lock().await;
+        let connecting = self.connecting.lock().await;
         self.sync.stop().await;
         let new = self.new_identity(password).await;
         self.sync.start().await;
+        drop(connecting);
         new?;
         // It opens nothing any more.
         self.key_seen().await;

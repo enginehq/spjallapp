@@ -411,8 +411,22 @@ impl Person {
         person
     }
 
+    /// The app is closed and opened again.
+    pub async fn reopens(self) -> Self {
+        let Self { name, chat, meet, _home: home, .. } = self;
+        meet.stop().await;
+        chat.close().await;
+        drop((meet, chat));
+        let person = Self::on(name, home, |_| {});
+        person.online().await;
+        person
+    }
+
     fn nobody(name: &'static str, change: impl FnOnce(&mut Options)) -> Self {
-        let home = tempfile::tempdir().unwrap();
+        Self::on(name, tempfile::tempdir().unwrap(), change)
+    }
+
+    fn on(name: &'static str, home: TempDir, change: impl FnOnce(&mut Options)) -> Self {
         let (news, calls) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let runtime = tokio::runtime::Handle::current();
         let wake = news.clone();

@@ -24,6 +24,7 @@ use matrix_sdk::{
     Client, DynStateStore, SessionChange, SessionMeta, SessionTokens, SqliteStoreConfig, StoreError,
 };
 use matrix_sdk_base::crypto::{CollectStrategy, DecryptionSettings, TrustRequirement};
+use matrix_sdk_ui::room_list_service;
 use matrix_sdk_ui::sync_service::{State, SyncService};
 use spjallapp_model::{Ask, Backup, ChatId, Line, NewAccount, Pasted, Person, Stage, Unsent};
 use std::collections::{HashMap, HashSet};
@@ -42,6 +43,10 @@ pub struct House {
     pub desk: Arc<Desk>,
     pub client: Client,
     pub sync: Arc<SyncService>,
+    /// Held by whoever stops the connection to begin it again.
+    pub connecting: Mutex<()>,
+    /// The chat that the server tells more about than the others.
+    pub near: std::sync::Mutex<Option<OwnedRoomId>>,
     pub files: Files,
     pub safe: Safe,
     pub open: Mutex<Option<Open>>,
@@ -464,8 +469,9 @@ async fn client(desk: &Desk, server: Url, store: &StoreKey) -> Result<Client> {
 impl House {
     async fn open_up(desk: &Arc<Desk>, client: Client, key: &StoreKey) -> Result<Arc<Self>> {
         let folder = folder(desk, key);
-        let sync =
-            Arc::new(SyncService::builder(client.clone()).with_offline_mode().build().await?);
+        let sync = SyncService::builder(client.clone()).with_offline_mode();
+        let sync = Arc::new(sync.build().await?);
+        let been_here = !client.rooms().is_empty();
         let house = Arc::new(Self {
             desk: desk.clone(),
             files: Files::default(),
@@ -498,6 +504,8 @@ impl House {
             runtime: Handle::current(),
             sending: std::sync::Mutex::default(),
             last: std::sync::Mutex::default(),
+            connecting: Mutex::default(),
+            near: std::sync::Mutex::default(),
             sync,
             client,
         });
@@ -523,6 +531,9 @@ impl House {
         house.run(quiet::watch(house.clone()));
         house.run(past::watch(house.clone()));
         house.sync.start().await;
+        if been_here {
+            house.run(hear_of_calls(house.clone()));
+        }
         house.run(search::look_back(house.clone()));
         *desk.house.lock().unwrap() = Arc::downgrade(&house);
         desk.client.send_replace(Some(house.client.clone()));
@@ -909,10 +920,42 @@ fn written(ask: Ask, chat: Option<ChatId>) -> Result<Unsent, Ask> {
     })
 }
 
+/// Who is in a call, and which calls ring, is written down nowhere here, and the server says it again
+/// only to somebody who begins anew. It would then not say what I was removed from while the app was
+/// closed, so first the connection goes on where it was.
+async fn hear_of_calls(house: Arc<House>) {
+    let mut state = house.sync.room_list_service().state();
+    let mut now = state.get();
+    while now != room_list_service::State::Running {
+        match state.next().await {
+            Some(next) => now = next,
+            None => return,
+        }
+    }
+    let _alone = house.connecting.lock().await;
+    house.sync.expire_sessions().await;
+    // That was forgotten with the rest.
+    let near = house.near.lock().unwrap().clone();
+    if let Some(near) = near {
+        house.sync.room_list_service().set_room_subscriptions(&[&near]).await;
+    }
+    house.sync.start().await;
+}
+
 async fn watch_line(house: Arc<House>) {
     let mut state = house.sync.state();
     let mut now = state.get();
     loop {
+        // It is mostly stopped to begin again at once, and that is nothing to tell.
+        if matches!(now, State::Terminated)
+            && let Ok(next) = tokio::time::timeout(Duration::from_secs(1), state.next()).await
+        {
+            match next {
+                Some(next) => now = next,
+                None => return,
+            }
+            continue;
+        }
         let line = match &now {
             State::Idle => Line::Connecting,
             State::Running => Line::Online,
