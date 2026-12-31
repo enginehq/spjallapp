@@ -2261,7 +2261,7 @@ fn a_locked_app_shows_and_says_nothing() {
     app.rt.update(|s, _| {
         *s = std::mem::replace(s, Window::new(|_| ())).on_lock(
             Some(std::time::Duration::from_secs(60)),
-            |_| (),
+            |_| true,
             move || *to.borrow_mut() += 1,
         );
     });
@@ -2307,8 +2307,10 @@ fn what_a_notice_may_say_is_chosen() {
     let to = told.clone();
     let mut app = App::wide();
     app.rt.update(|s, _| {
-        *s = std::mem::replace(s, Window::new(|_| ()))
-            .on_notices(Notices::default(), move |now| to.borrow_mut().push(now));
+        *s = std::mem::replace(s, Window::new(|_| ())).on_notices(Notices::default(), move |now| {
+            to.borrow_mut().push(now);
+            true
+        });
         s.show_part(Part::Notices);
     });
     app.wait(0.6);

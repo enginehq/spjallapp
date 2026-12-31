@@ -557,9 +557,7 @@ impl Connection {
             offer_to_receive_audio: None,
             offer_to_receive_video: None,
         };
-        let made = self.pc.create_offer(options).await.context("making an offer")?;
-        let offer = SessionDescription::parse(&with_repeats(&made.to_string()), SdpType::Offer)
-            .context("reading an offer of ours")?;
+        let offer = self.pc.create_offer(options).await.context("making an offer")?;
         let sdp = offer.to_string();
         self.pc.set_local_description(offer).await.context("beginning with an offer")?;
 
@@ -692,36 +690,9 @@ fn begins_with(most: u64, kind: VideoKind, took: Option<Duration>) -> u64 {
     begin.min((1e6 - slowness.clamp(0.0, 1.0) * 7e5) as u64)
 }
 
-/// The offer, and in it that voices that were lost are sent once more when somebody asks for them.
-/// WebRTC does it, and does not offer it by itself.
-fn with_repeats(offer: &str) -> String {
-    let mut out = String::with_capacity(offer.len() + 256);
-    for line in offer.lines() {
-        out += line;
-        out += "\r\n";
-        if let Some(rest) = line.strip_prefix("a=rtpmap:")
-            && let Some((number, "opus/48000/2")) = rest.split_once(' ')
-        {
-            out += &format!("a=rtcp-fb:{number} nack\r\n");
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lost_voices_are_sent_once_more() {
-        let offer = "v=0\r\nm=audio 9 X 111 63\r\na=rtpmap:111 opus/48000/2\r\n\
-            a=rtcp-fb:111 transport-cc\r\na=rtpmap:63 red/48000/2\r\n";
-        assert_eq!(
-            with_repeats(offer),
-            "v=0\r\nm=audio 9 X 111 63\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 nack\r\n\
-            a=rtcp-fb:111 transport-cc\r\na=rtpmap:63 red/48000/2\r\n"
-        );
-    }
 
     #[test]
     fn a_slow_line_begins_with_less() {

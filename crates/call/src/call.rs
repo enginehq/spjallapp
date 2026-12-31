@@ -251,6 +251,7 @@ impl Call {
             made: 0,
             states,
             away: Some(Instant::now()),
+            unheard: None,
             restarted: false,
             anews: VecDeque::new(),
             people: Vec::new(),
@@ -387,6 +388,9 @@ struct Sitting {
     states: mpsc::UnboundedSender<(u64, PeerConnectionState)>,
     /// Since when voice and video have no way.
     away: Option<Instant>,
+    /// Since when the server does not hear what we want. What is sent already goes on, but nothing
+    /// new begins.
+    unheard: Option<Instant>,
     /// And another one was looked for.
     restarted: bool,
     /// When all was begun anew, of late.
@@ -519,6 +523,7 @@ impl Sitting {
     fn reach_again(&mut self) {
         let after = [0, 500, 1000, 2000][(self.tries as usize).min(3)];
         self.tries += 1;
+        self.unheard.get_or_insert_with(Instant::now);
         self.reach(Duration::from_millis(after));
     }
 
@@ -526,12 +531,14 @@ impl Sitting {
         let (mut sink, from) = stream.split();
         let (to, mut messages) = mpsc::unbounded_channel();
         let writes = tokio::spawn(async move {
+            // A network that is gone says nothing: nobody else would end this.
             while let Some(message) = messages.recv().await {
-                if sink.send(message).await.is_err() {
+                let sent = tokio::time::timeout(REACHING, sink.send(message)).await;
+                if !matches!(sent, Ok(Ok(()))) {
                     return;
                 }
             }
-            let _ = sink.close().await;
+            let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
         });
         let now = Instant::now();
         self.socket =
@@ -566,7 +573,7 @@ impl Sitting {
                 if let Socket::Open(open) = &mut self.socket {
                     open.welcome = true;
                 }
-                self.tries = 0;
+                (self.tries, self.unheard) = (0, None);
                 self.session = Some(session);
                 self.me = Some(who);
                 match &mut self.connection {
@@ -798,9 +805,10 @@ impl Sitting {
             .filter(|person| let_in.contains(&person.who))
             .map(|person| codecs::understood(&person.can))
             .collect();
+        let unheard = self.unheard.is_some_and(|since| since.elapsed() > AWAY);
         let troubled = sends.iter().filter(|track| track.trouble().is_some());
         Scene {
-            line: if self.away.is_some() { Line::Down } else { Line::Up },
+            line: if self.away.is_some() || unheard { Line::Down } else { Line::Up },
             members,
             there,
             speaking: self.me.as_ref().is_some_and(|me| self.speaking.contains(me)),

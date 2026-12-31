@@ -221,6 +221,7 @@ impl Phone {
                 look.tone = crate::calls::Tone::Quiet;
             }
         }
+        look.window.by_phone = ringing.waits();
         let idle = !ringing.waits() && look.window.current.is_none();
         drop(ringing);
         self.go(all);
@@ -549,6 +550,23 @@ unsafe extern "C-unwind" fn present(
 pub fn pressed(click: &rune_notify::Click) -> Option<ChatId> {
     click.get(TAG)?;
     PHONE.get()?.chat_of(click.get(SEALED)?)
+}
+
+/// Takes away all notices: whoever comes next is not to read them.
+pub fn forget() {
+    let gone = || -> Result<()> {
+        // SAFETY: the center's documented methods, which any thread may call.
+        unsafe {
+            let center: Retained<AnyObject> =
+                msg_send![class(c"UNUserNotificationCenter")?, currentNotificationCenter];
+            let () = msg_send![&*center, removeAllDeliveredNotifications];
+            let () = msg_send![&*center, removeAllPendingNotificationRequests];
+        }
+        Ok(())
+    };
+    if let Err(error) = gone() {
+        log::warn!("old notices stay: {error:#}");
+    }
 }
 
 /// Takes away the notices of these chats.

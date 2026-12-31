@@ -9,7 +9,7 @@ use crate::open::Here;
 use crate::people::unknown;
 use anyhow::{Context, Result};
 use matrix_sdk::ruma::api::client::reporting::report_user;
-use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
+use matrix_sdk::ruma::events::ignored_user_list::{IgnoredUser, IgnoredUserListEventContent};
 use matrix_sdk::ruma::events::{AnyGlobalAccountDataEvent, GlobalAccountDataEventType};
 use matrix_sdk::ruma::{EventId, OwnedUserId, UserId};
 use spjallapp_model::{Person, PersonId};
@@ -68,9 +68,19 @@ impl House {
     pub async fn block(&self, who: &PersonId, on: bool) -> Result<()> {
         let who = UserId::parse(&*who.0)?;
         let account = self.client.account();
-        match on {
-            true => account.ignore_user(&who).await?,
-            false => account.unignore_user(&who).await?,
+        // The SDK would write what it knew before, without what was changed a moment ago.
+        let _turn = self.turn.lock().await;
+        let kept = account.fetch_account_data_static::<IgnoredUserListEventContent>().await?;
+        let mut list = match kept {
+            Some(kept) => kept.deserialize()?,
+            None => IgnoredUserListEventContent::default(),
+        };
+        let changed = match on {
+            true => list.ignored_users.insert(who, IgnoredUser::new()).is_none(),
+            false => list.ignored_users.remove(&who).is_some(),
+        };
+        if changed {
+            account.set_account_data(list).await?;
         }
         Ok(())
     }
@@ -84,7 +94,8 @@ impl Here {
             Some(message) => {
                 let message = EventId::parse(message).context("no such message")?;
                 let event = self.timeline().item_by_event_id(&message).await;
-                let said = event.and_then(|event| lines::told(event.content())).unwrap_or_default();
+                let said = event.and_then(|event| lines::told(event.content()));
+                let said = said.context("nothing is left of that message")?;
                 let reason = format!("{}\n\nMessage: ", cut(why, ROOM / 2));
                 let left = ROOM.saturating_sub(reason.len());
                 let reason = format!("{reason}{}", cut(&said, left));
@@ -92,7 +103,7 @@ impl Here {
             }
             None => {
                 let who = UserId::parse(&*who.0)?;
-                let request = report_user::v3::Request::new(who, cut(why, ROOM).to_owned());
+                let request = report_user::v3::Request::new(who, cut(why, ROOM).into_owned());
                 house.client.send(request).await?;
             }
         }
@@ -101,8 +112,13 @@ impl Here {
     }
 }
 
-fn cut(text: &str, bytes: usize) -> &str {
-    &text[..text.floor_char_boundary(bytes)]
+/// With a sign at the end where something is left out.
+fn cut(text: &str, bytes: usize) -> std::borrow::Cow<'_, str> {
+    if text.len() <= bytes {
+        return text.into();
+    }
+    let sign = "…";
+    format!("{}{sign}", &text[..text.floor_char_boundary(bytes.saturating_sub(sign.len()))]).into()
 }
 
 #[cfg(test)]
@@ -111,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_long_message_is_cut_between_letters() {
-        assert_eq!(cut("þþþ", 5), "þþ");
+        assert_eq!(cut("þþþ", 5), "þ…");
         assert_eq!(cut("abc", 5), "abc");
     }
 }

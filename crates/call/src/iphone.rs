@@ -53,9 +53,31 @@ const BOTH_WAYS: (&str, &str) =
 /// says so. A call that rings obeys that.
 const AS_BEFORE: (&str, &str) = ("AVAudioSessionCategorySoloAmbient", "AVAudioSessionModeDefault");
 
-/// How many calls use the sound. When the microphone is tried again, the new one is there before the
-/// old one goes.
-static USED: Mutex<usize> = Mutex::new(0);
+const WATCHES: (&str, &str) = ("AVAudioSessionCategoryPlayback", "AVAudioSessionModeDefault");
+
+/// Who uses the sound.
+struct Used {
+    /// When the microphone is tried again, the new one is there before the old one goes.
+    calls: usize,
+    /// The phone has been told of a call, which is about to begin or has just ended.
+    by_phone: bool,
+    /// A video is open.
+    video: bool,
+}
+
+static USED: Mutex<Used> = Mutex::new(Used { calls: 0, by_phone: false, video: false });
+
+impl Used {
+    /// A call has the sound for itself. After it, it is as a video needs it that was open before.
+    fn without_call(&self) {
+        if self.calls > 0 || self.by_phone {
+            return;
+        }
+        if let Err(error) = sound_is(if self.video { WATCHES } else { AS_BEFORE }, 0) {
+            log::warn!("the sound while there is no call: {error:#}");
+        }
+    }
+}
 
 /// While it is kept, the app's sound goes both ways.
 struct BothWays;
@@ -64,7 +86,7 @@ impl BothWays {
     fn begin() -> Result<Self> {
         let mut used = USED.lock().unwrap();
         sound_is(BOTH_WAYS, SPEAKER | WIRELESS).context("the sound of a call")?;
-        *used += 1;
+        used.calls += 1;
         Ok(Self)
     }
 }
@@ -72,25 +94,17 @@ impl BothWays {
 impl Drop for BothWays {
     fn drop(&mut self) {
         let mut used = USED.lock().unwrap();
-        *used -= 1;
-        if *used == 0
-            && let Err(error) = sound_is(AS_BEFORE, 0)
-        {
-            log::warn!("the sound after a call: {error:#}");
-        }
+        used.calls -= 1;
+        used.without_call();
     }
 }
 
-/// A video is watched, so it is heard also when the phone's switch says that it is not to ring. A call
-/// has the sound for itself.
-pub fn plays(on: bool) {
-    let playing = ("AVAudioSessionCategoryPlayback", "AVAudioSessionModeDefault");
-    let used = USED.lock().unwrap();
-    if *used == 0
-        && let Err(error) = sound_is(if on { playing } else { AS_BEFORE }, 0)
-    {
-        log::warn!("the sound of a video: {error:#}");
-    }
+/// A video is open, or not any more. It is watched, so it is heard also when the phone's switch says
+/// that it is not to ring.
+pub fn plays(video: bool) {
+    let mut used = USED.lock().unwrap();
+    used.video = video;
+    used.without_call();
 }
 
 fn sound_is((category, mode): (&str, &str), options: usize) -> Result<()> {
@@ -222,6 +236,8 @@ pub fn go(way: &str) {
 /// WebRTC as soon as it needs it. With the phone it has to be what a call needs before that, and until
 /// [`sound_is_on`] there is none.
 pub fn sound_by_phone(yes: bool) {
+    let mut used = USED.lock().unwrap();
+    used.by_phone = yes;
     let done = || -> Result<()> {
         if yes {
             sound_is(BOTH_WAYS, SPEAKER | WIRELESS)?;
@@ -238,6 +254,7 @@ pub fn sound_by_phone(yes: bool) {
     if let Err(error) = done() {
         log::warn!("the sound of a call: {error:#}");
     }
+    used.without_call();
 }
 
 /// The phone has turned the sound of calls on or off. `session` is what it says that of.

@@ -30,6 +30,10 @@ pub fn nobody_in_it() -> Arc<str> {
     "Empty chat".into()
 }
 
+pub fn goes_nowhere_open() -> Arc<str> {
+    "That chat is not encrypted.".into()
+}
+
 pub fn sign_in_again() -> Arc<str> {
     "The server wants you to sign in again. Nothing is sent or received until then. What is on this device stays until you sign out.".into()
 }

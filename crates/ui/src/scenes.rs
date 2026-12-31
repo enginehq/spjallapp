@@ -127,7 +127,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("settings-privacy", |s| {
         let after = Some(std::time::Duration::from_secs(60));
-        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| (), || ());
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| true, || ());
         s.unlock();
         s.knows_me(true);
         s.set_view(everything());
@@ -441,7 +441,7 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
     }),
     ("locked", |s| {
         let after = Some(std::time::Duration::ZERO);
-        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| (), || ());
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| true, || ());
         s.set_view(everything());
     }),
     ("long", |s| s.set_view(long(10_000))),
@@ -679,6 +679,7 @@ pub(crate) fn call(screen: bool) -> Calls {
     Calls {
         current: Some(current),
         ringing: None,
+        by_phone: false,
         link: Default::default(),
         devices: devices().into(),
     }

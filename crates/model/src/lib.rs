@@ -58,6 +58,19 @@ id!(ChatId PersonId LineId MediaId);
 /// Milliseconds since 1970, UTC.
 pub type Millis = u64;
 
+/// Where copies of photos and videos wait that a phone gave us to send.
+pub fn photos_folder() -> std::path::PathBuf {
+    std::env::temp_dir().join("spjallapp-photos")
+}
+
+/// Takes such a copy away. Any other file is somebody's own and stays.
+pub fn photo_is_sent(path: &std::path::Path) {
+    let place = path.parent().filter(|place| place.parent() == Some(&photos_folder()));
+    if let Some(place) = place {
+        let _ = std::fs::remove_dir_all(place);
+    }
+}
+
 /// Everything a window needs to draw itself.
 #[derive(Clone, Debug, Default)]
 pub struct View {
@@ -142,6 +155,8 @@ pub struct Chat {
     /// The other one, in a private chat.
     pub with: Option<PersonId>,
     pub standing: Standing,
+    /// As in [`OpenChat`].
+    pub encrypted: bool,
     /// Messages not read yet.
     pub unread: u32,
     /// Some of those name me.
@@ -584,4 +599,22 @@ pub enum CheckStep {
     Compare(Vec<(Arc<str>, Arc<str>)>),
     Done,
     Stopped(Arc<str>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_copy_goes_when_it_is_sent() {
+        let ours = photos_folder().join("1-only-for-tests").join("a.jpg");
+        let theirs = std::env::temp_dir().join("spjallapp-only-for-tests").join("a.jpg");
+        for path in [&ours, &theirs] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"picture").unwrap();
+            photo_is_sent(path);
+        }
+        assert!(!ours.exists() && theirs.exists());
+        std::fs::remove_dir_all(theirs.parent().unwrap()).unwrap();
+    }
 }

@@ -13,10 +13,10 @@ pub struct About {
 pub fn without_whereabouts(video: &mut [u8]) -> About {
     let mut about = About::default();
     // More than one is odd, but costs nothing.
-    for (kind, from, to) in boxes(video, 0, video.len()) {
+    for (kind, name, from, to) in boxes(video, 0, video.len()) {
         match &kind {
             b"moov" => look(video, from, to, 0, &mut about),
-            b"udta" | b"meta" | b"uuid" => empty(video, from, to),
+            b"udta" | b"meta" | b"uuid" => empty(video, name, from, to),
             _ => {}
         }
     }
@@ -24,9 +24,9 @@ pub fn without_whereabouts(video: &mut [u8]) -> About {
 }
 
 fn look(video: &mut [u8], from: usize, to: usize, depth: usize, about: &mut About) {
-    for (kind, from, to) in boxes(video, from, to) {
+    for (kind, name, from, to) in boxes(video, from, to) {
         match &kind {
-            b"udta" | b"meta" | b"uuid" => empty(video, from, to),
+            b"udta" | b"meta" | b"uuid" => empty(video, name, from, to),
             b"trak" | b"mdia" if depth < 4 => look(video, from, to, depth + 1, about),
             b"mvhd" => {
                 about.millis = length(&video[from..to]);
@@ -42,8 +42,9 @@ fn look(video: &mut [u8], from: usize, to: usize, depth: usize, about: &mut Abou
     }
 }
 
-/// What is in it from one place to another: what each part is, and where its inside begins and ends.
-fn boxes(video: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
+/// What is in it from one place to another: what each part is, where it says so, and where its inside
+/// begins and ends.
+fn boxes(video: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize, usize)> {
     let mut all = Vec::new();
     let mut at = from;
     while let Some(head) = video.get(at..at + 8).filter(|_| at + 8 <= to) {
@@ -62,17 +63,14 @@ fn boxes(video: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
         let Some(end) = at.checked_add(length).filter(|end| length >= inside && *end <= to) else {
             break;
         };
-        all.push((kind, at + inside, end));
+        all.push((kind, at + 4, at + inside, end));
         at = end;
     }
     all
 }
 
 /// Turns it into room that is not used.
-fn empty(video: &mut [u8], from: usize, to: usize) {
-    // Its name stands right before it, unless its length is a long one.
-    let long = from >= 16 && video[from - 16..from - 12] == [0, 0, 0, 1];
-    let name = if long { from - 12 } else { from - 8 + 4 };
+fn empty(video: &mut [u8], name: usize, from: usize, to: usize) {
     video[name..name + 4].copy_from_slice(b"free");
     video[from..to].fill(0);
 }
@@ -143,6 +141,26 @@ mod tests {
         let has = |what: &[u8]| video.windows(what.len()).any(|part| part == what);
         assert!(!has(b"+64.1466") && !has(b"iPhone") && !has(&77u32.to_be_bytes()));
         assert!(has(b"the pictures") && has(b"free"));
+    }
+
+    /// Every other byte stays, whatever stands before what is emptied.
+    #[test]
+    fn nothing_else_is_touched() {
+        // Where the only piece of the pictures is: one of them, and at which byte.
+        let stco = part(b"stco", &numbers(&[0, 1, 48]));
+        let short = part(b"udta", b"secret");
+        let long = [&numbers(&[1])[..], b"udta", &22u64.to_be_bytes(), b"secret"].concat();
+        for udta in [short, long] {
+            let trak = part(b"trak", &[stco.clone(), udta.clone()].concat());
+            let mut video = part(b"moov", &trak);
+            let at = video.len() - udta.len();
+            let mut whole = video.clone();
+            whole[at + 4..at + 8].copy_from_slice(b"free");
+            let end = whole.len();
+            whole[end - 6..].fill(0);
+            without_whereabouts(&mut video);
+            assert_eq!(video, whole);
+        }
     }
 
     #[test]

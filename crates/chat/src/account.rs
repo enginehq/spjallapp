@@ -77,6 +77,8 @@ pub struct House {
     /// See `marks.rs`.
     pub stars: std::sync::Mutex<marks::Stars>,
     pub starred: marks::Starred,
+    /// Whoever writes a whole list anew does it one after the other, and reads it from the server.
+    pub turn: tokio::sync::Mutex<()>,
     /// Which chats I am leaving: nothing is written there any more.
     pub leaving: std::sync::Mutex<HashSet<ChatId>>,
     /// The most bytes that the server takes in one file, once it has said so.
@@ -488,6 +490,7 @@ impl House {
             new_calls: tokio::sync::Notify::new(),
             stars: std::sync::Mutex::default(),
             starred: marks::Starred::default(),
+            turn: tokio::sync::Mutex::default(),
             leaving: std::sync::Mutex::default(),
             largest: OnceLock::new(),
             folder,

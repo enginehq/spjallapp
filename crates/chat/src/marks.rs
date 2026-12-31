@@ -4,6 +4,9 @@
 use crate::account::House;
 use crate::open::Here;
 use anyhow::{Context, Result};
+use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::ruma::events::relation::RelationType;
+use matrix_sdk::ruma::events::room::pinned_events::RoomPinnedEventsEventContent;
 use matrix_sdk::ruma::events::{AnyGlobalAccountDataEvent, GlobalAccountDataEventType};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
@@ -59,9 +62,10 @@ pub async fn watch(house: &Arc<House>) {
 impl House {
     async fn find_stars(&self) {
         match self.client.account().account_data_raw(KIND.into()).await {
-            Ok(Some(kept)) => {
-                self.now_starred(serde_json::from_str(kept.json().get()).unwrap_or_default()).await;
-            }
+            Ok(Some(kept)) => match serde_json::from_str(kept.json().get()) {
+                Ok(stars) => self.now_starred(stars).await,
+                Err(error) => log::warn!("which messages are starred: {error}"),
+            },
             Ok(None) => {}
             Err(error) => log::warn!("which messages are starred: {error}"),
         }
@@ -88,13 +92,13 @@ impl House {
 
     pub async fn star(&self, chat: &ChatId, message: &str, on: bool) -> Result<()> {
         let (chat, message) = (RoomId::parse(&*chat.0)?, EventId::parse(message)?);
-        // One after the other: each writes all of them.
-        let _turn = self.starred.turn.lock().await;
+        let _turn = self.turn.lock().await;
         let account = self.client.account();
         // Another device may have starred something that has not come here yet.
         let kept = account.fetch_account_data(KIND.into()).await?;
-        let mut stars: Stars =
-            kept.and_then(|kept| serde_json::from_str(kept.json().get()).ok()).unwrap_or_default();
+        // What this one cannot read it does not write over either: a newer app may have written it.
+        let kept = kept.map(|kept| serde_json::from_str(kept.json().get())).transpose()?;
+        let mut stars: Stars = kept.unwrap_or_default();
         stars.set(&chat, &message, on, now());
         let content = Raw::new(&stars)?.cast_unchecked();
         account.set_account_data_raw(KIND.into(), content).await?;
@@ -120,20 +124,41 @@ impl House {
         if room.state() != matrix_sdk::RoomState::Joined {
             return None;
         }
-        match room.load_or_fetch_event(message, None).await {
-            Ok(event) => self.hit(chat, &event).await,
+        let event = match room.load_or_fetch_event(message, None).await {
+            Ok(event) => event,
             Err(error) => {
                 log::debug!("a marked message: {error}");
-                None
+                return None;
+            }
+        };
+        let mut hit = self.hit(chat, &event).await?;
+        if let Some(text) = self.changed_to(&room, &event).await {
+            hit.text = text;
+        }
+        Some(hit)
+    }
+
+    /// What a message says now, if it was changed since.
+    async fn changed_to(&self, room: &matrix_sdk::Room, event: &TimelineEvent) -> Option<Arc<str>> {
+        let (cache, _keeps) = self.client.event_cache()?.room(room.room_id()).await.ok()?;
+        let only = Some(vec![RelationType::Replacement]);
+        let changes = cache.find_event_relations(event.event_id()?, only).await.ok()?;
+        let who = |event: &TimelineEvent| event.raw().get_field::<String>("sender").ok().flatten();
+        let mut newest: Option<Hit> = None;
+        // Nobody else can change it.
+        for change in changes.iter().filter(|change| who(change) == who(event)) {
+            let Some(hit) = self.hit(room.room_id(), change).await else { continue };
+            if newest.as_ref().is_none_or(|newest| hit.at >= newest.at) {
+                newest = Some(hit);
             }
         }
+        newest.map(|hit| hit.text)
     }
 }
 
 /// Of the list of starred messages.
 #[derive(Default)]
 pub struct Starred {
-    turn: tokio::sync::Mutex<()>,
     shown: std::sync::atomic::AtomicBool,
 }
 
@@ -150,10 +175,18 @@ fn now() -> Millis {
 impl Here {
     pub async fn pin_message(&self, message: &str, on: bool) -> Result<()> {
         let message = EventId::parse(message).context("no such message")?;
-        match on {
-            true => self.room().pin_event(&message).await?,
-            false => self.room().unpin_event(&message).await?,
-        };
+        let house = self.house();
+        let _turn = house.turn.lock().await;
+        // Not as the SDK does it, which writes what this device knew.
+        let mut pins = self.room().load_pinned_events().await?.unwrap_or_default();
+        let before = pins.len();
+        pins.retain(|pin| *pin != message);
+        if on {
+            pins.push(message);
+        } else if pins.len() == before {
+            return Ok(());
+        }
+        self.room().send_state_event(RoomPinnedEventsEventContent::new(pins)).await?;
         Ok(())
     }
 }

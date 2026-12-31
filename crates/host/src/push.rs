@@ -199,7 +199,7 @@ impl Push {
             }));
         };
         // Its owner does not want to be disturbed by this chat for a while.
-        if device.tweaks[QUIET_UNTIL].as_u64().is_some_and(|until| until / 1000 > now) {
+        if device.tweaks[QUIET_UNTIL].as_u64().is_some_and(|until| until > now_ms()) {
             return Ok(None);
         }
         let kind = news.kind.clone().unwrap_or_default();
@@ -346,6 +346,11 @@ fn read_key(file: &Path) -> Result<EcdsaKeyPair> {
 
 fn said(what: Value) -> Response {
     ([("content-type", "application/json")], what.to_string()).into_response()
+}
+
+fn now_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    since.as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 fn now() -> u64 {

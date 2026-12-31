@@ -7,6 +7,7 @@ use anyhow::Result;
 use matrix_sdk::ruma::events::room::message::{MessageType, Relation};
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use spjallapp_model::{Body, Linked, Older, Shared, SharedFile};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How many messages are loaded for more of it.
@@ -46,6 +47,8 @@ impl House {
         events.sort_by_cached_key(|event| {
             std::cmp::Reverse(event.raw().get_field::<u64>("origin_server_ts").ok().flatten())
         });
+        // What was changed says what it says now. The newest is first.
+        let mut changed = HashMap::new();
         for event in events {
             let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(said))) =
                 event.raw().deserialize()
@@ -54,14 +57,17 @@ impl House {
             };
             // Nothing is left of one that was deleted.
             let Some(said) = said.as_original() else { continue };
-            // What was put in the place of another message is found with that one.
-            if matches!(said.content.relates_to, Some(Relation::Replacement(_))) {
+            // Any change is newer than the message, but a clock may be wrong: then it stays as it was.
+            if let Some(Relation::Replacement(new)) = &said.content.relates_to {
+                let what = (new.event_id.clone(), said.sender.clone());
+                changed.entry(what).or_insert_with(|| new.new_content.msgtype.clone());
                 continue;
             }
             let message: Arc<str> = said.event_id.as_str().into();
             let from = crate::search::name(room, &said.sender).await;
             let at = said.origin_server_ts.get().into();
-            let kind = &said.content.msgtype;
+            let kind = changed.get(&(said.event_id.clone(), said.sender.clone()));
+            let kind = kind.unwrap_or(&said.content.msgtype);
             if let Some(body) = lines::body(&self.files, kind) {
                 let list = match &body {
                     Body::Picture(_) | Body::Video(_) => Some(&mut shared.pictures),

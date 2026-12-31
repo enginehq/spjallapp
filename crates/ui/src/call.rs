@@ -81,8 +81,17 @@ pub struct Calls {
     /// The one I am in.
     pub current: Option<Current>,
     pub ringing: Option<Ringing>,
+    /// The phone shows one that rings, or has just been answered there, on its own screen.
+    pub by_phone: bool,
     pub link: MyLink,
     pub devices: Arc<AllDevices>,
+}
+
+impl Calls {
+    /// Whether the sound is for a call.
+    pub fn busy(&self) -> bool {
+        self.current.is_some() || self.ringing.is_some() || self.by_phone
+    }
 }
 
 /// The link I have made to give to others.

@@ -108,6 +108,8 @@ struct Stay {
     to: Millis,
     /// They have not left.
     open: bool,
+    /// Until when that is believed.
+    believed: Millis,
 }
 
 fn stays(all: &[Told], now: Millis) -> Vec<Stay> {
@@ -123,18 +125,36 @@ fn stays(all: &[Told], now: Millis) -> Vec<Stay> {
             }
             (_, true) => {
                 at.insert(key, stays.len());
-                stays.push(Stay { who: told.from.clone(), from: told.at, to: told.at, open: true });
+                stays.push(Stay {
+                    who: told.from.clone(),
+                    from: told.at,
+                    to: told.at,
+                    open: true,
+                    believed: 0,
+                });
             }
             _ => {}
         }
     }
     for stay in stays.iter_mut().filter(|stay| stay.open) {
-        stay.open = now < stay.to + STAYS;
+        stay.believed = stay.to + STAYS;
+        stay.open = now < stay.believed;
         if stay.open {
             stay.to = now;
         }
     }
     stays
+}
+
+/// How long all of these are, without counting anything twice.
+fn length(spans: &mut [(Millis, Millis)]) -> Millis {
+    spans.sort_unstable();
+    let (mut all, mut upto) = (0, 0);
+    for (from, to) in spans {
+        all += to.saturating_sub(upto.max(*from));
+        upto = upto.max(*to);
+    }
+    all
 }
 
 /// What became of every call, oldest first. With when to look again, if one may still end otherwise.
@@ -155,7 +175,11 @@ fn went(mut all: Vec<Told>, me: &UserId, now: Millis) -> (Vec<(Told, Went)>, Opt
         let What::Calls { for_me, lasts } = told.what else { continue };
         let mine = told.from == me;
         let during = |stay: &&Stay| stay.from <= told.at + NEAR && stay.to + NEAR >= told.at;
-        let caller = stays.iter().filter(during).find(|stay| stay.who == told.from);
+        // Whoever calls again right away was there shortly before as well.
+        let away =
+            |stay: &&Stay| stay.from.saturating_sub(told.at).max(told.at.saturating_sub(stay.to));
+        let caller = stays.iter().filter(during).filter(|stay| stay.who == told.from);
+        let caller = caller.min_by_key(away);
         let rings_until = told.at + lasts;
         // It is over when everybody who met there has left.
         let mut over = caller.map_or(rings_until, |stay| stay.to);
@@ -169,13 +193,15 @@ fn went(mut all: Vec<Told>, me: &UserId, now: Millis) -> (Vec<(Told, Went)>, Opt
         let met = |stay: &&Stay| stay.from <= over && stay.to >= told.at;
         let i_was = stays.iter().filter(met).filter(|stay| stay.who == me);
         let they_were = || stays.iter().filter(met).filter(|stay| stay.who != me);
-        let talked = i_was
+        let mut together: Vec<_> = i_was
             .flat_map(|i| they_were().map(move |they| (i.from.max(they.from), i.to.min(they.to))))
+            .map(|(from, to)| (from.max(told.at), to))
             .filter(|(from, to)| from <= to)
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            .collect();
+        let talked = (!together.is_empty()).then(|| length(&mut together));
         let waits = now < rings_until && caller.is_none_or(|stay| stay.open);
         let how = match talked {
-            Some((from, to)) => Went::Talked((!open).then(|| to - from.max(told.at))),
+            Some(length) => Went::Talked((!open).then_some(length)),
             None if mine && waits => Went::Rings,
             None if mine => Went::Unanswered,
             None if declined.contains(told.event.as_str()) => Went::Declined,
@@ -183,9 +209,15 @@ fn went(mut all: Vec<Told>, me: &UserId, now: Millis) -> (Vec<(Told, Went)>, Opt
             None if waits => Went::Rings,
             None => Went::Missed,
         };
-        if how == Went::Rings {
-            again = Some(again.map_or(rings_until, |at: Millis| at.min(rings_until)));
-        }
+        let ends = match how {
+            Went::Rings => Some(rings_until),
+            // Somebody may have gone without a word.
+            Went::Talked(None) => {
+                stays.iter().filter(|stay| stay.open).map(|stay| stay.believed).min()
+            }
+            _ => None,
+        };
+        again = again.into_iter().chain(ends).min();
         calls.push((told.clone(), how));
     }
     (calls, again)
@@ -363,7 +395,7 @@ mod tests {
     fn one(all: Vec<Told>, now: Millis) -> Went {
         let (calls, again) = went(all, ME.try_into().unwrap(), now);
         assert_eq!(calls.len(), 1);
-        assert_eq!(again.is_some(), calls[0].1 == Went::Rings);
+        assert_eq!(again.is_some(), matches!(calls[0].1, Went::Rings | Went::Talked(None)));
         calls[0].1
     }
 
@@ -382,6 +414,30 @@ mod tests {
         assert_eq!(one(all.clone(), 9_000), Went::Talked(None));
         all.extend([there(ANNA, 66_000, false), there(ME, 67_000, false)]);
         assert_eq!(one(all, 90_000), Went::Talked(Some(60_000)));
+    }
+
+    #[test]
+    fn whoever_calls_again_right_away_is_there_again() {
+        let all = vec![
+            there(ANNA, 900, true),
+            calls(ANNA, 1000),
+            there(ANNA, 20_000, false),
+            told(ANNA, 24_000, What::There { which: "again".into(), joined: true }),
+            calls(ANNA, 24_100),
+        ];
+        let (calls, again) = went(all, ME.try_into().unwrap(), 25_000);
+        assert_eq!([calls[0].1, calls[1].1], [Went::Missed, Went::Rings]);
+        assert_eq!(again, Some(54_100));
+    }
+
+    #[test]
+    fn being_away_in_between_is_no_part_of_a_call() {
+        let mut all = vec![there(ANNA, 900, true), calls(ANNA, 1000)];
+        for (at, joined) in [(5_000, true), (10_000, false), (25_000, true), (30_000, false)] {
+            all.push(told(ME, at, What::There { which: at.div_ceil(20_000).to_string(), joined }));
+        }
+        all.push(there(ANNA, 40_000, false));
+        assert_eq!(one(all, 90_000), Went::Talked(Some(10_000)));
     }
 
     #[test]

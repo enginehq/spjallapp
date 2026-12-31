@@ -145,6 +145,31 @@ async fn messages_are_marked_and_sent_on() {
         .await;
     assert_eq!(&*shared.links[0].link, "https://example.org/map");
     assert!(shared.pictures.is_empty() && shared.chat == second);
+
+    // What was changed says what it says now, wherever it is shown.
+    anna.chat.ask(Ask::Open(first.clone()));
+    anna.hears(said(&stone).unwrap()).await;
+    anna.chat.ask(star(true));
+    anna.chat.ask(Ask::PinMessage { message: name.clone(), on: true });
+    anna.until("it is pinned", |view| view.open.as_ref()?.pins.first().map(drop)).await;
+    let (line, _) = bjorn.hears(said(&stone).unwrap()).await;
+    let text = "The key is with me, see https://example.org/house.".to_owned();
+    bjorn.chat.ask(Ask::Edit { line, text });
+    anna.until("the new words where it is pinned", |view| {
+        view.open.as_ref()?.pins[0].text.contains("with me").then_some(())
+    })
+    .await;
+    anna.chat.ask(Ask::Starred);
+    anna.until("the new words where it is starred", |view| {
+        view.starred.first()?.text.contains("with me").then_some(())
+    })
+    .await;
+    anna.chat.ask(Ask::Shared { more: false });
+    let shared = anna.until("the links", |view| {
+        view.shared.clone().filter(|all| all.chat == first && !all.links.is_empty())
+    });
+    let links = shared.await.links.clone();
+    assert_eq!((links.len(), &*links[0].link), (1, "https://example.org/house"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -246,6 +271,11 @@ async fn nothing_is_heard_from_somebody_who_is_blocked() {
     anna.chat.ask(Ask::Block(bjorn.id(), false));
     anna.until("nobody blocked", |view| view.blocked.is_empty().then_some(())).await;
     anna.hears("More of it").await;
+
+    // One right after the other.
+    anna.chat.ask(Ask::Block(bjorn.id(), true));
+    anna.chat.ask(Ask::Block(dora.id(), true));
+    anna.until("both blocked", |view| (view.blocked.len() == 2).then_some(())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

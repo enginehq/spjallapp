@@ -78,9 +78,11 @@ impl Here {
             let name = name(path).context("that is not a file")?;
             let bytes = tokio::fs::read(path).await.with_context(|| unreadable(path))?;
             let going = house.begin(number, what).await?;
+            let sent = path.clone();
             self.send_file(bytes, name, what.text.as_deref(), reply.take(), going).await?;
             went(what);
             house.went(number, what).await?;
+            spjallapp_model::photo_is_sent(&sent);
         }
         if let Some(text) = &what.text {
             let going = house.begin(number, what).await?;
@@ -208,6 +210,7 @@ impl Here {
         let said = event.content().as_message().context("this cannot be forwarded")?;
         // Whoever was named in it, or answered, need not be where it goes.
         let content = RoomMessageEventContent::new(said.msgtype().clone());
+        let mut rooms = Vec::with_capacity(to.len());
         for chat in to {
             ensure!(
                 !self.house().leaving.lock().unwrap().contains(chat),
@@ -216,6 +219,12 @@ impl Here {
             );
             let room = self.house().client.get_room(&RoomId::parse(&*chat.0)?);
             let room = room.context("no such chat")?;
+            // What somebody wrote to be read by few does not go where the server reads along.
+            let sealed = room.latest_encryption_state().await?.is_encrypted();
+            ensure!(sealed, "{}", words::goes_nowhere_open());
+            rooms.push(room);
+        }
+        for room in rooms {
             let mark = serde_json::Map::from_iter([(FORWARDED.to_owned(), true.into())]);
             room.send_queue().send(content.clone().into()).with_extra_content(mark).await?;
         }

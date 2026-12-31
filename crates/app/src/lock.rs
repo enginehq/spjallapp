@@ -83,17 +83,19 @@ impl Kept {
         Some(Duration::from_secs(kept.trim().parse().unwrap_or(0)))
     }
 
-    pub fn keep(&self, after: Option<Duration>) {
+    /// Whether it could be kept.
+    pub fn keep(&self, after: Option<Duration>) -> bool {
         let kept = match after {
-            Some(after) => std::fs::write(&self.0, after.as_secs().to_string()),
+            Some(after) => crate::telling::write(&self.0, &after.as_secs().to_string()),
             None => match std::fs::remove_file(&self.0) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 done => done,
             },
         };
-        if let Err(error) = kept {
+        if let Err(error) = &kept {
             log::error!("when to lock is not kept: {error}");
         }
+        kept.is_ok()
     }
 }
 
@@ -107,10 +109,12 @@ mod tests {
         let kept = Kept(home.path().join("lock"));
         assert_eq!(kept.now(), None);
         for after in [Some(Duration::ZERO), Some(Duration::from_secs(900)), None, None] {
-            kept.keep(after);
+            assert!(kept.keep(after));
             assert_eq!(kept.now(), after);
         }
         std::fs::write(&kept.0, "?").unwrap();
         assert_eq!(kept.now(), Some(Duration::ZERO));
+        let nowhere = Kept(home.path().join("none").join("lock"));
+        assert!(!nowhere.keep(Some(Duration::ZERO)));
     }
 }

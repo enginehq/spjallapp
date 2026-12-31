@@ -379,7 +379,7 @@ impl Work {
         let members = self.members(&members).await;
         let may = may(room).await;
         let about = room.topic().unwrap_or_default();
-        self.look_at_pins();
+        self.look_at_pins(false);
         {
             let mut shown = self.shown.lock().unwrap();
             if shown.stage == Stage::Hidden {
@@ -397,12 +397,12 @@ impl Work {
         });
     }
 
-    /// Finds out what the pinned messages say, when others are pinned than before.
-    fn look_at_pins(self: &Arc<Self>) {
+    /// Finds out what the pinned messages say, when others are pinned than before or one was changed.
+    fn look_at_pins(self: &Arc<Self>, changed: bool) {
         let pins = self.room.pinned_event_ids().unwrap_or_default();
         {
             let mut known = self.pins.lock().unwrap();
-            if *known == pins {
+            if !changed && *known == pins {
                 return;
             }
             known.clone_from(&pins);
@@ -512,9 +512,17 @@ impl Work {
             tokio::select! {
                 changes = changes.next() => {
                     let Some(changes) = changes else { return };
+                    if changes.iter().any(|change| self.is_of_pinned(change)) {
+                        self.look_at_pins(true);
+                    }
                     let mut items = self.items.lock().unwrap();
+                    let before = items.len();
                     for change in changes {
                         change.apply(&mut items);
+                    }
+                    // The SDK forgets every chat when somebody is blocked, or no longer.
+                    if items.is_empty() && before > 0 {
+                        self.house.run(self.clone().fill());
                     }
                 }
                 () = self.new_people.notified() => made.clear(),
@@ -528,6 +536,15 @@ impl Work {
             }
             locked = now;
         }
+    }
+
+    fn is_of_pinned(
+        &self,
+        change: &matrix_sdk_ui::eyeball_im::VectorDiff<Arc<TimelineItem>>,
+    ) -> bool {
+        let matrix_sdk_ui::eyeball_im::VectorDiff::Set { value, .. } = change else { return false };
+        let id = value.as_event().and_then(|event| event.event_id());
+        id.is_some_and(|id| self.pins.lock().unwrap().iter().any(|pin| pin == id))
     }
 
     fn make_lines(
@@ -656,20 +673,30 @@ impl Work {
         }
     }
 
+    /// Gets the last lines of the chat. More than once if it was emptied meanwhile.
+    async fn fill(self: Arc<Self>) {
+        for _ in 0..5 {
+            match self.timeline.paginate_backwards(PAGE).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => log::debug!("the past of a chat: {error}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !self.items.lock().unwrap().is_empty() {
+                return;
+            }
+        }
+    }
+
     async fn watch_past(self: Arc<Self>) {
         let Some((mut now, changes)) = self.timeline.live_back_pagination_status().await else {
             return;
         };
         pin_mut!(changes);
         // What came with the sync may be only a line or two.
-        let first = self.clone();
-        self.house.run(async move {
-            if first.items.lock().unwrap().len() < usize::from(PAGE)
-                && let Err(error) = first.timeline.paginate_backwards(PAGE).await
-            {
-                log::debug!("the past of a chat: {error}");
-            }
-        });
+        if self.items.lock().unwrap().len() < usize::from(PAGE) {
+            self.house.run(self.clone().fill());
+        }
         loop {
             let older = match now {
                 PaginationStatus::Paginating => Older::Loading,

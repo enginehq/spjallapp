@@ -79,9 +79,9 @@ impl Window {
         self
     }
 
-    /// Whether something may be heard now: not over a call.
+    /// Whether something may be heard now: not over a call, and not while the app is locked.
     pub(crate) fn may_play(&self) -> bool {
-        self.calls.current.is_none() && self.calls.ringing.is_none()
+        !self.is_locked() && !self.calls.busy()
     }
 
     /// Plays it, or goes on with it, or stops it for now.
@@ -89,7 +89,9 @@ impl Window {
         if !self.may_play() {
             return;
         }
-        if self.playing.as_ref().is_some_and(|playing| playing.media == file.media) {
+        // One that did not come is begun anew.
+        let there = |playing: &Playing| playing.media == file.media && !self.is_spoilt(playing);
+        if self.playing.as_ref().is_some_and(there) {
             return self.go_on();
         }
         self.stop_playing();
@@ -164,6 +166,15 @@ impl Window {
             player.play();
         }
         playing.player = Some(player);
+    }
+
+    /// A video is only heard while it is in front.
+    pub(crate) fn stop_unseen(&mut self) {
+        let video = self.playing.as_ref().filter(|playing| playing.video);
+        let seen = |media: &MediaId| matches!(&self.sheet, Some(Sheet::Video { media: shown, .. }) if shown == media);
+        if video.is_some_and(|playing| !seen(&playing.media)) {
+            self.stop_playing();
+        }
     }
 
     /// Whether it is to be drawn again, for how far it has come.

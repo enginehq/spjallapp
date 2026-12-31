@@ -40,6 +40,7 @@ fn message(from: &str, minute: u64, body: Body) -> Message {
 
 fn chat(name: &str, kind: Kind, minute: u64, from: &str, text: &str, unread: u32) -> Chat {
     Chat {
+        encrypted: true,
         id: format!("!{}:example.org", name.to_lowercase()).as_str().into(),
         name: name.into(),
         picture: None,

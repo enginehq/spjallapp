@@ -116,8 +116,7 @@ fn shared() -> Option<PathBuf> {
 
 /// What somebody chose in the app's settings.
 fn telling() -> Telling {
-    let chosen = shared().and_then(|shared| std::fs::read_to_string(shared.join(TELLING)).ok());
-    chosen.map_or(Telling::default(), |chosen| Telling::read(&chosen))
+    shared().map_or(Telling::default(), |shared| Telling::of(&shared.join(TELLING)))
 }
 
 fn said(sealed: &str, words: bool) -> Result<Said> {

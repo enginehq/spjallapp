@@ -45,6 +45,16 @@ pub async fn watch(house: Arc<House>) {
                 for_a_while = quiet::quiet(&house).await;
                 vec![]
             }
+            // One is over.
+            () = tokio::time::sleep(quiet::next(&for_a_while).unwrap_or_default()),
+                if !for_a_while.is_empty() =>
+            {
+                let now = quiet::quiet(&house).await;
+                let over = for_a_while.keys().filter(|id| !now.contains_key(*id));
+                stale.extend(over.cloned());
+                for_a_while = now;
+                vec![]
+            }
             () = house.new_calls.notified() => {
                 stale.extend(house.calls.lock().unwrap().keys().cloned());
                 vec![]
@@ -157,6 +167,8 @@ async fn chat(house: &House, room: &Room, muted_until: Option<Millis>) -> (Owned
             .flatten()
             .map(|who| who.as_str().into()),
         standing,
+        // Until it is known, it is said when something is to be sent there.
+        encrypted: !matches!(room.encryption_state(), matrix_sdk::EncryptionState::NotEncrypted),
         unread: room.num_unread_messages().try_into().unwrap_or(u32::MAX),
         // Everything is for me where there is nobody else, and a call is for everybody in the chat.
         named: kind == Kind::Group && room.num_unread_mentions() > 0,

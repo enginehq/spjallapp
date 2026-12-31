@@ -17,12 +17,14 @@ build=$(cat release/build-number)
 export MACOSX_DEPLOYMENT_TARGET=14.0
 # So that the name of whoever built it is not in it, as the place of every source file.
 quiet="target.'cfg(all())'.rustflags=['--remap-path-prefix=$HOME=~']"
+# Said out loud, or something older could be packed than what was built.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 cargo build --config "$quiet" --release -p "$package"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp crates/app/icon/icon.icns "$app/Contents/Resources/"
 # What is for finding faults only makes it larger.
-strip -S -x -o "$app/Contents/MacOS/Spjallapp" "target/release/$package" 2>/dev/null
+strip -S -x -o "$app/Contents/MacOS/Spjallapp" "$CARGO_TARGET_DIR/release/$package" 2>/dev/null
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

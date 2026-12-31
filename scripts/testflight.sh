@@ -9,6 +9,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 : "${SPJALLAPP_SIGN:?}" "${SPJALLAPP_PROFILE:?}" "${SPJALLAPP_NOTICE_PROFILE:?}" "${ASC_KEY_PATH:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}"
+# What is set for trying things has no place in what others get.
+unset SPJALLAPP_SERVER SPJALLAPP_ID PROFILE
 app=$(scripts/app-ios.sh device | tail -1)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -11,65 +11,83 @@ use crate::list;
 use anyhow::{Context, Result};
 use matrix_sdk::Room;
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, RoomNotificationMode};
-use matrix_sdk::ruma::api::client::push::set_pushrule;
+use matrix_sdk::ruma::api::client::push::{RuleKind, delete_pushrule, get_pushrule, set_pushrule};
 use matrix_sdk::ruma::push::{Action, NewPushRule, NewSimplePushRule, Ruleset, Tweak};
 use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId};
 use spjallapp_model::{ChatId, Kind, Millis, Mute};
 use spjallapp_push::QUIET_UNTIL;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::broadcast::error::RecvError;
 
 fn now() -> Millis {
     MilliSecondsSinceUnixEpoch::now().get().into()
 }
 
-/// The chats that are quiet for a while, and until when.
-fn for_a_while(rules: &Ruleset) -> impl Iterator<Item = (&RoomId, Millis)> {
-    rules.room.iter().filter(|rule| rule.enabled).filter_map(|rule| {
-        let until = rule.actions.iter().find_map(|action| match action {
-            Action::SetTweak(tweak) if tweak.set_tweak() == QUIET_UNTIL => {
-                serde_json::from_str(tweak.value()?.get()).ok()
-            }
-            _ => None,
-        });
-        Some((&*rule.rule_id, until?))
+fn until(actions: &[Action]) -> Option<Millis> {
+    actions.iter().find_map(|action| match action {
+        Action::SetTweak(tweak) if tweak.set_tweak() == QUIET_UNTIL => {
+            serde_json::from_str(tweak.value()?.get()).ok()
+        }
+        _ => None,
     })
 }
 
-/// Which chats are quiet for a while, once for the whole list.
-pub async fn quiet(house: &House) -> std::collections::HashMap<OwnedRoomId, Millis> {
+/// The chats that are quiet for a while, and until when.
+fn for_a_while(rules: &Ruleset) -> impl Iterator<Item = (&RoomId, Millis)> {
+    let rules = rules.room.iter().filter(|rule| rule.enabled);
+    rules.filter_map(|rule| Some((&*rule.rule_id, until(&rule.actions)?)))
+}
+
+/// Which chats are quiet for a while, once for the whole list. Not those whose time is over.
+pub async fn quiet(house: &House) -> HashMap<OwnedRoomId, Millis> {
+    let now = now();
+    kept(house).await.into_iter().filter(|(_, until)| *until > now).collect()
+}
+
+async fn kept(house: &House) -> HashMap<OwnedRoomId, Millis> {
     let rules = house.client.notification_settings().await.ruleset().await;
     for_a_while(&rules).map(|(id, until)| (id.to_owned(), until)).collect()
 }
 
+/// When the first of these is over. A computer that slept does not count the time, so it looks now
+/// and then.
+pub fn next(quiet: &HashMap<OwnedRoomId, Millis>) -> Option<Duration> {
+    let next = quiet.values().min()?.saturating_sub(now());
+    Some(Duration::from_millis(next).min(Duration::from_secs(60)))
+}
+
+/// A rule whose time is over does nothing any more, so there is no hurry to take it away: another
+/// device's clock may not be there yet.
+const OVER: Millis = 5 * 60_000;
+
 /// Takes the rules away that are over.
 pub async fn watch(house: Arc<House>) {
-    let settings = house.client.notification_settings().await;
-    let mut changes = settings.subscribe_to_changes();
-    let mut pause = Duration::ZERO;
     loop {
-        let all = quiet(&house).await;
-        let next = all.values().min().map(|until| until.saturating_sub(now()));
-        // A computer that slept does not count the time, so it looks now and then.
-        let next = next.map(|wait| Duration::from_millis(wait).min(Duration::from_secs(60)));
-        tokio::select! {
-            changed = changes.recv() => if let Err(RecvError::Closed) = changed { return },
-            () = tokio::time::sleep(next.unwrap_or_default().max(pause)), if next.is_some() => {}
-        }
-        pause = Duration::ZERO;
-        for (id, _) in quiet(&house).await.into_iter().filter(|(_, until)| *until <= now()) {
-            if let Err(error) = house.mute(&id.as_str().into(), Mute::No).await {
-                log::warn!("a chat may be heard again: {error:#}");
-                pause = Duration::from_secs(30);
+        for (id, until) in kept(&house).await {
+            if until + OVER < now()
+                && let Err(error) = house.quiet_is_over(&id, until).await
+            {
+                log::warn!("a rule that is over stays: {error:#}");
             }
         }
+        tokio::time::sleep(Duration::from_millis(OVER)).await;
     }
 }
 
 impl House {
     fn chat_room(&self, id: &ChatId) -> Result<Room> {
         self.client.get_room(&RoomId::parse(&*id.0)?).context("no such chat")
+    }
+
+    /// This device may not have heard yet that somebody has muted the chat anew.
+    async fn quiet_is_over(&self, id: &RoomId, until: Millis) -> Result<()> {
+        let ask = get_pushrule::v3::Request::new(RuleKind::Room, id.to_string());
+        let rule = self.client.send(ask).await?.rule;
+        if self::until(&rule.actions) != Some(until) {
+            return Ok(());
+        }
+        self.mute(&id.as_str().into(), Mute::No).await
     }
 
     pub async fn mute(&self, id: &ChatId, mute: Mute) -> Result<()> {
@@ -94,13 +112,19 @@ impl House {
                     .await?;
             }
             Mute::Until(until) => {
-                settings.delete_user_defined_room_rules(room.room_id()).await?;
+                let id = room.room_id();
                 let until = serde_json::value::to_raw_value(&until)?;
                 let until = Tweak::new(QUIET_UNTIL.into(), Some(until))?;
                 let actions = vec![Action::Notify, Action::SetTweak(until)];
-                let rule = NewSimplePushRule::new(room.room_id().to_owned(), actions);
+                let rule = NewSimplePushRule::new(id.to_owned(), actions);
                 let rule = NewPushRule::Room(rule);
                 self.client.send(set_pushrule::v3::Request::new(rule)).await?;
+                // What it was muted with before goes only now, so that it is never heard in between.
+                let before = settings.ruleset().await;
+                if before.override_.iter().any(|rule| rule.rule_id == *id.as_str()) {
+                    let ask = delete_pushrule::v3::Request::new(RuleKind::Override, id.to_string());
+                    self.client.send(ask).await?;
+                }
             }
         }
         Ok(())

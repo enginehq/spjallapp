@@ -131,6 +131,7 @@ words! {
     photo_library: "Photos";
     take_photo: "Camera";
     from_files: "Files";
+    not_kept: "This could not be saved, so it stays as it was.";
     no_photo: "The photo could not be read.";
     remove_file: "Remove";
     drop_here: "Drop to attach";

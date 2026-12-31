@@ -89,7 +89,8 @@ fn places(s: &Window) -> impl Iterator<Item = &Chat> {
     s.view
         .chats
         .iter()
-        .filter(|chat| chat.standing == Standing::In && !s.is_blocked_chat(&chat.id))
+        .filter(|chat| chat.standing == Standing::In && chat.encrypted)
+        .filter(|chat| !s.is_blocked_chat(&chat.id))
         .filter(move |chat| chat.name.to_lowercase().contains(&words))
 }
 

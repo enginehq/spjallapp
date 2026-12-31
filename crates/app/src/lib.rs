@@ -349,10 +349,21 @@ fn run(mut args: Args) -> Result<()> {
         move || devices.find()
     });
     let focused = Arc::new(AtomicBool::new(false));
+    // For what takes nothing along.
+    static TELLS: OnceLock<(Arc<AtomicBool>, Arc<Notify>)> = OnceLock::new();
+    let _ = TELLS.set((focused.clone(), changed.clone()));
     let app = spjallapp_ui::app(window)
         .app_id(&id)
         // It goes on without its window, but nobody is to be heard and seen without knowing.
-        .on_close(|window, _| window.ask_call(ui::CallAsk::Leave))
+        .on_close(|window, _| {
+            // A window that is gone says nothing any more, and the app may lock meanwhile.
+            if let Some((focused, changed)) = TELLS.get() {
+                focused.store(false, Ordering::Relaxed);
+                changed.notify_one();
+            }
+            window.became_active(false);
+            window.ask_call(ui::CallAsk::Leave);
+        })
         .on_window_focus({
             let (focused, changed) = (focused.clone(), changed.clone());
             move |event| {
@@ -367,8 +378,6 @@ fn run(mut args: Args) -> Result<()> {
     // An iPhone's Rune says it only this way, which takes nothing along.
     #[cfg(target_os = "ios")]
     let app = {
-        static TELLS: OnceLock<(Arc<AtomicBool>, Arc<Notify>)> = OnceLock::new();
-        let _ = TELLS.set((focused.clone(), changed.clone()));
         app.on_focus(|window, on, _| {
             // At once: the view would hear of it with the next picture, and an app that was left
             // draws none. What comes meanwhile would count as seen.
@@ -659,6 +668,8 @@ async fn pass_on(mut on: PassOn) {
     let newest = Arc::new(Mutex::new(None));
     #[cfg(target_os = "ios")]
     let mut looked = false;
+    #[cfg(target_os = "ios")]
+    let mut out = false;
     loop {
         #[cfg(target_os = "ios")]
         if on.phone.waits() {
@@ -696,6 +707,11 @@ async fn pass_on(mut on: PassOn) {
                 told.waiting = told.waiting.or(Some(notices.waiting()));
             }
             looked = focused;
+            let is_out = matches!(view.stage, Stage::SignedOut { .. });
+            if is_out && !std::mem::replace(&mut out, is_out) {
+                phone::forget();
+            }
+            out = is_out;
         }
         if newest.lock().unwrap().replace((view, look.window)).is_none() {
             let newest = newest.clone();

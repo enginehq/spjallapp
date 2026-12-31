@@ -161,6 +161,7 @@ impl Calls {
         };
         Look {
             window: ui::Calls {
+                by_phone: false,
                 current,
                 ringing: ringing.map(|invited| ui::Ringing {
                     chat: invited.chat.clone(),

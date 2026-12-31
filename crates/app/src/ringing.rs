@@ -67,6 +67,8 @@ struct Known {
     /// The invitation, once the chat has it.
     event: Option<Arc<str>>,
     stage: Stage,
+    /// What was asked for there before the app was in the call.
+    muted: Option<bool>,
     /// Since when.
     since: Millis,
     /// Nobody waits any longer then.
@@ -171,7 +173,10 @@ impl Ringing {
     /// Somebody muted it there, or the other way round.
     pub fn muted(&mut self, id: Id, on: bool) -> Option<Do> {
         let known = self.known.iter_mut().find(|known| known.id == id)?;
-        let Stage::On { muted } = &mut known.stage else { return None };
+        let Stage::On { muted } = &mut known.stage else {
+            known.muted = Some(on);
+            return None;
+        };
         (std::mem::replace(muted, on) != on).then_some(Do::Mute(on))
     }
 
@@ -220,7 +225,15 @@ impl Ringing {
     }
 
     fn add(&mut self, chat: ChatId, event: Option<Arc<str>>, until: Millis, id: Id, now: Millis) {
-        self.known.push(Known { id, chat, event, stage: Stage::Rings, since: now, until });
+        self.known.push(Known {
+            id,
+            chat,
+            event,
+            stage: Stage::Rings,
+            muted: None,
+            since: now,
+            until,
+        });
     }
 }
 
@@ -253,10 +266,13 @@ impl Known {
                 there
             }
             (Stage::Answered | Stage::Joins, Some(current)) => {
-                self.stage = Stage::On { muted: false };
-                if current.muted {
-                    self.stage = Stage::On { muted: true };
-                    all.push(Do::MuteThere(self.id, true));
+                let there = self.muted.take();
+                let muted = there.unwrap_or(current.muted);
+                self.stage = Stage::On { muted };
+                if muted != current.muted {
+                    all.push(Do::Mute(muted));
+                } else if muted != there.unwrap_or(false) {
+                    all.push(Do::MuteThere(self.id, muted));
                 }
                 true
             }
@@ -328,6 +344,25 @@ mod tests {
 
     fn shown() -> Shown {
         Shown { from: "Anna".into(), video: true }
+    }
+
+    #[test]
+    fn muted_there_before_the_app_is_in_the_call() {
+        for before in [true, false] {
+            let mut calls = Ringing::default();
+            calls.pushed("a".into(), 60_000, A, 0);
+            calls.answered(A, 100);
+            if before {
+                assert_eq!(calls.muted(A, true), None);
+            }
+            calls.look(&[call("a", "$1")], None, 200, || B);
+            if !before {
+                assert_eq!(calls.muted(A, true), None);
+            }
+            let now = calls.look(&[], Some(&here("a", false)), 300, || B);
+            assert_eq!(now, [Do::Mute(true)]);
+            assert_eq!(calls.look(&[], Some(&here("a", true)), 400, || B), []);
+        }
     }
 
     #[test]

@@ -50,6 +50,16 @@ impl Default for Telling {
 }
 
 impl Telling {
+    /// As it stands in this file. When there is one that cannot be read, somebody has chosen something:
+    /// then the words stay where they are.
+    pub fn of(file: &std::path::Path) -> Self {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Self::read(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(_) => Self { words: false, sound: true },
+        }
+    }
+
     pub fn read(text: &str) -> Self {
         let says = |word| text.lines().any(|line| line.trim() == word);
         Self { words: !says("no words"), sound: !says("no sound") }

@@ -6,13 +6,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime};
 
 use rune::{FileHandle, PhotoFilter, PhotoPickerOptions, Tx, Waker};
-use spjallapp_model::{Ask, ChatId};
+use spjallapp_model::{Ask, ChatId, photos_folder as folder};
 
 use crate::welcome::{May, Need};
 use crate::window::{Sheet, Window};
 
-/// How long a copy stays that nobody has sent. The system clears that folder too.
-const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a copy stays that nobody has sent. One that is sent goes right after that. The system
+/// clears that folder too.
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What a picture is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +53,9 @@ impl Photos {
 
     /// For another account: without what the last one chose.
     pub fn empty(self) -> Self {
+        if self.here {
+            std::thread::spawn(|| std::fs::remove_dir_all(folder()));
+        }
         Self { taken_for: None, chosen: channel(), ..self }
     }
 
@@ -70,10 +74,6 @@ impl Photos {
             }
         });
     }
-}
-
-fn folder() -> PathBuf {
-    std::env::temp_dir().join("spjallapp-photos")
 }
 
 /// Where a photo or a video can be put that is to be sent. It does not stay there for long.

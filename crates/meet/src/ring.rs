@@ -210,13 +210,15 @@ pub async fn wake(room: Room, ring: spjallapp_push::Ring) {
     let lasts = Duration::from_millis(ring.until.saturating_sub(crate::work::now()));
     let sent = async {
         let mut pause = Duration::from_millis(250);
+        // The same each time, so that the server does it once.
+        let once = TransactionId::new();
         loop {
             let content = Raw::new(&ring).map(Raw::cast_unchecked);
             let Ok(content) = content else { return };
             // Not through the room, which would encrypt it.
             let ask = send_message_event::v3::Request::new_raw(
                 room.room_id().to_owned(),
-                TransactionId::new(),
+                once.clone(),
                 RING.into(),
                 content,
             );

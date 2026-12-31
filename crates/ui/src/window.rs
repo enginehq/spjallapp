@@ -56,7 +56,7 @@ pub struct Window {
     on_scheme: Box<dyn Fn(ColorScheme)>,
     /// What a notice may say and whether it is heard, on this device.
     pub(crate) notices: Notices,
-    on_notices: Box<dyn Fn(Notices)>,
+    on_notices: Box<dyn Fn(Notices) -> bool>,
     pub(crate) lock: Lock,
     pub(crate) waker: Option<Waker>,
     pub(crate) on_sound: Box<dyn Fn(bool)>,
@@ -386,7 +386,7 @@ impl Window {
             scheme: ColorScheme::System,
             on_scheme: Box::new(|_| ()),
             notices: Notices::default(),
-            on_notices: Box::new(|_| ()),
+            on_notices: Box::new(|_| true),
             lock: Lock::default(),
             waker: None,
             on_sound: Box::new(|_| ()),
@@ -510,14 +510,17 @@ impl Window {
     }
 
     /// What a notice may say and whether it is heard, and what is to be done when that is changed.
-    pub fn on_notices(mut self, now: Notices, tell: impl Fn(Notices) + 'static) -> Self {
+    pub fn on_notices(mut self, now: Notices, tell: impl Fn(Notices) -> bool + 'static) -> Self {
         (self.notices, self.on_notices) = (now, Box::new(tell));
         self
     }
 
     pub(crate) fn choose_notices(&mut self, notices: Notices) {
-        self.notices = notices;
-        (self.on_notices)(notices);
+        if (self.on_notices)(notices) {
+            self.notices = notices;
+        } else {
+            self.note(crate::words::WORDS.not_kept);
+        }
     }
 
     pub fn version(mut self, version: &str) -> Self {
@@ -644,7 +647,7 @@ impl Window {
         let before = self.calls.current.is_some();
         self.calls = calls;
         // Nothing is played over a call, or over one that rings.
-        if self.calls.current.is_some() || self.calls.ringing.is_some() {
+        if self.calls.busy() {
             self.pause();
         }
         match (before, self.calls.current.is_some()) {
@@ -763,6 +766,7 @@ impl Window {
 
     /// Somebody has signed out: nothing of theirs is for whoever comes next.
     fn forget(&mut self) {
+        self.stop_playing();
         let old = std::mem::replace(self, Self::new(|_| ()));
         self.view = old.view;
         self.send = old.send;
@@ -1117,9 +1121,16 @@ impl Window {
             self.keep_drafts();
         }
         self.lock.became_active(active);
+        self.quiet_if_locked();
         // Perhaps they were in the system's settings.
         self.ask_allow(AllowAsk::Look);
         self.look_at_lines();
+    }
+
+    fn quiet_if_locked(&mut self) {
+        if self.lock.locked() {
+            self.stop_playing();
+        }
     }
 
     /// The chat whose lines are on the screen: no call, no sheet and no details over them, and
@@ -1285,6 +1296,11 @@ impl Window {
 
     pub(crate) fn typed(&mut self, tx: &mut Tx) {
         self.mention.0 = 0;
+        // The one that was chosen or sent away may be gone, and another one be written there.
+        let at = self.mention.1;
+        if at.is_some_and(|at| self.draft().text.text.as_bytes().get(at) != Some(&b'@')) {
+            self.mention.1 = None;
+        }
         if self.keep.is_none() {
             self.keep = Some(tx.clock() + KEEP_AFTER);
             tx.wake_after_key(KEEP, std::time::Duration::from_secs_f64(KEEP_AFTER));
@@ -1352,6 +1368,8 @@ impl Window {
         let focused = draft.text.focused;
         draft.text = TextEdit::default();
         draft.text.focused = focused;
+        self.mention = (0, None);
+        let draft = self.draft_mut();
         let mut reply = draft.reply.take().and_then(|quote| quote.line);
         let files = std::mem::take(&mut draft.files);
         let pictures = std::mem::take(&mut draft.pictures);
@@ -1665,6 +1683,7 @@ impl Window {
             self.fill_in_me();
         }
         self.sheet = Some(sheet);
+        self.stop_unseen();
         self.tell_secret();
         self.want_faces();
         self.look_at_lines();
@@ -1741,9 +1760,7 @@ impl Window {
         self.form = Form::default();
         self.pictures.shrink();
         // A video goes with its window, and a voice message is heard on.
-        if self.playing.as_ref().is_some_and(|playing| playing.video) {
-            self.stop_playing();
-        }
+        self.stop_unseen();
         self.look_at_lines();
     }
 
@@ -1887,7 +1904,9 @@ impl Window {
         let mut changed = false;
         self.tell_around(tx);
         let ready = matches!(self.view.stage, Stage::Ready { .. });
-        changed |= self.lock.poll(ready, tx) | self.look_at_player(now, tx) | self.take_photos();
+        changed |= self.lock.poll(ready, tx);
+        self.quiet_if_locked();
+        changed |= self.look_at_player(now, tx) | self.take_photos();
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();

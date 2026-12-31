@@ -177,7 +177,8 @@ fn attached(s: &Window, look: &Look, width: f32) -> El {
         .map(|(i, name)| {
             let path = draft.files[i].clone();
             chip(look, &icons::FILE, &name, i, width, move |s| {
-                s.draft_mut().files.retain(|p| *p != path)
+                s.draft_mut().files.retain(|p| *p != path);
+                spjallapp_model::photo_is_sent(&path);
             })
         })
         .collect();

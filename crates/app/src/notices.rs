@@ -104,7 +104,8 @@ impl Notices {
         for chat in view.chats.iter() {
             let invited = matches!(chat.standing, Standing::Invited { .. });
             let unread = chat.unread > 0 || invited;
-            waiting += u32::from(unread && !chat.muted);
+            // As many as the server counts, which writes the number on an iPhone's app while it is closed.
+            waiting += if chat.muted { 0 } else { chat.unread.max(invited.into()) };
             // It is there a moment before it says what it is called and who it is from.
             if matches!(chat.standing, Standing::Invited { by: None }) {
                 continue;
@@ -221,6 +222,7 @@ mod tests {
             pinned: false,
             archived: false,
             with: None,
+            encrypted: true,
             last: Some(Last { at, from: Some("Anna".into()), mine: false, text: "Hello".into() }),
             call: false,
         }

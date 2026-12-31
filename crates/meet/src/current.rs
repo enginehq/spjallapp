@@ -30,6 +30,7 @@ use matrix_sdk_base::crypto::{IdentityState, IdentityStatusChange};
 use spjallapp_call::{Call, Keys, Line, Profile, Scene, Seat};
 use spjallapp_model::{ChatId, PersonId};
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::ours::Ours;
@@ -141,10 +142,12 @@ pub async fn run(
         Ok((call, turn)) => (Arc::new(call), turn),
         Err(why) => return why,
     };
+    // It ends with the call: nobody is to be woken for one that was given up.
+    let mut waking = JoinSet::new();
     if plan.ring {
         let until = now() + desk.options.ring_for.as_millis() as u64;
         let ring = spjallapp_push::Ring { rings: plan.private, video: plan.video, until };
-        tokio::spawn(ring::wake(plan.room.clone(), ring));
+        waking.spawn(ring::wake(plan.room.clone(), ring));
     }
     let live = match Live::new(desk.clone(), &mut plan, view, call.clone(), ours).await {
         Ok(live) => live,
