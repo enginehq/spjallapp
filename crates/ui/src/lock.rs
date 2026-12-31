@@ -3,12 +3,13 @@
 
 use std::time::{Duration, SystemTime};
 
-use rune::{El, Tx, WakeKey, col, el, row};
+use rune::{El, LiveRegion, TextEdit, Tx, WakeKey, col, el, row};
 use spjallapp_model::Stage;
 
+use crate::sheets::secret;
 use crate::style::Look;
 use crate::view::Edges;
-use crate::window::Window;
+use crate::window::{Sheet, Window, field};
 use crate::{call, icons};
 
 const LOCK: WakeKey = WakeKey::new(7);
@@ -28,6 +29,10 @@ pub struct Lock {
     /// When the system answered while its window was still in front. The app comes back after that, and
     /// nobody has been away.
     answered: Option<SystemTime>,
+    /// Where we ask for the password ourselves.
+    pub(crate) typed: TextEdit,
+    /// The last one was not it.
+    pub(crate) wrong: bool,
 }
 
 const GOING: Duration = Duration::from_secs(2);
@@ -35,8 +40,15 @@ const GOING: Duration = Duration::from_secs(2);
 pub(crate) struct System {
     /// Whether that went well.
     keep: Box<dyn Fn(Option<Duration>) -> bool>,
-    /// Has the system find out who it is. It answers with [`Window::knows_me`].
-    ask: Box<dyn Fn()>,
+    ask: Way,
+}
+
+/// How to find out who it is. The answer comes with [`Window::knows_me`].
+enum Way {
+    /// The system asks, in a window of its own.
+    System(Box<dyn Fn()>),
+    /// We ask for the password of the computer, and the system says whether it is that.
+    Password(Box<dyn Fn(String)>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,6 +104,17 @@ impl Lock {
 
     fn lock(&mut self) {
         (self.locked, self.due) = (true, true);
+        (self.typed, self.wrong) = (field(""), false);
+    }
+
+    /// Whether the password is typed in here.
+    pub(crate) fn by_password(&self) -> bool {
+        matches!(&self.system, Some(System { ask: Way::Password(_), .. }))
+    }
+
+    /// The system is finding out.
+    pub(crate) fn is_asking(&self) -> bool {
+        self.asking.is_some()
     }
 
     /// Whether something changed.
@@ -113,10 +136,17 @@ impl Lock {
 
     fn ask(&mut self, why: Asking) {
         self.due = false;
-        if let Some(system) = self.system.as_ref().filter(|_| self.asking.is_none()) {
-            self.asking = Some(why);
-            (system.ask)();
+        let Some(system) = self.system.as_ref().filter(|_| self.asking.is_none()) else { return };
+        match &system.ask {
+            Way::System(ask) => ask(),
+            // It is asked when there is one.
+            Way::Password(_) if self.typed.text.is_empty() => return,
+            Way::Password(ask) => {
+                self.wrong = false;
+                ask(std::mem::replace(&mut self.typed, field("")).text.to_string());
+            }
         }
+        self.asking = Some(why);
     }
 
     /// Whether what was wanted could be done.
@@ -124,6 +154,7 @@ impl Lock {
         // Also after a no: it is not to ask again until somebody wants it to.
         self.answered = self.away.then(SystemTime::now);
         self.left = self.away.then(SystemTime::now);
+        self.wrong = !yes && self.by_password();
         match self.asking.take() {
             Some(Asking::Unlock) if yes => self.locked = false,
             Some(Asking::TurnOn(after)) if yes => return self.choose(Some(after)),
@@ -146,13 +177,26 @@ impl Window {
     /// For a device that can tell who it is. `after` is what `keep` was given the last time, and
     /// `ask` has the system find out, which answers with [`Window::knows_me`].
     pub fn on_lock(
-        mut self,
+        self,
         after: Option<Duration>,
         keep: impl Fn(Option<Duration>) -> bool + 'static,
         ask: impl Fn() + 'static,
     ) -> Self {
-        self.lock.system = Some(System { keep: Box::new(keep), ask: Box::new(ask) });
-        self.lock.after = after;
+        self.locks(after, System { keep: Box::new(keep), ask: Way::System(Box::new(ask)) })
+    }
+
+    /// Like [`Window::on_lock`], for a system that asks nobody itself. `check` gets what was typed.
+    pub fn on_lock_by_password(
+        self,
+        after: Option<Duration>,
+        keep: impl Fn(Option<Duration>) -> bool + 'static,
+        check: impl Fn(String) + 'static,
+    ) -> Self {
+        self.locks(after, System { keep: Box::new(keep), ask: Way::Password(Box::new(check)) })
+    }
+
+    fn locks(mut self, after: Option<Duration>, system: System) -> Self {
+        (self.lock.system, self.lock.after) = (Some(system), after);
         if after.is_some() {
             self.lock.lock();
         }
@@ -164,6 +208,10 @@ impl Window {
         if !self.lock.answered(yes) {
             self.note(crate::words::WORDS.not_kept);
         }
+        if yes && matches!(self.sheet, Some(Sheet::LockByPassword(_))) {
+            self.back();
+        }
+        self.newer_waited();
         self.look_at_lines();
     }
 
@@ -181,8 +229,16 @@ impl Window {
         self.lock.ask(Asking::Unlock);
     }
 
+    /// With the password that was typed.
+    pub(crate) fn turn_lock_on(&mut self, after: Duration) {
+        self.lock.ask(Asking::TurnOn(after));
+    }
+
     pub(crate) fn lock_after(&mut self, after: Option<Duration>) {
         match after {
+            Some(after) if self.lock.after.is_none() && self.lock.by_password() => {
+                self.show(Sheet::LockByPassword(after));
+            }
             Some(after) if self.lock.after.is_none() => self.lock.ask(Asking::TurnOn(after)),
             after => {
                 if !self.lock.choose(after) {
@@ -196,8 +252,15 @@ impl Window {
 /// Instead of the chats. A call goes on in front of it, as on a phone that is locked.
 pub fn view(s: &Window, look: &Look, edges: Edges, (width, height): (f32, f32)) -> El {
     let (k, w) = (&look.k, look.w);
-    let unlock =
-        look.primary(w.unlock).on_press(|s: &mut Window| s.unlock()).build(k).key("unlock");
+    let by_password = s.lock.by_password();
+    let unlock = look
+        .primary(if s.lock.is_asking() && by_password { w.checking_password } else { w.unlock })
+        .disabled(by_password && (s.lock.is_asking() || s.lock.typed.text.is_empty()))
+        .on_press(|s: &mut Window| s.unlock())
+        .build(k)
+        .key("unlock");
+    let password =
+        by_password.then(|| col().w(260.0).max_w_full().child(password(s, look, |s| s.unlock())));
     if let Some(call) = &s.calls.current {
         let top = row()
             .key("locked-top")
@@ -210,6 +273,7 @@ pub fn view(s: &Window, look: &Look, edges: Edges, (width, height): (f32, f32)) 
             .items_center()
             .window_drag()
             .child(look.strong(&*call.title).truncate().grow(1.0).shrink())
+            .children(password)
             .child(unlock);
         let room = height - look.top - edges.top;
         return col().key("locked").w_full().h_full().child(top).child(call::panel(
@@ -234,8 +298,26 @@ pub fn view(s: &Window, look: &Look, edges: Edges, (width, height): (f32, f32)) 
                 .pb(look.top + edges.bottom)
                 .child(look.icon(&icons::LOCK, 44.0, k.c.text_accent).a11y_hidden())
                 .child(look.title(w.app_locked).role("heading").level(1))
+                .children(password)
                 .child(unlock),
         )
+}
+
+/// Where the password of the computer is typed in, and that the last one was not it.
+pub(crate) fn password(s: &Window, look: &Look, go: impl Fn(&mut Window) + 'static) -> El {
+    let w = look.w;
+    let field = secret(w.computer_password, &s.lock.typed, |s| &mut s.lock.typed)
+        .autofill(rune::Autofill::Off)
+        .on_submit(move |s: &mut Window, _| go(s))
+        .build(&look.k)
+        .key("lock-password");
+    let wrong = s.lock.wrong.then(|| {
+        look.note(&icons::WARNING, w.not_that_password, true)
+            .key("lock-wrong")
+            .role("alert")
+            .live_region(LiveRegion::Assertive)
+    });
+    col().w_full().gap(8.0).child(field).children(wrong)
 }
 
 #[cfg(test)]
@@ -243,7 +325,7 @@ mod tests {
     use super::*;
 
     fn lock(after: u64) -> Lock {
-        let system = System { keep: Box::new(|_| true), ask: Box::new(|| ()) };
+        let system = System { keep: Box::new(|_| true), ask: Way::System(Box::new(|| ())) };
         Lock { system: Some(system), after: Some(Duration::from_secs(after)), ..Lock::default() }
     }
 

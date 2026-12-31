@@ -11,7 +11,7 @@ what to skip is decided yet. Take a line out when it is done.
 
 - **Messages:** replies, reactions, editing, deleting, forwarding, drafts, pictures and files with a
   caption, typing, and marks for sent, received and read. Starred for oneself, pinned for everybody.
-- **Photos and sound:** the photo library on a phone, the camera on an iPhone, and playing videos and sounds in
+- **Photos and sound:** the photo library on a phone, the camera on a phone, and playing videos and sounds in
   the app. Several photos and videos go in one message (MSC4274), with a page for all of them.
 - **Looks:** light, dark or as the system is, a colour, and what is behind the chat, on each device.
 - **Sidebar:** the list of chats can be hidden (ctrl-cmd-S on a Mac, Ctrl+B elsewhere) or drawn
@@ -25,6 +25,9 @@ what to skip is decided yet. Take a line out when it is done.
   choice of camera, microphone and speaker, and a list of all calls with those that were missed.
 - **Safety:** the list of devices, checking who is who, a recovery key, a lock for the app, and blocking
   and reporting people.
+- **Documents:** PDF, web pages, text, Word, Excel and PowerPoint open in the app.
+- **While the app is closed:** messages and calls reach an iPhone through Apple, and an Android phone
+  through a connection of its own, see below.
 - **Account:** changing the name, picture and password, and deleting it.
 
 ## 1. First: missed every day
@@ -32,7 +35,6 @@ what to skip is decided yet. Take a line out when it is done.
 | What | Today | To know when building it |
 |---|---|---|
 | Voice messages | Cannot be recorded | Record, listen before sending, play in the chat. Asks for the microphone the first time. The player is there |
-| The camera on Android | Only photos that were taken before | It has to be opened by us, as `crates/app/src/iphone.rs` does |
 
 ## 2. Before the App Store
 
@@ -100,15 +102,35 @@ So each setting has one place:
 
 ## Documents in the app
 
-PDF, web pages, text, Word, Excel and PowerPoint open in the app on a Mac and an iPhone, unless that is
-turned off in Settings → Chats. Saving is always in the menu of the message and on the page itself.
+PDF, web pages, text, Word, Excel and PowerPoint open in the app, unless that is turned off in
+Settings → Chats. Saving is always in the menu of the message and on the page itself.
 
 - A file is from somebody else. It must not run anything, and nobody may learn that it was opened, or
   from where. So a page is shown without scripts and fetches nothing (`crates/app/src/reader.rs`).
 - The Finder's own viewer fetches what a web page asks for. On a Mac it only gets Word and the like, and
   only files that begin as such files do.
 - Word and the like are read from a copy that is deleted when the page is closed.
-- Windows, Linux and Android have no viewer yet. There a press saves the file, as before.
+- Windows, Linux and Android have no view of their own that could be trusted with a file from somebody
+  else. There `crates/read` takes it apart, in Rust, and the window draws what it says. Such a page looks
+  less like the original: charts, formats of numbers in Excel and pictures in old PowerPoint files are
+  left out.
+
+## What each system does its own way
+
+The windows and what they can do are the same everywhere. What the system has to help with is not:
+
+| | Mac | iPhone | Windows | Linux | Android |
+|---|---|---|---|---|---|
+| Lock for the app | Touch ID or password | Face ID, Touch ID or code | Windows Hello, once it is set up | The password one logs in with | Finger, face or code |
+| Messages and calls while the window is closed | The app goes on | Apple wakes it | The app goes on | The app goes on | The app goes on, with a notice that it does |
+| New versions | Sparkle | TestFlight | The app itself | The app itself | The app itself; Android asks once |
+
+- **Android gets nothing through Google.** It would learn who gets messages and when, and phones without
+  Google would get none. Instead a small part of the app stays connected (`Waiting.kt`,
+  `crates/app/src/waiting.rs`), for which Android wants a notice to be there all the time.
+- **New versions outside of the Mac** are described by `latest.txt` on the site, signed with the key that
+  Sparkle uses (`crates/app/src/newer.rs`). Whoever has the site can keep them from people, and nothing
+  worse. Android also wants them signed with the same key as the first one.
 
 ## Where this is from
 

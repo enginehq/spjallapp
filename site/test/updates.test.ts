@@ -45,3 +45,18 @@ it("shows nothing else and takes nothing in", async () => {
   }
   expect((await get("/mac/appcast.xml", { method: "PUT", body: "x" })).status).toBe(405)
 })
+
+it("has the other systems beside the Mac", async () => {
+  const program = "Spjallapp-1.0.0-2-linux-x86_64"
+  await env.UPDATES.put("linux-x86_64/latest.txt", "signature\nspjallapp linux-x86_64\n")
+  await env.UPDATES.put(`linux-x86_64/releases/${program}`, "program")
+  await env.UPDATES.put("linux-x86_64/latest.json", JSON.stringify({ archive: `${program}.tar.gz` }))
+  const said = await get("/linux-x86_64/latest.txt")
+  expect([said.status, said.headers.get("cache-control"), await said.text()]).toEqual([200, "public, max-age=60", "signature\nspjallapp linux-x86_64\n"])
+  expect((await get("/linux-x86_64/download")).headers.get("location")).toBe(`/linux-x86_64/releases/${program}.tar.gz`)
+  const file = await get(`/linux-x86_64/releases/${program}`)
+  expect([file.headers.get("content-type"), await file.text()]).toEqual(["application/octet-stream", "program"])
+  for (const path of ["/windows/latest.txt", "/windows/download", "/windows/appcast.xml", "/linux/latest.txt", "/linux-x86_64/latest.json", "/linux-x86_64/constructor", `/linux-x86_64/releases/${program}/x`, "/", "//latest.txt"]) {
+    expect([path, (await get(path)).status]).toEqual([path, 404])
+  }
+})

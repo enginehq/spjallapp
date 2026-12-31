@@ -8,10 +8,12 @@ license.workspace = true
 
 [features]
 # Pictures of a window without a window (`look --snap`).
-tooling = ["rune/tooling"]
+tooling = ["rune/tooling", "spjallapp-read/reading"]
 
 [dependencies]
 spjallapp-model = { path = "../model" }
+# What documents are made of. The app is what reads them.
+spjallapp-read = { path = "../read" }
 rune.workspace = true
 # The same rev as `rune` in the workspace: two revs would be two copies of it.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0c0db417a7116d16287d5206efd3328509090cb4", default-features = false, features = ["markdown", "menu"] }

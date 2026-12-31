@@ -32,6 +32,8 @@ pub struct Photos {
     pub here: bool,
     /// Opens the camera. Nothing where we cannot.
     pub camera: Option<Box<dyn Fn()>>,
+    /// Opens it for a video, where it does not do both.
+    pub films: Option<Box<dyn Fn()>>,
     taken_for: Option<ChatId>,
     /// What goes to where somebody wants it as soon as it has come, and what it is called.
     saving: Option<(MediaId, String)>,
@@ -44,6 +46,7 @@ impl Default for Photos {
         Self {
             here: false,
             camera: None,
+            films: None,
             taken_for: None,
             saving: None,
             waker: None,
@@ -116,6 +119,12 @@ impl Window {
     /// [`Window::took`].
     pub fn with_photos(mut self, camera: Option<Box<dyn Fn()>>) -> Self {
         (self.photos.here, self.photos.camera) = (true, camera);
+        self
+    }
+
+    /// For a phone whose camera is opened either for a photo or for a video.
+    pub fn with_films(mut self, camera: Box<dyn Fn()>) -> Self {
+        self.photos.films = Some(camera);
         self
     }
 
@@ -198,13 +207,14 @@ impl Window {
         true
     }
 
-    pub(crate) fn open_camera(&mut self) {
+    pub(crate) fn open_camera(&mut self, films: bool) {
         // It would only show black. That page leads to the system's settings.
         if self.needs.contains(&(Need::Camera, May::No)) {
             return self.show(Sheet::Welcome);
         }
         self.photos.taken_for = self.picked.clone();
-        if let Some(camera) = &self.photos.camera {
+        let camera = if films { &self.photos.films } else { &self.photos.camera };
+        if let Some(camera) = camera {
             camera();
         }
     }

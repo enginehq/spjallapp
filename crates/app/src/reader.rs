@@ -22,9 +22,10 @@ use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{NSData, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString, NSURL};
 use rune::NativeView;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use spjallapp_ui::Reader;
+use spjallapp_read::{Kind, kind};
+use spjallapp_ui::{Opens, Reader};
 
-use crate::documents::{Kind, kind, page_of};
+use crate::documents::{page_of, says};
 
 #[link(name = "WebKit", kind = "framework")]
 unsafe extern "C" {}
@@ -127,16 +128,16 @@ impl Reader for System {
         kind(name).is_some()
     }
 
-    fn open(&mut self, name: &str, bytes: &Arc<[u8]>, place: &NativeView) -> bool {
+    fn open(&mut self, name: &str, bytes: &Arc<[u8]>, place: &NativeView) -> Opens {
         self.close();
-        let Some(kind) = kind(name).filter(|kind| kind.is(bytes)) else { return false };
+        let Some(kind) = kind(name).filter(|kind| kind.is(bytes)) else { return Opens::Cannot };
         #[cfg(target_os = "macos")]
         {
             self.keys = escape(self.shown.clone(), self.tell.clone());
         }
         let copy = if matches!(kind, Kind::Office(_)) {
             let copy = copy(name, bytes).inspect_err(|error| log::error!("{error:#}"));
-            let Ok(copy) = copy else { return false };
+            let Ok(copy) = copy else { return Opens::Cannot };
             Some(copy)
         } else {
             None
@@ -145,11 +146,11 @@ impl Reader for System {
         if let Some(copy) = copy {
             let Some(view) = finder(&copy) else {
                 forget(&copy);
-                return false;
+                return Opens::Cannot;
             };
             put(&view, place);
             self.shown.replace(Some(Shown { view, guard: None, copy: Some(copy) }));
-            return true;
+            return Opens::Shows;
         }
         let (bytes, place) = (bytes.clone(), place.clone());
         let (tell, shown) = (self.tell.clone(), self.shown.clone());
@@ -170,7 +171,7 @@ impl Reader for System {
             put(&new.view, &place);
             shown.replace(Some(new));
         });
-        true
+        Opens::Shows
     }
 
     fn close(&mut self) {
@@ -256,16 +257,17 @@ fn with_rules(then: impl FnOnce(Option<&AnyObject>) + 'static) {
 fn page(kind: Kind, bytes: &[u8], copy: Option<PathBuf>, rules: &AnyObject, tell: Tell) -> Shown {
     let bytes = match kind {
         Kind::Text { even } => page_of(bytes, even).into_bytes(),
+        Kind::Rows(_) => page_of(bytes, true).into_bytes(),
         _ => bytes.to_vec(),
     };
     let mut says = vec![
-        ("Content-Type", kind.says(&bytes)),
-        ("X-DNS-Prefetch-Control", "off".into()),
-        ("Referrer-Policy", "no-referrer".into()),
+        ("Content-Type", says(kind, &bytes)),
+        ("X-DNS-Prefetch-Control", "off"),
+        ("Referrer-Policy", "no-referrer"),
     ];
     // What the system makes of the others has parts of its own.
-    if matches!(kind, Kind::Page | Kind::Text { .. }) {
-        says.push(("Content-Security-Policy", ONLY_ITSELF.into()));
+    if matches!(kind, Kind::Page | Kind::Text { .. } | Kind::Rows(_)) {
+        says.push(("Content-Security-Policy", ONLY_ITSELF));
     }
     let names: Vec<_> = says.iter().map(|(name, _)| NSString::from_str(name)).collect();
     let names: Vec<_> = names.iter().map(|name| &**name).collect();

@@ -54,6 +54,8 @@ rm -rf "$work"
 mkdir -p "$work/gen" "$work/r" "$work/dex" "$work/lib/arm64-v8a"
 "$tools/aapt2" compile --dir crates/android/res -o "$work/res.zip"
 "$tools/aapt2" link -I "$android" --manifest crates/android/AndroidManifest.xml \
+  --version-code "${SPJALLAPP_BUILD:-$(cat release/build-number)}" --replace-version \
+  --version-name "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
   --java "$work/gen" --auto-add-overlay $debuggable -o "$work/app.apk" "$work/res.zip"
 javac -nowarn -source 11 -target 11 -cp "$android" -d "$work/r" $(find "$work/gen" -name '*.java') \
   > "$work/javac.txt" 2>&1 || { cat "$work/javac.txt" >&2; exit 1; }

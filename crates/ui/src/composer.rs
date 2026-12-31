@@ -121,8 +121,12 @@ pub fn menu(s: &Window, look: &Look, over: &mut Vec<El>) {
         .on_close(|s: &mut Window| s.attaching = false)
         .item(item(w.photo_library, &icons::PICTURE, "attach-photos", |s, tx| s.choose_photos(tx)));
     if camera {
-        menu =
-            menu.item(item(w.take_photo, &icons::PHOTO, "attach-camera", |s, _| s.open_camera()));
+        menu = menu
+            .item(item(w.take_photo, &icons::PHOTO, "attach-camera", |s, _| s.open_camera(false)));
+        if s.photos.films.is_some() {
+            let film = item(w.take_film, &icons::CAMERA, "attach-film", |s, _| s.open_camera(true));
+            menu = menu.item(film);
+        }
     }
     menu.item(item(w.from_files, &icons::FILE, "attach-files", |s, tx| s.choose_files(tx)))
         .build_overlay(&look.k, over);

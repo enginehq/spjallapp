@@ -70,6 +70,11 @@ impl Pictures {
         }
     }
 
+    /// One that is in a document, which keeps it itself.
+    pub fn of_document(&self, bytes: &Arc<[u8]>, side: f32) -> Option<Image> {
+        self.cache.as_ref().map(|cache| cache.load_scaled(bytes.clone(), side, 2.0))
+    }
+
     /// Lets go of every picture but these.
     pub fn keep(&mut self, keep: &HashSet<MediaId>) {
         self.small.retain(|id, _| keep.contains(id));

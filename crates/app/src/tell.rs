@@ -16,7 +16,7 @@ pub struct Tell(pub Arc<str>);
 
 /// Before any window opens. `open` is called, from any thread, when somebody presses a notice.
 pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Tell {
-    let tell = Tell(format!("{account} ").into());
+    let tell = Tell::of(account);
     if let Err(error) = rune_notify::register(&Identity::new(crate::ID, "Spjallapp")) {
         log::warn!("no notices: {error}");
     }
@@ -44,9 +44,14 @@ pub fn start(account: &str, open: impl Fn(ChatId) + Send + Sync + 'static) -> Te
 }
 
 impl Tell {
-    pub fn tell(&self, told: Told, heard: bool, handle: &AppHandle<Window>) {
+    pub fn of(account: &str) -> Self {
+        Self(format!("{account} ").into())
+    }
+
+    /// `window` is there while there is an icon to put a number on.
+    pub fn tell(&self, told: Told, heard: bool, window: Option<&AppHandle<Window>>) {
         let name = |about: &About| format!("{}{}", self.0, about.name());
-        tell(told, heard, handle, name, |name| self.group(name));
+        tell(told, heard, window, name, |name| self.group(name));
     }
 
     /// What belongs together. Linux would show only the newest of each group.
@@ -58,12 +63,12 @@ impl Tell {
 fn tell(
     told: Told,
     heard: bool,
-    handle: &AppHandle<Window>,
+    window: Option<&AppHandle<Window>>,
     name: impl Fn(&About) -> String,
     group: impl Fn(&str) -> String,
 ) {
-    if let Some(waiting) = told.waiting {
-        handle.update(move |_, _| {
+    if let Some((waiting, window)) = told.waiting.zip(window) {
+        window.update(move |_, _| {
             #[cfg(target_os = "ios")]
             rune_notify::set_badge(waiting);
             // Not every system has a place for it.

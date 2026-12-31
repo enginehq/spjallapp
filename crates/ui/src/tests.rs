@@ -2303,6 +2303,99 @@ fn a_locked_app_shows_and_says_nothing() {
 }
 
 #[test]
+fn a_computer_that_asks_nobody_opens_with_its_password() {
+    let typed = Rc::new(RefCell::new(vec![]));
+    let kept = Rc::new(RefCell::new(None));
+    let mut app = App::wide();
+    let (to, keeps) = (typed.clone(), kept.clone());
+    let after = Some(std::time::Duration::from_secs(60));
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock_by_password(
+            None,
+            move |after| {
+                *keeps.borrow_mut() = after;
+                true
+            },
+            move |password| to.borrow_mut().push(password),
+        );
+        s.set_view(scenes::view());
+        s.show(Sheet::Settings);
+        s.lock_after(after);
+    });
+    app.wait(0.4);
+    // Nobody turns it on who cannot open it again.
+    app.press("lock-password");
+    app.key(Key::Text("wrong".into()));
+    app.press("yes");
+    app.rt.update(|s, _| s.knows_me(false));
+    app.wait(0.4);
+    assert!(app.rt.find("lock-wrong").is_some() && kept.borrow().is_none());
+    app.key(Key::Text(" right ".into()));
+    app.press("yes");
+    app.rt.update(|s, _| s.knows_me(true));
+    app.wait(0.4);
+    assert_eq!(*typed.borrow(), ["wrong", " right "]);
+    assert_eq!(*kept.borrow(), after);
+    assert!(app.rt.state.sheet == Some(Sheet::Settings));
+
+    app.rt.update(|s, _| {
+        s.lock_after(Some(std::time::Duration::ZERO));
+        s.became_active(false);
+        s.became_active(true);
+    });
+    app.wait(0.4);
+    assert!(app.rt.find("list").is_none());
+    // It waits for what is typed, also without a press in the field.
+    app.key(Key::Text("right".into()));
+    app.press("unlock");
+    assert_eq!(typed.borrow().last().unwrap(), "right");
+    app.rt.update(|s, _| s.knows_me(true));
+    app.wait(0.4);
+    assert!(app.rt.find("list").is_some());
+}
+
+#[test]
+fn a_new_version_comes_up_by_itself_but_over_nothing() {
+    use crate::Newer;
+    let there = || Newer::There { name: "2.0.0 (20)".into(), notes: "Better.".into() };
+    let put = Rc::new(RefCell::new(0));
+    let to = put.clone();
+    let mut app = App::wide();
+    app.rt.update(|s, _| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_newer(move || *to.borrow_mut() += 1);
+        s.show(Sheet::Settings);
+        s.newer_is(there());
+        assert!(s.sheet == Some(Sheet::Settings));
+        s.hide();
+        s.newer_is(there());
+        assert!(s.sheet == Some(Sheet::Newer));
+    });
+    app.wait(0.4);
+    app.press("yes");
+    assert_eq!(*put.borrow(), 1);
+    app.rt.update(|s, _| s.newer_is(Newer::Coming(40)));
+    app.wait(0.2);
+    assert!(says(&mut app).iter().any(|words| words.contains("40 %")));
+    app.rt.update(|s, _| assert!(s.newer_is_there() && s.sheet.is_none()));
+    // Who went on with something else is not cut short.
+    app.rt.update(|s, _| assert!(!s.newer_is_there()));
+    // Nor does it come up behind the lock, but when that is open.
+    app.rt.update(|s, _| {
+        let lock = Some(std::time::Duration::ZERO);
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock(lock, |_| true, || ());
+        assert!(s.is_locked());
+        s.newer_is(there());
+        assert!(s.sheet.is_none());
+        s.unlock();
+        s.knows_me(false);
+        assert!(s.sheet.is_none());
+        s.unlock();
+        s.knows_me(true);
+        assert!(s.sheet == Some(Sheet::Newer));
+    });
+}
+
+#[test]
 fn a_phone_is_asked_where_the_photo_is() {
     let mut app = phone((402.0, 874.0), [62.0, 0.0, 34.0, 0.0]);
     let opened = Rc::new(RefCell::new(0));
@@ -2694,14 +2787,16 @@ fn a_finger_moves_about_in_a_large_picture() {
 /// Reads what ends with "pdf", and says what is done with it.
 struct Reads(Rc<RefCell<Vec<String>>>);
 
+use crate::Opens;
+
 impl crate::Reader for Reads {
     fn reads(&self, name: &str) -> bool {
         name.ends_with("pdf")
     }
 
-    fn open(&mut self, name: &str, bytes: &Arc<[u8]>, _: &rune::NativeView) -> bool {
+    fn open(&mut self, name: &str, bytes: &Arc<[u8]>, _: &rune::NativeView) -> Opens {
         self.0.borrow_mut().push(format!("{name} {}", bytes.len()));
-        bytes.starts_with(b"%PDF")
+        if bytes.starts_with(b"%PDF") { Opens::Shows } else { Opens::Cannot }
     }
 
     fn close(&mut self) {
@@ -2765,6 +2860,132 @@ fn a_document_is_read_in_the_app() {
     app.press("read paper");
     assert!(app.rt.native_views().is_empty());
     assert!(app.rt.find("save-document").is_some());
+}
+
+/// Takes documents apart, which takes a while.
+struct Apart;
+
+impl crate::Reader for Apart {
+    fn reads(&self, _: &str) -> bool {
+        true
+    }
+
+    fn open(&mut self, _: &str, _: &Arc<[u8]>, _: &rune::NativeView) -> Opens {
+        Opens::Later
+    }
+
+    fn close(&mut self) {}
+}
+
+/// This document is on the screen, drawn by ourselves.
+fn reading(mut app: App, name: &str, document: spjallapp_read::Document) -> App {
+    app.rt.update(|s, _| {
+        let window = std::mem::replace(s, Window::new(|_| ()));
+        *s = window.with_reader(Apart, true, |_| ());
+    });
+    let (media, name) = ("paper".into(), name.into());
+    app.change(|view| {
+        Arc::make_mut(&mut view.media).insert("paper".into(), Media::Ready(b"any"[..].into()));
+    });
+    let file = File { media, name, caption: None, bytes: None, size: None, millis: None };
+    app.rt.update(|s, _| s.read(&file));
+    app.wait(0.4);
+    assert!(app.rt.find("document-sheet-dialog").is_some());
+    app.rt.update(|s, _| s.document_came(Some(document)));
+    app.wait(0.4);
+    app
+}
+
+fn says(app: &mut App) -> Vec<String> {
+    app.rt.elements().iter().filter_map(|one| one.text.clone()).collect()
+}
+
+#[test]
+fn a_document_is_drawn_by_ourselves() {
+    use spjallapp_read::{Block, Cell, Document, Style, Words};
+    let mut words = Words::from("Look ");
+    words.push("there", &Style { link: Some("https://example.org/".into()), ..Style::default() });
+    let cell =
+        |words: &str| Cell { blocks: vec![Block::words(words.into())], across: 1, head: false };
+    let table = (0..500).map(|n| vec![cell(&format!("row {n}")), cell("x")]).collect();
+    let blocks = vec![
+        Block::Heading(1, "Offer".into(), spjallapp_read::Side::Start),
+        Block::words(words),
+        Block::Table(table),
+        Block::words("the end".into()),
+    ];
+    for app in [App::wide(), App::new(scenes::view(), (402.0, 874.0))] {
+        let mut app = reading(app, "a.docx", Document::Text(blocks.clone()));
+        let all = says(&mut app);
+        let has = |words: &str| all.iter().any(|one| one == words);
+        assert!(has("Offer") && has("Look there") && has("row 0"), "{all:?}");
+        // What is far down is not drawn yet.
+        assert!(!has("row 300") && !has("the end"));
+        app.key(Key::Escape);
+        app.wait(0.4);
+        assert!(app.rt.find("document-sheet-dialog").is_none());
+        // One that comes when nobody waits for it any more is not shown.
+        app.rt.update(|s, _| s.document_came(Some(Document::Text(vec![]))));
+        app.wait(0.2);
+        assert!(app.rt.state.documents.open().is_none());
+    }
+}
+
+#[test]
+fn a_sheet_has_only_the_columns_on_the_screen() {
+    use spjallapp_read::{Document, Field, Sheet};
+    let row = |n: usize| {
+        let field = |at: usize| Field { words: format!("{n}:{at}"), number: true };
+        (0..300).map(field).collect::<Vec<_>>()
+    };
+    let sheet = |name: &str| Sheet { name: name.into(), rows: (0..1000).map(row).collect() };
+    let sheets = vec![sheet("First"), Sheet { name: "Other".into(), rows: vec![] }];
+    let mut app = reading(App::wide(), "a.xlsx", Document::Sheets(sheets));
+    let all = says(&mut app);
+    let has = |words: &str| all.iter().any(|one| one == words);
+    assert!(has("A") && has("0:0") && has("12:5"));
+    assert!(!has("0:200") && !has("900:0"));
+    app.rt.update(|_, tx| tx.scroll_to_instant("sheet 0", 14_000.0, 9000.0));
+    app.wait(0.5);
+    let all = says(&mut app);
+    let has = |words: &str| all.iter().any(|one| one == words);
+    assert!(has("309:190") && !has("0:0") && !has("309:100"));
+    // Its letters stay above it, and its numbers beside it.
+    assert!(has("GI") && has("310"));
+}
+
+#[test]
+fn pages_are_asked_for_as_they_are_looked_at() {
+    use spjallapp_read::{Document, Drawn, Leads, Pages, Wanted};
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let to = asked.clone();
+    let ask = move |wanted: Wanted| {
+        to.lock().unwrap().push((wanted.pages.clone(), wanted.wide));
+        for page in wanted.pages {
+            let dots = vec![0; wanted.wide as usize * 4];
+            (wanted.done)(page, Some(Drawn { wide: wanted.wide, high: 1, dots }));
+        }
+    };
+    let mut leads = vec![Vec::new(); 50];
+    leads[0].push(Leads { place: [0.1, 0.1, 0.2, 0.1], to: "https://example.org/".into() });
+    let pages = Pages { sizes: vec![[600.0, 800.0]; 50], leads, ask: Box::new(ask) };
+    let mut app = reading(App::wide(), "a.pdf", Document::Pages(pages));
+    let before = asked.lock().unwrap().clone();
+    let [(first, wide)] = before.as_slice() else { panic!("{before:?}") };
+    assert_eq!((first[0], first.len() < 4, *wide > 500), (0, true, true), "{first:?}");
+    // Far down, only what is there. The first ones are let go of.
+    app.rt.update(|_, tx| tx.scroll_to_instant("document-pages", 0.0, 20_000.0));
+    app.wait(0.5);
+    let (then, _) = asked.lock().unwrap().last().unwrap().clone();
+    assert!(then.iter().all(|page| *page > 10) && then.len() < 5, "{then:?}");
+    let kept = |app: &App| app.rt.state.documents.open().unwrap().kept();
+    assert!(kept(&app).iter().all(|page| *page > 10), "{:?}", kept(&app));
+    // Larger ones are drawn anew, and the same page stays on the screen.
+    app.press("Zoom in");
+    let (now, larger) = asked.lock().unwrap().last().unwrap().clone();
+    assert_eq!(larger, (*wide as f32 * 1.25).round() as u32);
+    assert!(now.iter().any(|page| then.contains(page)), "{now:?} {then:?}");
+    assert_eq!(kept(&app).len(), now.len());
 }
 
 #[test]

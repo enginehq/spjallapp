@@ -1,6 +1,8 @@
-# Releasing the Mac app
+# Releasing the app
 
-People download it from https://spjall.app, and it brings its own new versions with
+The Mac first, the others after it.
+
+People download the Mac app from https://spjall.app, and it brings its own new versions with
 [Sparkle](https://sparkle-project.org). It is signed with Engine ehf.'s Developer ID (team MY7DY8QYX5)
 and notarized by Apple. `scripts/app-mac.sh` still makes a copy for this Mac only, which has no
 Sparkle in it and does not update itself.
@@ -32,17 +34,43 @@ out, or was not made of what `main` holds.
 Never change the address of the feed or the key in `release/update-key.pub`: the apps that people have
 trust only those.
 
+## Windows, Android and Linux
+
+They look for new versions themselves, once a day or when somebody asks in Settings → About, and trust
+the same key as the Mac app (`crates/app/src/newer.rs`). They have the same number as the Mac's, from
+`release/build-number`. Everything is built on this Mac; what each needs is at the top of its own script,
+`scripts/app-*.sh`.
+
+    scripts/distribute-others.sh windows android linux-x86_64 linux-aarch64
+    scripts/publish-others.sh windows "What changed" --dry-run
+    scripts/publish-others.sh windows "What changed"
+
+and the same for each of the others. An app that somebody builds with `scripts/app-*.sh` has no number
+and looks for nothing.
+
+- **Android** takes a new version only when the same key has signed it as the one that is there.
+  `SPJALLAPP_KEYSTORE` names the file with that key and `SPJALLAPP_KEYSTORE_PASS` its password. **Without
+  them nobody who has the app can ever get an update: keep a copy in a safe place.** Never publish one
+  that was signed with the key for trying.
+- **Windows** warns of a program that no certificate has signed, until enough people have it. We have
+  none yet.
+- **Linux** gets a `.tar.gz` for `~/.local`, and new versions replace the program in it.
+
+The site has links to all of them. Before one is published for the first time its link leads nowhere, so
+publish first and put the site up afterwards.
+
 ## The source goes along
 
 `matrix-rust-rtc`, which finds out who is in a call, is under the AGPL. Whoever gets the app has a
 right to the source of all of it: the site links to the repository, and https://spjall.app/mac/source
-leads to exactly what the newest release was made of. `scripts/licences.py` writes the licences of everything else into the app, and stops when a new
-dependency has one that nobody has looked at.
+leads to exactly what the newest release was made of, as `/windows/source` and so on do.
+`scripts/licences.py` writes down the licences of everything else, and stops when a new dependency has
+one that nobody has looked at.
 
 ## The site
 
 `site` is spjall.app: pages in `public`, and `src/worker.ts`, which hands
-out the app and its feed from the bucket `spjallapp-updates`. (`web` is something else: the page that
+out the apps and what they read about new versions from the bucket `spjallapp-updates`. (`web` is something else: the page that
 opens links to calls.)
 
     cd site

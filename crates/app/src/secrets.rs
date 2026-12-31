@@ -16,6 +16,10 @@ pub struct OnPhone {
 
 impl Secrets for OnPhone {
     fn read(&self) -> Result<Option<Vec<u8>>> {
+        #[cfg(target_os = "android")]
+        if let Some(found) = crate::android::secret(&self.name) {
+            return found.context("the phone's store for secrets could not be read");
+        }
         let found = Credentials::system().read_account(crate::ID, &self.name);
         let found = found.context("the phone's store for secrets could not be read")?;
         let Some(found) = found else { return Ok(None) };

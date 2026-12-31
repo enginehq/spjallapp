@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""Writes the licences of everything in the Mac app that others made, which has to go with it.
+"""Writes the licences of everything in the app that others made, which has to go with it.
 
-    python3 scripts/licences.py out/licences.txt SPARKLE_LICENSE
+    python3 scripts/licences.py out/licences.txt SYSTEM [SPARKLE_LICENSE]
+
+SYSTEM is one of those below. The app has to be built for it first, into $CARGO_TARGET_DIR if that is
+set.
 
 Every package that ends up in the app is named with its licence and what its files say, every text
 only once. Fails when a package names no licence, or one that nobody has looked at yet.
 """
 
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 
-TARGET = "aarch64-apple-darwin"
+# What it is built for, the package that it is, and what its WebRTC is called.
+SYSTEMS = {
+    "mac": ("aarch64-apple-darwin", "spjallapp", "mac-arm64"),
+    "windows": ("x86_64-pc-windows-msvc", "spjallapp", "win-x64"),
+    "android": ("aarch64-linux-android", "spjallapp-android", "android-arm64"),
+    "linux-x86_64": ("x86_64-unknown-linux-gnu", "spjallapp", "linux-x64"),
+    "linux-aarch64": ("aarch64-unknown-linux-gnu", "spjallapp", "linux-arm64"),
+}
 # What their licences ask for is met by this list and, for MPL and AGPL, by the source next to the
 # download.
 KNOWN = {
     "0BSD", "AGPL-3.0-only", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0",
-    "BlueOak-1.0.0", "CC0-1.0", "ISC", "MIT", "MIT-0", "MPL-2.0", "MPL-2.0+", "OFL-1.1",
-    "Unicode-3.0", "Unlicense", "Zlib", "zlib-acknowledgement", "LLVM-exception",
+    "BlueOak-1.0.0", "CC0-1.0", "CDLA-Permissive-2.0", "ISC", "MIT",
+    "MIT-0", "MPL-2.0", "MPL-2.0+", "OFL-1.1", "Unicode-3.0", "Unlicense", "Zlib", "zlib-acknowledgement", "LLVM-exception",
     "LicenseRef-Element-Commercial",
 }
 FILES = re.compile(r"(licen[cs]e|copying|notice|unlicense|copyright|third.party)", re.I)
@@ -31,11 +42,11 @@ def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
-def used():
+def used(target, app):
     """The ids of the packages that are linked into the app, not those that only build it."""
-    meta = json.loads(run("cargo", "metadata", "--format-version=1", "--filter-platform", TARGET))
+    meta = json.loads(run("cargo", "metadata", "--format-version=1", "--filter-platform", target))
     # The tree is the only one to say which features, and so which packages, are really used.
-    tree = run("cargo", "tree", "-p", "spjallapp", "--target", TARGET, "-e", "normal",
+    tree = run("cargo", "tree", "-p", app, "--target", target, "-e", "normal",
                "--prefix", "none", "-f", "{p}")
     names = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
     return [p for p in meta["packages"] if (p["name"], "v" + p["version"]) in names]
@@ -98,9 +109,10 @@ def standard(package, files):
 
 
 def main():
-    out, sparkle = map(pathlib.Path, sys.argv[1:3])
+    out, system = pathlib.Path(sys.argv[1]), sys.argv[2]
+    target, app, webrtc_name = SYSTEMS[system]
     packages, seen, unknown = [], {}, []
-    for package in sorted(used(), key=lambda p: (p["name"].lower(), p["version"])):
+    for package in sorted(used(target, app), key=lambda p: (p["name"].lower(), p["version"])):
         # Our own.
         if package["name"].startswith("spjallapp"):
             continue
@@ -112,14 +124,21 @@ def main():
     if unknown:
         sys.exit("Look at these licences, then add them to KNOWN:\n  " + "\n  ".join(unknown))
 
-    webrtc = sorted(pathlib.Path("target/release/build").rglob("livekit_webrtc/**/mac-arm64-release/LICENSE.md"),
-                    key=lambda f: f.stat().st_mtime)
+    built = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    webrtc = [f for folder in (built / "release/build", built / target / "release/build")
+              for f in folder.rglob(f"livekit_webrtc/**/{webrtc_name}-release/LICENSE.md")]
+    webrtc.sort(key=lambda f: f.stat().st_mtime)
     if not webrtc:
         sys.exit("Build the app first: WebRTC's licences come with its library.")
     packages.append(("WebRTC and what is in it", "BSD-3-Clause and others",
                      "https://webrtc.googlesource.com/src", [webrtc[-1]], None))
-    packages.append(("Sparkle and what is in it", "MIT and others",
-                     "https://github.com/sparkle-project/Sparkle", [sparkle], None))
+    if system == "mac":
+        packages.append(("Sparkle and what is in it", "MIT and others",
+                         "https://github.com/sparkle-project/Sparkle", [pathlib.Path(sys.argv[3])], None))
+    if system == "android":
+        kotlin = {"name": "Kotlin", "license": "Apache-2.0", "authors": []}
+        packages.append(("Kotlin's standard library", "Apache-2.0",
+                         "https://github.com/JetBrains/kotlin", [], kotlin))
     every = [file for *_, files, _ in packages for file in files]
 
     head, body = [], []

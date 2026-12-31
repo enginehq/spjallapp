@@ -2,10 +2,10 @@
 #![cfg(target_os = "android")]
 
 use anyhow::{Context, Result};
-use jni::objects::{JObject, JString};
-use jni::{Env, JavaVM};
-use jni::{jni_sig, jni_str};
+use jni::objects::{JClass, JObject, JString};
+use jni::{Env, EnvUnowned, JavaVM, Outcome, jni_sig, jni_str};
 use rune::android::{application_context, java_vm};
+use spjallapp::{android, waiting};
 
 rune::android_main!(start);
 
@@ -15,7 +15,7 @@ fn start() {
     let args = std::env::var("SPJALLAPP_ARGS").unwrap_or_default();
     rune::tooling::set_extra_args(args.lines().map(String::from).collect());
     // Nothing may be asked of a server before this works: that would end the app without a word.
-    if let Err(error) = trust() {
+    if let Err(error) = begin().and_then(|()| trust()) {
         return spjallapp::sorry(&error.context("Android does not say which servers to trust"));
     }
     // Each on its own: a phone that cannot make calls can still write.
@@ -25,6 +25,10 @@ fn start() {
         }
     }
     spjallapp::main();
+}
+
+fn begin() -> Result<()> {
+    with(|env, context| android::begin(env, &context))
 }
 
 /// Asks Java something. What it throws is taken away again: the next question would end the app.
@@ -45,7 +49,7 @@ fn with(ask: impl FnOnce(&mut Env, JObject) -> jni::errors::Result<()>) -> Resul
 }
 
 fn trust() -> Result<()> {
-    with(rustls_platform_verifier::android::init_with_env)
+    with(|env, context| rustls_platform_verifier::android::init_with_env(env, context))
 }
 
 fn calls() -> Result<()> {
@@ -59,16 +63,57 @@ fn icon() -> Result<()> {
 }
 
 /// The app goes away for good: `MainActivity.bye` in Kotlin.
-///
-/// # Safety
-///
-/// Only for Java to call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_app_spjall_MainActivity_bye(
-    _: *mut std::ffi::c_void,
-    _: *mut std::ffi::c_void,
-) {
+pub extern "system" fn Java_app_spjall_MainActivity_bye(_: EnvUnowned, _: JObject) {
     spjallapp::bye();
+}
+
+/// The chats go on without a window: `Waiting.start` in Kotlin. Says whether they do.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_spjall_Waiting_start<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JClass<'a>,
+    context: JObject<'a>,
+    files: JString<'a>,
+) -> bool {
+    let begun = env.with_env(|env| -> Result<(), anyhow::Error> {
+        android::begin(env, &context)?;
+        rustls_platform_verifier::android::init_with_env(env, context)?;
+        waiting::start(files.to_string().as_ref())
+    });
+    match begun.into_outcome() {
+        Outcome::Ok(()) => true,
+        Outcome::Err(error) => {
+            eprintln!("nothing comes while the app is closed: {error:#}");
+            false
+        }
+        Outcome::Panic(_) => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_spjall_Waiting_stop(_: EnvUnowned, _: JClass) {
+    waiting::stop();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_spjall_Waiting_hurry(_: EnvUnowned, _: JClass) {
+    android::hurry();
+}
+
+/// Something was pressed where the phone shows a call: `Ringing.answer` in Kotlin.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_spjall_Ringing_answer<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JClass<'a>,
+    chat: JString<'a>,
+    event: JString<'a>,
+    yes: bool,
+) {
+    let _ = env.with_env(|_| -> Result<(), anyhow::Error> {
+        android::pressed(&chat.to_string(), &event.to_string(), yes);
+        Ok(())
+    });
 }
 
 /// Notices have the bubble alone beside them: Android makes everything of an icon that is not

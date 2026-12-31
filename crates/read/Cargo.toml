@@ -1,0 +1,33 @@
+[package]
+name = "spjallapp-read"
+description = "Documents that somebody sent, taken apart so that the windows can draw them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# Taking documents apart. Without it there is only what they are made of, for windows that may be
+# given one but never read one themselves.
+reading = [
+    "dep:calamine", "dep:cfb", "dep:encoding_rs", "dep:hayro", "dep:html5ever", "dep:log",
+    "dep:markup5ever_rcdom", "dep:roxmltree", "dep:zip",
+]
+
+[dependencies]
+# Excel's files, new and old.
+calamine = { version = "0.41", optional = true }
+# The folder inside Word's and PowerPoint's old files.
+cfb = { version = "0.17", optional = true }
+encoding_rs = { version = "0.8", optional = true }
+# Pages of a PDF as pictures.
+hayro = { version = "0.10", optional = true }
+html5ever = { version = "0.39", optional = true }
+log = { workspace = true, optional = true }
+markup5ever_rcdom = { version = "0.39", optional = true }
+roxmltree = { version = "0.21", optional = true }
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+
+[[example]]
+name = "show"
+required-features = ["reading"]

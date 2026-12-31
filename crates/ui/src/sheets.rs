@@ -14,7 +14,9 @@ use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{album, find, icons, marks, past, player, reader, report, settings, swipe, welcome};
+use crate::{
+    album, find, icons, marks, newer, past, player, reader, report, settings, swipe, welcome,
+};
 
 pub fn view(
     s: &Window,
@@ -89,6 +91,7 @@ pub fn view(
                 settings::view(s, look, me, wide, over);
             }
         }
+        Some(Sheet::Newer) => newer::view(s, look, wide, over),
         Some(Sheet::Welcome) => welcome::view(s, look, wide, over),
         Some(Sheet::Confirm) => confirm_device(s, look, wide, over),
         Some(Sheet::Changed(person)) => {
@@ -111,6 +114,7 @@ pub fn view(
             with_password(s, look, words, wide, over, |password| Ask::StartOver { password });
         }
         Some(Sheet::ChangePassword) => change_password(s, look, wide, over),
+        Some(Sheet::LockByPassword(after)) => lock_by_password(s, look, *after, wide, over),
         Some(Sheet::SignOut) => sign_out(s, look, wide, over),
         Some(Sheet::CallLink) => call_link(s, look, wide, over),
         Some(Sheet::CallDevices) => call_devices(s, look, wide, over),
@@ -153,7 +157,7 @@ pub fn view(
     }
 }
 
-fn dialog<'a>(key: &str, title: &str, wide: f32, look: &'a Look) -> Panel<'a> {
+pub(crate) fn dialog<'a>(key: &str, title: &str, wide: f32, look: &'a Look) -> Panel<'a> {
     look.sheet(key, title, wide.min(420.0), Some(Window::back))
 }
 
@@ -536,7 +540,11 @@ fn enter_key(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
         .build(k, over);
 }
 
-fn secret(label: &str, edit: &TextEdit, lens: fn(&mut Window) -> &mut TextEdit) -> TextInput {
+pub(crate) fn secret(
+    label: &str,
+    edit: &TextEdit,
+    lens: fn(&mut Window) -> &mut TextEdit,
+) -> TextInput {
     TextInput::new(edit)
         .label(label)
         .on_edit(lens)
@@ -698,6 +706,29 @@ fn change_password(s: &Window, look: &Look, wide: f32, over: &mut Vec<El>) {
                 .child(look.labelled(w.password_new, new)),
         )
         .buttons([cancel(look), save])
+        .build(k, over);
+}
+
+/// The app is to lock from now on, which only whoever the computer belongs to may say.
+fn lock_by_password(
+    s: &Window,
+    look: &Look,
+    after: std::time::Duration,
+    wide: f32,
+    over: &mut Vec<El>,
+) {
+    let (k, w) = (&look.k, look.w);
+    let asking = s.lock.is_asking();
+    let field = crate::lock::password(s, look, move |s| s.turn_lock_on(after));
+    let yes = look
+        .primary(if asking { w.checking_password } else { w.turn_on })
+        .disabled(asking || s.lock.typed.text.is_empty())
+        .on_press(move |s: &mut Window| s.turn_lock_on(after))
+        .build(k)
+        .key("yes");
+    dialog("password-sheet", w.app_lock, wide, look)
+        .child(look.labelled(w.computer_password, field))
+        .buttons([cancel(look), yes])
         .build(k, over);
 }
 

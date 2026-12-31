@@ -1,21 +1,27 @@
 //! Spjallapp: the windows and the chats put together. A library, as Android starts an app that way.
 
 mod allowed;
+#[cfg(target_os = "android")]
+pub mod android;
+#[cfg(any(windows, target_os = "linux", target_os = "android", feature = "own-reader"))]
+mod apart;
 mod calls;
 #[cfg(all(windows, not(debug_assertions)))]
 mod console;
+mod core;
 mod devices;
-#[cfg(any(target_os = "ios", target_os = "macos", test))]
 mod documents;
 #[cfg(target_os = "ios")]
 mod iphone;
 mod links;
-#[cfg(any(target_os = "ios", target_os = "macos"))]
 mod lock;
+#[cfg(any(windows, target_os = "linux", target_os = "android", test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod newer;
 mod notices;
 #[cfg(target_os = "ios")]
 mod phone;
-#[cfg(any(target_os = "ios", target_os = "macos"))]
+#[cfg(all(any(target_os = "ios", target_os = "macos"), not(feature = "own-reader")))]
 mod reader;
 mod ring;
 #[cfg(any(target_os = "ios", test))]
@@ -30,6 +36,8 @@ mod tray;
 #[cfg(target_os = "macos")]
 mod updates;
 mod videos;
+#[cfg(target_os = "android")]
+pub mod waiting;
 mod words;
 
 use std::path::{Path, PathBuf};
@@ -42,16 +50,15 @@ use clap::Parser;
 use rune::{AppHandle, WindowOptions};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use spjallapp_chat::Keychain as SystemStore;
-use spjallapp_chat::{Chat, InFile, Options, Secrets};
-use spjallapp_meet::{CallAsk, Meet};
+use spjallapp_chat::{Chat, InFile, Secrets};
+use spjallapp_meet::CallAsk;
 use spjallapp_model::{Ask, ChatId, NewAccount, Stage};
 use spjallapp_ui::{Window, call as ui};
 use tokio::sync::Notify;
 
 use allowed::Allowed;
 use calls::{Calls, Tone};
-use devices::Chosen;
-use links::ByLink;
+use core::{Core, How};
 use notices::Notices;
 use ring::Ring;
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -89,6 +96,9 @@ struct Args {
     /// camera and the screen, and no ringing.
     #[arg(long)]
     made_up: bool,
+    /// The one before has put a new version in place, and this waits for it to be gone.
+    #[arg(long, hide = true)]
+    after_another: bool,
     /// For tests only: where call links are made, instead of on the account's server.
     #[arg(long, value_name = "ADDRESS")]
     links: Option<String>,
@@ -109,13 +119,16 @@ fn place(place: &str) -> Result<(i32, i32), String> {
     Ok((number(left)?, number(top)?))
 }
 
+/// Android may have done it already, for the app while it was closed.
+pub(crate) fn log_to_stderr() {
+    let how = env_logger::Env::default().default_filter_or("warn,libwebrtc=off");
+    let _ = env_logger::Builder::from_env(how).try_init();
+}
+
 pub fn main() {
     #[cfg(all(windows, not(debug_assertions)))]
     console::join();
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn,libwebrtc=off"),
-    )
-    .init();
+    log_to_stderr();
     let ours = std::iter::once("spjallapp").chain(rune::extra_args().iter().map(String::as_str));
     if let Err(error) = run(Args::parse_from(ours)) {
         eprintln!("{error:#}");
@@ -135,6 +148,10 @@ fn run(mut args: Args) -> Result<()> {
         None => data().context("this system has no place for an app's data")?.join("Spjallapp"),
     }
     .join(&args.account);
+    #[cfg(any(windows, target_os = "linux"))]
+    if args.after_another {
+        newer::wait_for_the_other();
+    }
     // Starting it again brings the window of the first one back.
     let id = match args.account.as_str() {
         "main" => ID.to_string(),
@@ -144,14 +161,13 @@ fn run(mut args: Args) -> Result<()> {
         return Ok(());
     }
     let _alone = alone(&home)?;
-    let choice = home.join("devices");
     let welcome = home.join("welcome");
     let theme = theme::Chosen::new(home.join("theme"));
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
     let wanted = documents::Wanted::new(home.join("documents"));
     let first = theme.first;
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
     let lock = lock::Kept(home.join("lock"));
+    #[cfg(target_os = "android")]
+    let waits = android::Waits::new(home.join("not-closed"));
     #[allow(unused_mut)]
     let mut telling = vec![home.join("notices")];
     #[cfg(target_os = "ios")]
@@ -170,76 +186,19 @@ fn run(mut args: Args) -> Result<()> {
         })
     };
 
-    let runtime = tokio::runtime::Runtime::new()?;
-    let changed = Arc::new(Notify::new());
-    let chat = Arc::new(Chat::start(
-        runtime.handle(),
-        Options {
-            home,
-            secrets,
-            #[cfg(target_os = "ios")]
-            spare: iphone::spare(&name),
-            #[cfg(not(target_os = "ios"))]
-            spare: None,
-            device: device(),
-            wake: Box::new({
-                let changed = changed.clone();
-                move || changed.notify_one()
-            }),
-        },
-    ));
-
-    let media: Arc<dyn spjallapp_meet::Media> = if args.made_up {
-        Arc::new(spjallapp_meet::MadeUp::default())
-    } else {
-        Arc::new(spjallapp_meet::Devices::default())
-    };
-    let meet = Arc::new(Meet::start(
-        runtime.handle(),
-        chat.client(),
-        spjallapp_meet::Options::new(media.clone(), {
-            let changed = changed.clone();
-            move || changed.notify_one()
-        }),
-    ));
-    let by_link = ByLink::new(
-        chat.clone(),
-        meet.clone(),
-        media.clone(),
-        runtime.handle().clone(),
-        args.links,
-        {
-            let changed = changed.clone();
-            Arc::new(move || changed.notify_one())
-        },
-    );
-
-    let devices = Arc::new(Chosen::new(
-        media,
-        choice,
-        {
-            let changed = changed.clone();
-            move || changed.notify_one()
-        },
-        {
-            let by_link = by_link.clone();
-            move || by_link.ask(ui::CallAsk::Use(ui::DeviceKind::Camera, None))
-        },
-    ));
-
-    // The others see at once that we are gone, and not first when the server misses us.
-    chat.before_sign_out({
-        // It has the chat, which must not have it.
-        let by_link = Arc::downgrade(&by_link);
-        move || {
-            let by_link = by_link.upgrade();
-            Box::pin(async move {
-                if let Some(by_link) = by_link {
-                    by_link.out().await;
-                }
-            })
-        }
-    });
+    let core = Core::start(How {
+        home,
+        secrets,
+        #[cfg(target_os = "ios")]
+        spare: iphone::spare(&name),
+        #[cfg(not(target_os = "ios"))]
+        spare: None,
+        links: args.links,
+        made_up: args.made_up,
+    })?;
+    let Core { runtime, changed, chat, meet, by_link, devices } = &core;
+    #[cfg(target_os = "android")]
+    android::hurries(chat, changed);
 
     if let Some(name) = args.try_as {
         runtime.spawn(sign_up(chat.clone(), args.server.clone(), name));
@@ -314,25 +273,46 @@ fn run(mut args: Args) -> Result<()> {
     })
     .version(&version())
     .at_server(&args.server);
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
     let window = {
         let after = lock.now();
         // One that locks goes on to, also when there is nothing to open it with any more.
         if after.is_some() || lock::is_there() {
             let handle = shown.clone();
-            window.on_lock(
-                after,
-                move |after| lock.keep(after),
-                move || {
-                    let Some(handle) = handle.get().cloned() else { return };
-                    lock::ask(move |yes| handle.update(move |window, _| window.knows_me(yes)));
-                },
-            )
+            let keep = move |after| lock.keep(after);
+            #[cfg(target_os = "linux")]
+            let window = window.on_lock_by_password(after, keep, move |password| {
+                let Some(handle) = handle.get().cloned() else { return };
+                lock::ask(password, move |yes| {
+                    handle.update(move |window, _| window.knows_me(yes));
+                });
+            });
+            #[cfg(not(target_os = "linux"))]
+            let window = window.on_lock(after, keep, move || {
+                let Some(handle) = handle.get().cloned() else { return };
+                #[cfg(target_os = "android")]
+                lock::ask(&handle);
+                #[cfg(not(target_os = "android"))]
+                lock::ask(move |yes| handle.update(move |window, _| window.knows_me(yes)));
+            });
+            window
         } else {
             window
         }
     };
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", feature = "own-reader"))]
+    let window = {
+        let handle = shown.clone();
+        let apart = apart::Apart::new(move |came| {
+            let Some(handle) = handle.get() else { return };
+            handle.update(move |window, _| {
+                if came.is_wanted() {
+                    window.document_came(came.document);
+                }
+            });
+        });
+        window.with_reader(apart, wanted.now(), move |on| wanted.keep(on))
+    };
+    #[cfg(all(any(target_os = "ios", target_os = "macos"), not(feature = "own-reader")))]
     let window = {
         let handle = shown.clone();
         let system = reader::System::new(move |said| {
@@ -357,17 +337,37 @@ fn run(mut args: Args) -> Result<()> {
         window.with_photos(iphone::camera(took)).on_sound(spjallapp_meet::call::iphone::plays)
     };
     #[cfg(target_os = "android")]
-    let window = window.with_photos(None);
+    let window = {
+        let (waits, changed) = (waits.clone(), changed.clone());
+        window.on_closed(waits.now(), move |on| {
+            let kept = waits.keep(on);
+            changed.notify_one();
+            kept
+        })
+    };
+    #[cfg(target_os = "android")]
+    let window = {
+        let handle = shown.clone();
+        let took = move |path| {
+            if let Some(handle) = handle.get() {
+                handle.update(move |window, _| window.took(path));
+            }
+        };
+        let film = android::camera(true, took.clone());
+        window.with_photos(Some(android::camera(false, took))).with_films(film)
+    };
     #[cfg(target_os = "macos")]
     let window = if updates::here() { window.on_update(updates::check) } else { window };
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    let window = newer(window, runtime.handle(), &shown);
     // Not in a picture of the screen, nor in the one that the switcher between apps shows.
     #[cfg(target_os = "android")]
     let (window, screen) = {
-        let screen = std::rc::Rc::new(std::cell::OnceCell::<rune::WindowHandle>::new());
+        let screen = Arc::new(OnceLock::<rune::WindowHandle>::new());
         let there = screen.clone();
         let window = window.on_secret(move |shown| {
             if let Some(screen) = there.get() {
-                screen.set_exclude_from_capture(shown);
+                screen.set_exclude_from_capture(shown || android::hides_all());
             }
         });
         (window, screen)
@@ -396,9 +396,25 @@ fn run(mut args: Args) -> Result<()> {
         })
         .on_window_focus({
             let (focused, changed) = (focused.clone(), changed.clone());
+            #[cfg(target_os = "android")]
+            let (screen, shown) = (screen.clone(), shown.clone());
             move |event| {
                 focused.store(event.focused(), Ordering::Relaxed);
                 changed.notify_one();
+                // They come back from turning the lock on, too.
+                #[cfg(target_os = "android")]
+                if event.focused()
+                    && let Some(handle) = shown.get()
+                {
+                    let screen = screen.clone();
+                    handle.update(move |window, _| {
+                        android::hide(window.hides());
+                        if let Some(screen) = screen.get() {
+                            let hides = window.shows_secret() || android::hides_all();
+                            screen.set_exclude_from_capture(hides);
+                        }
+                    });
+                }
             }
         });
     #[cfg(target_os = "android")]
@@ -441,9 +457,9 @@ fn run(mut args: Args) -> Result<()> {
     #[cfg(any(windows, target_os = "linux"))]
     let app = if tray.is_some() { app.keep_running() } else { app };
     let app = match args.aside {
-        Some(place) => app.accessory().window_options(
-            WindowOptions::default().position(place).always_on_top(true).click_through(true),
-        ),
+        Some(place) => app
+            .accessory()
+            .window_options(WindowOptions::default().position(place).click_through(true)),
         None => app,
     };
 
@@ -480,30 +496,22 @@ fn run(mut args: Args) -> Result<()> {
             .on_ready(|_| rune::ios::register_remote_notifications());
         (app, phone)
     };
-    let calls = Calls::new(
-        meet.clone(),
-        chat.clone(),
-        by_link.clone(),
-        devices,
-        {
-            let handle = handle.clone();
-            Arc::new(move || {
-                handle.wake();
-                // Phones have only the one.
-                #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                others.lock().unwrap().iter().for_each(rune::WindowHandle::wake_app);
-            })
-        },
-        {
-            let changed = changed.clone();
-            Arc::new(move || changed.notify_one())
-        },
-    );
+    let calls = core.calls({
+        let handle = handle.clone();
+        Arc::new(move || {
+            handle.wake();
+            // Phones have only the one.
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            others.lock().unwrap().iter().for_each(rune::WindowHandle::wake_app);
+        })
+    });
     runtime.spawn(pass_on(PassOn {
         chat: chat.clone(),
         calls,
-        handle,
-        changed,
+        #[cfg(target_os = "android")]
+        by_link: by_link.clone(),
+        window: Some(handle),
+        changed: changed.clone(),
         focused,
         read,
         tell,
@@ -512,26 +520,79 @@ fn run(mut args: Args) -> Result<()> {
         #[cfg(target_os = "ios")]
         phone,
     }));
-    app.run();
-    // A server that does not answer must not keep the app from closing.
     let bye = move |longest| {
         let _alone = &_alone;
-        runtime.block_on(async {
-            // Leaving a call needs the account.
-            let bye = async {
-                by_link.out().await;
-                meet.stop().await;
-                chat.close().await;
-            };
-            let _ = tokio::time::timeout(longest, bye).await;
-        });
+        core.bye(longest);
     };
-    // Android has only taken the window by now: the app goes on until it says goodbye.
-    #[cfg(target_os = "android")]
     let _ = BYE.set(Box::new(bye));
-    #[cfg(not(target_os = "android"))]
-    bye(Duration::from_secs(12));
+    // Rune ends the process when somebody quits, so nothing that comes after `run` is done.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    rune::fast_exit(leave);
+    app.run();
     Ok(())
+}
+
+/// The windows are gone, and the process is about to be.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn leave() {
+    if let Some(bye) = BYE.get() {
+        let begun = std::time::Instant::now();
+        bye(Duration::from_secs(12));
+        log::info!("said goodbye in {:?}", begun.elapsed());
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if AGAIN.load(Ordering::Relaxed)
+        && let Err(error) = newer::begin_again()
+    {
+        log::error!("the new version does not start: {error:#}");
+    }
+}
+
+/// A new version is in place, and is to begin when this one has ended.
+#[cfg(any(windows, target_os = "linux"))]
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// Has this copy of the app bring its own new versions, if it can.
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn newer(
+    window: Window,
+    runtime: &tokio::runtime::Handle,
+    shown: &Arc<OnceLock<AppHandle<Window>>>,
+) -> Window {
+    let handle = shown.clone();
+    let looks = newer::Looks::new(
+        runtime.clone(),
+        Arc::new(move |newer| {
+            if let Some(handle) = handle.get() {
+                handle.update(move |window, _| window.newer_is(newer));
+            }
+        }),
+    );
+    let Some(looks) = looks else { return window };
+    let handle = shown.clone();
+    window
+        .on_update({
+            let looks = looks.clone();
+            move || looks.look()
+        })
+        .on_newer(move || {
+            let handle = handle.clone();
+            looks.put_in_place(move || {
+                let Some(handle) = handle.get().cloned() else { return };
+                let app = handle.clone();
+                handle.update(move |window, _| {
+                    let _may = window.newer_is_there();
+                    // Android ends the app itself, once they have said yes.
+                    #[cfg(any(windows, target_os = "linux"))]
+                    if _may {
+                        AGAIN.store(true, Ordering::Relaxed);
+                        app.quit();
+                    }
+                    #[cfg(target_os = "android")]
+                    let _ = app;
+                });
+            });
+        })
 }
 
 /// Has what the system draws of the app be light, dark or as the system is.
@@ -615,7 +676,6 @@ pub fn sorry(error: &anyhow::Error) {
         .run();
 }
 
-#[cfg(target_os = "android")]
 static BYE: OnceLock<Box<dyn Fn(Duration) + Send + Sync>> = OnceLock::new();
 
 /// Leaves the call and closes the chats, before the process ends. Blocks for a few seconds at the
@@ -652,6 +712,10 @@ fn version() -> String {
     {
         return format!("{version} ({build})");
     }
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    if let Some(build) = newer::build() {
+        return format!("{version} ({build})");
+    }
     version.into()
 }
 
@@ -673,34 +737,30 @@ fn alone(home: &Path) -> Result<std::fs::File> {
         log::error!("the messages go into backups: {error:#}");
     }
     let file = std::fs::File::create(home.join("in-use"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            bail!(
+    // Whoever opens it again right after quitting has the first one still saying goodbye.
+    let longest = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < longest => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => bail!(
                 "Spjallapp is running already. For a second person, start it with --account NAME."
-            )
+            ),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
-        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
-}
-
-/// What the others see in a list of devices.
-fn device() -> String {
-    let system = match std::env::consts::OS {
-        "macos" => "Mac",
-        "windows" => "Windows",
-        "linux" => "Linux",
-        "ios" => "iPhone",
-        "android" => "Android",
-        other => other,
-    };
-    format!("Spjallapp, {system}")
 }
 
 struct PassOn {
     chat: Arc<Chat>,
     calls: Calls,
-    handle: AppHandle<Window>,
+    /// For a call that was answered outside of the app.
+    #[cfg(target_os = "android")]
+    by_link: Arc<links::ByLink>,
+    /// None while an Android app is closed.
+    window: Option<AppHandle<Window>>,
     changed: Arc<Notify>,
     focused: Arc<AtomicBool>,
     /// The chat whose lines somebody has before them.
@@ -718,6 +778,8 @@ async fn pass_on(mut on: PassOn) {
     let mut notices = Notices::default();
     let mut tone = Tone::Quiet;
     let mut ring = Ring::default();
+    #[cfg(target_os = "android")]
+    let mut android = android::Outside::default();
     // Only the newest: an iPhone's app can be in a call for hours before anybody opens it, and the
     // window looks at nothing until then.
     let newest = Arc::new(Mutex::new(None));
@@ -768,9 +830,13 @@ async fn pass_on(mut on: PassOn) {
             }
             out = is_out;
         }
-        if newest.lock().unwrap().replace((view, look.window)).is_none() {
+        #[cfg(target_os = "android")]
+        android.look(&on, &view, &look, focused, &mut told);
+        if let Some(window) = &on.window
+            && newest.lock().unwrap().replace((view, look.window)).is_none()
+        {
             let newest = newest.clone();
-            on.handle.update(move |window, tx| {
+            window.update(move |window, tx| {
                 let Some((view, calls)) = newest.lock().unwrap().take() else { return };
                 // An iPhone's screen would go dark while somebody looks at the others in a call.
                 if cfg!(target_os = "ios") {
@@ -780,6 +846,11 @@ async fn pass_on(mut on: PassOn) {
                 window.set_calls(calls);
             });
         }
+        // Then the phone itself rings.
+        #[cfg(target_os = "android")]
+        if android.is_quiet() && look.tone == Tone::Ringing {
+            look.tone = Tone::Quiet;
+        }
         if tone != look.tone {
             tone = look.tone;
             if on.heard {
@@ -787,7 +858,7 @@ async fn pass_on(mut on: PassOn) {
             }
         }
         if !told.is_empty() {
-            on.tell.tell(told, telling.sound, &on.handle);
+            on.tell.tell(told, telling.sound, on.window.as_ref());
         }
     }
 }

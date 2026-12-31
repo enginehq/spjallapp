@@ -1,5 +1,6 @@
 package app.spjall
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.system.Os
@@ -17,12 +18,25 @@ class MainActivity : RuneActivity() {
                 Os.setenv("SPJALLAPP_ARGS", it.joinToString("\n"), true)
             }
         }
+        // Only one of us can have the chats.
+        Waiting.over()
         super.onCreate(savedInstanceState)
+        Ringing.pressed(this, intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Ringing.pressed(this, intent)
     }
 
     override fun onStart() {
         super.onStart()
         Phone.front(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Newer.goOn(this)
     }
 
     override fun onStop() {
@@ -36,7 +50,8 @@ class MainActivity : RuneActivity() {
         Phone.activity = null
         // The Rust side is started once in a process, and what it has open is of this one. The
         // others in a call are told first. That keeps this thread waiting for a few seconds at the
-        // most, so that nobody opens the app again in a process that is about to end.
+        // most, so that nobody opens the app again in a process that is about to end. Android then
+        // begins `Waiting` anew, in the next one.
         bye()
         exitProcess(0)
     }
@@ -44,6 +59,13 @@ class MainActivity : RuneActivity() {
     override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, answers: IntArray) {
         super.onRequestPermissionsResult(code, asked, answers)
         Phone.answered(code)
+    }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        when {
+            code == Taking.CODE -> Taking.closed(result)
+            !Waiting.answered(code) -> super.onActivityResult(code, result, data)
+        }
     }
 
     /** Leaves the call and closes the chats: in crates/android/src/lib.rs. */

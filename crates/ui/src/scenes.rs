@@ -420,6 +420,10 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(view());
         s.show(Sheet::Calls);
     }),
+    #[cfg(feature = "tooling")]
+    ("document", |s| document(s, 0)),
+    #[cfg(feature = "tooling")]
+    ("document-next", |s| document(s, 1)),
     ("starred", |s| {
         s.set_view(everything());
         s.show(Sheet::Starred(None));
@@ -503,6 +507,25 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         let after = Some(std::time::Duration::ZERO);
         *s = std::mem::replace(s, Window::new(|_| ())).on_lock(after, |_| true, || ());
         s.set_view(everything());
+    }),
+    ("locked-password", |s| {
+        let after = Some(std::time::Duration::ZERO);
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock_by_password(after, |_| true, |_| ());
+        s.set_view(everything());
+        s.lock.typed = rune::TextEdit::new("secret");
+        s.lock.wrong = true;
+    }),
+    ("lock-by-password", |s| {
+        *s = std::mem::replace(s, Window::new(|_| ())).on_lock_by_password(None, |_| true, |_| ());
+        s.set_view(everything());
+        s.show(Sheet::LockByPassword(std::time::Duration::from_secs(60)));
+    }),
+    ("newer", |s| {
+        s.set_view(everything());
+        s.newer_is(crate::Newer::There {
+            name: "1.1.0 (15)".into(),
+            notes: "Documents open in the app. The camera is in the chat.".into(),
+        });
     }),
     ("long", |s| s.set_view(long(10_000))),
     ("site-chat", site::chat),
@@ -887,4 +910,38 @@ fn house(w: usize, h: usize) -> Vec<u8> {
     part(b"IDAT", &packed);
     part(b"IEND", &[]);
     png
+}
+
+/// The file that `SPJALLAPP_DOCUMENT` names, as it is where the system has no view for it.
+#[cfg(feature = "tooling")]
+fn document(s: &mut Window, sheet: usize) {
+    struct Later;
+    impl crate::Reader for Later {
+        fn reads(&self, _: &str) -> bool {
+            true
+        }
+        fn open(&mut self, _: &str, _: &Arc<[u8]>, _: &rune::NativeView) -> crate::Opens {
+            crate::Opens::Later
+        }
+        fn close(&mut self) {}
+    }
+    let Ok(name) = std::env::var("SPJALLAPP_DOCUMENT") else { return };
+    let bytes: Arc<[u8]> = std::fs::read(&name).expect("no such file").into();
+    let mut view = view();
+    Arc::make_mut(&mut view.media).insert("paper".into(), Media::Ready(bytes.clone()));
+    *s = std::mem::replace(s, Window::new(|_| ())).with_reader(Later, true, |_| ());
+    s.set_view(view);
+    let short = name.rsplit('/').next().unwrap_or_default();
+    s.read(&File {
+        media: "paper".into(),
+        name: short.into(),
+        caption: None,
+        bytes: Some(bytes.len() as u64),
+        size: None,
+        millis: None,
+    });
+    s.document_came(spjallapp_read::read(&name, &bytes));
+    if let Some(open) = s.documents.open_mut() {
+        open.sheet = sheet;
+    }
 }

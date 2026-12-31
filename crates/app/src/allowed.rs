@@ -95,6 +95,7 @@ fn word(need: Need) -> &'static str {
         Need::Camera => "camera",
         Need::Notices => "notices",
         Need::Screen => "screen",
+        Need::Closed => "closed",
     }
 }
 
@@ -150,7 +151,7 @@ mod real {
         match need {
             Need::Microphone => Some(Use::Microphone),
             Need::Camera => Some(Use::Camera),
-            Need::Notices | Need::Screen => None,
+            Need::Notices | Need::Screen | Need::Closed => None,
         }
     }
 
@@ -184,10 +185,19 @@ mod real {
             // macOS has them choose what to share each time, and that is all it takes.
             #[cfg(target_os = "macos")]
             now.push((Need::Screen, May::Yes));
+            #[cfg(target_os = "android")]
+            now.push((
+                Need::Closed,
+                if crate::android::may_wait() { May::Yes } else { May::Unasked },
+            ));
             now
         }
 
         fn ask(&self, need: Need) -> bool {
+            #[cfg(target_os = "android")]
+            if need == Need::Closed {
+                return crate::android::ask_to_wait();
+            }
             if let Some(what) = what(need) {
                 return call::May::ask(what);
             }
@@ -201,6 +211,10 @@ mod real {
 
         fn settings(&self, need: Need) {
             let opened = match what(need) {
+                // Android has it on the app's own page.
+                None if need == Need::Closed => {
+                    call::May::settings(Use::Camera).map_err(|error| format!("{error:#}"))
+                }
                 None => rune_notify::open_settings().map_err(|error| format!("{error:?}")),
                 Some(what) => call::May::settings(what).map_err(|error| format!("{error:#}")),
             };

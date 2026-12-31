@@ -14,6 +14,7 @@ icons! {
     SIDEBAR "sidebar" r#"<rect x="3.5" y="4.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5V15.5" stroke="currentColor" stroke-width="1.5"/>"#;
     CLOSE "close" r#"<path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     PLUS "plus" r#"<path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
+    MINUS "minus" r#"<path d="M4.5 10H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     SEARCH "search" r#"<circle cx="9" cy="9" r="5" stroke="currentColor" stroke-width="1.5"/><path d="M12.8 12.8L16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     PEN "pen" r#"<path d="M4.5 15.5L5.2 12.3L13 4.5L15.5 7L7.7 14.8L4.5 15.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#;
     COMPOSE "compose" r#"<path d="M9.5 4.5H6A1.5 1.5 0 0 0 4.5 6V14A1.5 1.5 0 0 0 6 15.5H14A1.5 1.5 0 0 0 15.5 14V10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 11.5L9 9.2L14.2 4L16 5.8L10.8 11L8.5 11.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#;
@@ -43,6 +44,7 @@ icons! {
     WARNING "warning" r#"<path d="M10 4L16.5 15.5H3.5L10 4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 8.6V11.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="13.4" r="0.85" fill="currentColor"/>"#;
     PERSON "person" r#"<circle cx="10" cy="7.2" r="2.9" stroke="currentColor" stroke-width="1.5"/><path d="M4.6 15.8C5 13.2 7.2 11.9 10 11.9C12.8 11.9 15 13.2 15.4 15.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#;
     DEVICES "devices" r#"<path d="M9.5 13.5H4.8A1.3 1.3 0 0 1 3.5 12.2V5.8A1.3 1.3 0 0 1 4.8 4.5H13.7A1.3 1.3 0 0 1 15 5.8V6.3M6.5 16H9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="11.7" y="8.2" width="4.8" height="7.8" rx="1.2" stroke="currentColor" stroke-width="1.5"/>"#;
+    MOON "moon" r#"<path d="M15.6 11.7A6.2 6.2 0 1 1 8.3 4.4A5 5 0 0 0 15.6 11.7Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"#;
     BELL "bell" r#"<path d="M10 4.1A3.7 3.7 0 0 0 6.3 7.8C6.2 10.6 5.6 11.8 4.7 13.2H15.3C14.4 11.8 13.8 10.6 13.7 7.8A3.7 3.7 0 0 0 10 4.1ZM8.6 15.6C9.4 16.3 10.6 16.3 11.4 15.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     BELL_OFF "bell-off" r#"<path d="M6.3 7.6C6.1 10.6 5.6 11.8 4.7 13.2H13.2M14.6 11.6C14 10.4 13.8 9 13.7 7.8A3.7 3.7 0 0 0 8 4.8M8.6 15.6C9.4 16.3 10.6 16.3 11.4 15.6M4 4L16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#;
     CHECK "check" r#"<path d="M4.8 10.4L8.3 13.9L15.2 6.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#;

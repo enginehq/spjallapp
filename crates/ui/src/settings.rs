@@ -439,7 +439,8 @@ fn lock(s: &Window, look: &Look) -> El {
     let some: Vec<_> = some.iter().filter(|(_, seconds)| !too_many(*seconds)).collect();
     let after: Vec<_> = some.iter().map(|(_, seconds)| Duration::from_secs(*seconds)).collect();
     let first = after[0];
-    let on = look.switch("app-lock", w.app_lock, Some(w.app_lock_help), now.is_some(), move |s| {
+    let help = if s.lock.by_password() { w.app_lock_password } else { w.app_lock_help };
+    let on = look.switch("app-lock", w.app_lock, Some(help), now.is_some(), move |s| {
         s.lock_after(if now.is_some() { None } else { Some(first) })
     });
     let when = now.map(|now| {
@@ -468,7 +469,13 @@ fn notices(s: &Window, look: &Look) -> El {
     let sound = look.switch("notice-sound", w.message_sound, None, now.sound, move |s| {
         s.choose_notices(Notices { sound: !now.sound, ..now })
     });
-    look.group([words, sound])
+    let closed = s.closed.as_ref().map(|closed| {
+        let now = closed.now;
+        look.switch("while-closed", w.while_closed, Some(w.closed_help), now, move |s| {
+            s.go_on_closed(!now)
+        })
+    });
+    look.group([words, sound].into_iter().chain(closed))
 }
 
 /// Whether a press on a document opens it here.
@@ -511,9 +518,20 @@ fn about(s: &Window, look: &Look) -> El {
             .role("link")
             .on_press(move |_: &mut Window, tx: &mut Tx| drop(tx.open_url(to)))
     };
+    let others = if cfg!(windows) {
+        "https://spjall.app/windows/licences.txt"
+    } else if cfg!(target_os = "android") {
+        "https://spjall.app/android/licences.txt"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "https://spjall.app/linux-aarch64/licences.txt"
+    } else if cfg!(target_os = "linux") {
+        "https://spjall.app/linux-x86_64/licences.txt"
+    } else {
+        "https://spjall.app/mac/licences.txt"
+    };
     let site = [
         link("privacy-policy", &icons::SHIELD, w.privacy_policy, "https://spjall.app/privacy"),
-        link("licences", &icons::FILE, w.licences, "https://spjall.app/mac/licences.txt"),
+        link("licences", &icons::FILE, w.licences, others),
     ];
     let mine = look.group([version].into_iter().chain(update(s, look)));
     col().w_full().gap(24.0).child(mine).child(look.group(site))
@@ -538,7 +556,14 @@ fn password(look: &Look) -> El {
 
 fn update(s: &Window, look: &Look) -> Option<El> {
     s.updates_itself().then(|| {
-        look.leads(&icons::SAVE, look.w.check_updates, false, |s| s.update()).key("check-updates")
+        look.leads(&icons::SAVE, look.w.check_updates, false, |s| {
+            s.update();
+            // Elsewhere the system has a window for it.
+            if s.newer.is_ours() {
+                s.show(Sheet::Newer);
+            }
+        })
+        .key("check-updates")
     })
 }
 

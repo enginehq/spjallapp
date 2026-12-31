@@ -17,6 +17,7 @@ words of our own, so other Matrix apps cannot join these calls. The windows are 
 - `crates/ui`: the windows. They know nothing of Matrix or WebRTC.
 - `crates/model`: what goes between the windows and the rest, as plain types.
 - `crates/chat`: accounts, chats, devices and the checking of who is who.
+- `crates/read`: takes documents apart for the windows to draw, where the system has no view for them.
 - `crates/meet`: calls in chats: who is in one, ringing and keys.
 - `crates/call`: one call: capturing, sending, receiving, and staying in it when the line breaks.
 - `crates/relay`: the call server, which passes on the encrypted voice, video and screens of everybody
@@ -27,7 +28,7 @@ words of our own, so other Matrix apps cannot join these calls. The windows are 
   browser. `web`: the page they get.
 - `crates/host`: those two and the way in from the web with its certificate, as one program for a
   server.
-- `site`: https://spjall.app, where the Mac app is downloaded from and looks for new versions.
+- `site`: https://spjall.app, where the apps are downloaded from and look for new versions.
   `docs/releasing.md` says how one is released.
 - `docs/plan.md`: what could be added next, what should not be, and where each setting belongs.
 - `crates/servers`: all servers on one machine, for tests and for trying it.
@@ -66,10 +67,11 @@ is gone when both are closed.
     scripts/app-windows.sh    # on this Mac: out/spjallapp.exe
     scripts/app-linux.sh      # on a Linux machine: out/spjallapp-linux-x86_64.tar.gz
 
-Each script says at its top what it needs. The Linux app has only been started on Debian 13 with X11,
-up to where one signs in. A machine without a desktop on it needs these for that:
-`libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers libasound2t64 gnome-keyring`.
-Neither app has been in a real call yet.
+Each script says at its top what it needs. The Linux app has been tried on Debian 13 with X11: chats,
+documents, the lock and bringing its own new version. A machine without a desktop on it needs these for
+that: `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers libasound2t64 gnome-keyring`.
+The Windows app has been built, and nobody has tried it on Windows yet. Neither app has been in a real
+call.
 
 ## iPhone and Android
 
@@ -78,14 +80,16 @@ Neither app has been in a real call yet.
     scripts/testflight.sh     # the same for the App Store, and sends it to TestFlight
     scripts/app-android.sh    # out/spjallapp.apk
 
-Each script says at its top what it needs and how to install what it makes. Chats, notices and calls
-with made-up pictures have been tried in both. What only a real phone can show has not been: the
-camera, the microphone, where the sound comes out, and a call while the phone is locked.
+Each script says at its top what it needs and how to install what it makes. On Android, chats,
+documents, notices, taking pictures and calls with made-up pictures have been tried, all in an emulator.
+What only a real phone can show has not been: its microphone, where the sound comes out, and how much
+battery it takes to stay connected.
 
 An iPhone tells of messages and calls while the app is closed when the server may ask Apple to wake
 it: see "Wake iPhones" in `server/host/README.md`. The phone itself writes in who a message is from
 and what it says, with a copy of the keys that the app keeps for that (`crates/chat/src/peek.rs`). An
-Android phone does not yet.
+Android phone hears of them itself: a small part of the app stays connected, and shows a notice that it
+does (`crates/app/src/waiting.rs`).
 
 Everybody in a call says what they can decode, and a video is sent
 with the best that all of them have: H.265 while everybody has it, as Macs do. This WebRTC has no

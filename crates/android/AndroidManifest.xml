@@ -17,6 +17,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Also for whoever did not allow the microphone, and only listens. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Messages and calls come while the app is closed, also after the phone was turned on. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A call shows on a phone that is locked. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The app fetches new versions of itself. Android asks before it takes one. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- To open the app again after it has locked itself. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Whoever has no camera can still write. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -48,6 +61,37 @@
             android:name=".CallService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
+        <service
+            android:name=".Waiting"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="@string/waiting_why" />
+        </service>
+        <receiver android:name=".Waiting$Look" android:exported="false" />
+        <receiver android:name=".Waiting$Begins" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".Newer$Said" android:exported="false" />
+        <receiver android:name=".Ringing$Declines" android:exported="false" />
+        <activity
+            android:name=".Ringing$RingingActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <!-- Where the phone's own camera puts what it took for a chat. -->
+        <provider
+            android:name=".TakenProvider"
+            android:authorities="app.spjall.taken"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name="dev.rune.RuneClipboardProvider"
             android:authorities="app.spjall.rune.clipboard"

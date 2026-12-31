@@ -16,6 +16,8 @@ pub enum Need {
     Notices,
     /// There is nothing to allow where the system has them choose each time.
     Screen,
+    /// Going on while the app is closed and the phone sleeps.
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +65,7 @@ fn line(look: &Look, need: Need, may: May) -> El {
         Need::Camera => ("need-camera", &icons::CAMERA, w.camera, w.need_camera),
         Need::Notices => ("need-notices", &icons::BELL, w.notifications, w.need_notices),
         Need::Screen => ("need-screen", &icons::SCREEN, w.screen_sharing, w.need_screen),
+        Need::Closed => ("need-closed", &icons::MOON, w.while_closed, w.need_closed),
     };
     let what = match may {
         May::Yes => {

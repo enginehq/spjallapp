@@ -33,7 +33,7 @@ SPJALLAPP_OUT="$out" SPJALLAPP_SIGN=- scripts/app-mac.sh >/dev/null
 if grep -aqE "$HOME|\.ts\.net" "$app/Contents/MacOS/Spjallapp"; then
   echo "Something of this Mac's or its network's is in the app." >&2; exit 1
 fi
-python3 -I scripts/licences.py "$app/Contents/Resources/licences.txt" "$sparkle/LICENSE"
+python3 -I scripts/licences.py "$app/Contents/Resources/licences.txt" mac "$sparkle/LICENSE"
 add() { /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$app/Contents/Info.plist" }
 # Installed apps only take new versions from this address, signed with this key. Never change either.
 add SUFeedURL string https://spjall.app/mac/appcast.xml

@@ -20,6 +20,7 @@ use crate::full::{Around, Full, Out};
 use crate::line::Pull;
 use crate::lock::Lock;
 use crate::mention;
+use crate::newer;
 use crate::photos::{For, Photos};
 use crate::pictures::Pictures;
 use crate::player::Playing;
@@ -50,6 +51,7 @@ pub struct Window {
     send_allow: Box<dyn Fn(AllowAsk)>,
     /// Looks for a new version. Nothing where the app does not bring its own.
     look_for_update: Option<Box<dyn Fn()>>,
+    pub(crate) newer: newer::State,
     /// What the system asks about. Nothing where it does not.
     pub(crate) needs: Vec<(Need, May)>,
     /// They are to be shown as soon as there is a moment for it.
@@ -62,6 +64,8 @@ pub struct Window {
     /// What a notice may say and whether it is heard, on this device.
     pub(crate) notices: Notices,
     on_notices: Box<dyn Fn(Notices) -> bool>,
+    /// Whether messages and calls come while the app is closed, where that can be chosen.
+    pub(crate) closed: Option<Closed>,
     pub(crate) lock: Lock,
     pub(crate) waker: Option<Waker>,
     pub(crate) on_sound: Box<dyn Fn(bool)>,
@@ -212,6 +216,8 @@ pub enum Sheet {
     AddPeople,
     Rename,
     Settings,
+    /// A new version of the app.
+    Newer,
     /// What the system lets us use.
     Welcome,
     /// The ways to say that this device is mine.
@@ -223,6 +229,8 @@ pub enum Sheet {
     RemoveDevice(MyDevice),
     StartOver,
     ChangePassword,
+    /// The password of the computer, for it to lock after that long.
+    LockByPassword(std::time::Duration),
     SignOut,
     Leave,
     Remove(Person),
@@ -382,6 +390,12 @@ fn first_line(open: &OpenChat) -> Option<&LineId> {
     open.lines.first().map(|row| &row.id)
 }
 
+/// Whether the app goes on while it is closed.
+pub(crate) struct Closed {
+    pub now: bool,
+    keep: Box<dyn Fn(bool) -> bool>,
+}
+
 pub(crate) fn field(words: &str) -> TextEdit {
     let mut edit = TextEdit::new(words);
     select_all(&mut edit);
@@ -402,6 +416,7 @@ impl Window {
             send_call: Box::new(|_| ()),
             send_allow: Box::new(|_| ()),
             look_for_update: None,
+            newer: newer::State::default(),
             needs: Vec::new(),
             greet: false,
             asked_to_confirm: false,
@@ -410,6 +425,7 @@ impl Window {
             on_theme: Box::new(|_| ()),
             notices: Notices::default(),
             on_notices: Box::new(|_| true),
+            closed: None,
             lock: Lock::default(),
             waker: None,
             on_sound: Box::new(|_| ()),
@@ -558,6 +574,22 @@ impl Window {
     pub(crate) fn choose_notices(&mut self, notices: Notices) {
         if (self.on_notices)(notices) {
             self.notices = notices;
+        } else {
+            self.note(crate::words::WORDS.not_kept);
+        }
+    }
+
+    /// For a system that has to be told whether the app goes on while it is closed. `keep` says
+    /// whether that went well.
+    pub fn on_closed(mut self, now: bool, keep: impl Fn(bool) -> bool + 'static) -> Self {
+        self.closed = Some(Closed { now, keep: Box::new(keep) });
+        self
+    }
+
+    pub(crate) fn go_on_closed(&mut self, on: bool) {
+        let Some(closed) = &mut self.closed else { return };
+        if (closed.keep)(on) {
+            closed.now = on;
         } else {
             self.note(crate::words::WORDS.not_kept);
         }
@@ -821,6 +853,7 @@ impl Window {
         self.send_call = old.send_call;
         self.send_allow = old.send_allow;
         self.look_for_update = old.look_for_update;
+        self.newer = old.newer;
         (self.needs, self.greet) = (old.needs, old.greet);
         self.on_look = old.on_look;
         self.reads_link = old.reads_link;
@@ -829,6 +862,7 @@ impl Window {
         (self.theme, self.kit, self.as_phone) = (old.theme, old.kit, old.as_phone);
         self.on_theme = old.on_theme;
         (self.notices, self.on_notices) = (old.notices, old.on_notices);
+        self.closed = old.closed;
         (self.lock, self.version) = (old.lock.signed_out(), old.version);
         (self.waker, self.on_sound) = (old.waker, old.on_sound);
         self.photos = old.photos.empty();
@@ -1756,6 +1790,7 @@ impl Window {
             | Sheet::StartOver
             | Sheet::ChangePassword
             | Sheet::DeleteAccount => self.form.name = field(""),
+            Sheet::LockByPassword(_) => (self.lock.typed, self.lock.wrong) = (field(""), false),
             Sheet::CallDevices => self.ask_call(CallAsk::FindDevices),
             Sheet::Welcome => self.ask_allow(AllowAsk::Look),
             Sheet::Picture { media, .. } => {
@@ -2037,7 +2072,7 @@ impl Window {
         self.quiet_if_locked();
         changed |= self.look_at_player(now, tx) | self.take_photos();
         changed |= self.hand_over_when_there(tx) | self.pictures.came();
-        changed |= self.read_when_there();
+        changed |= self.read_when_there() | self.document_grew(tx.scale());
         // A window that was made wider or narrower shows other things.
         if self.looks_at() != self.looking_at.as_ref() {
             self.look_at_lines();
