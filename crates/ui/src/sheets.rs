@@ -7,14 +7,14 @@ use rune::{Align, Cx, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, row, tex
 use rune_kit::{
     Preview, SegmentedControl, Select, SelectAppearance, SelectOption, Spinner, TextArea, TextInput,
 };
-use spjallapp_model::{Ask, Backup, CheckStep, Checking, Device, MediaId, Stage};
+use spjallapp_model::{Ask, Backup, ChatId, CheckStep, Checking, Device, MediaId, Stage, Standing};
 
 use crate::call::{self, CallAsk, DeviceKind, MyLink};
 use crate::panel::Panel;
 use crate::people::{Pick, finder};
 use crate::style::Look;
 use crate::window::{Leaving, Sheet, Window};
-use crate::{album, icons, marks, past, player, report, settings, welcome};
+use crate::{album, find, icons, marks, past, player, report, settings, welcome};
 
 pub fn view(
     s: &Window,
@@ -58,6 +58,8 @@ pub fn view(
     match &s.sheet {
         None => (),
         Some(Sheet::Mute(chat)) => report::mute(s, look, chat, wide, over),
+        Some(Sheet::Find) => find::view(s, look, (wide, height), over),
+        Some(Sheet::Invited(chat)) => invited(s, look, chat, wide, over),
         Some(Sheet::Calls) => past::view(s, look, wide, over),
         Some(Sheet::Starred(chat)) => marks::starred(s, look, chat.as_ref(), wide, over),
         Some(Sheet::Forward(line)) => marks::forward(s, look, line, wide, list, over),
@@ -178,6 +180,31 @@ fn confirm(
         .child(look.quiet(help).wrap())
         .buttons([cancel(look), yes])
         .build(&look.k, over);
+}
+
+/// The question a face in the list has no room for.
+fn invited(s: &Window, look: &Look, id: &ChatId, wide: f32, over: &mut Vec<El>) {
+    let (k, w) = (&look.k, look.w);
+    let Some(chat) = s.invites(id) else { return };
+    let Standing::Invited { by } = &chat.standing else { return };
+    let answer = |ask: Ask| {
+        move |s: &mut Window| {
+            s.ask(ask.clone());
+            s.hide();
+        }
+    };
+    let no = look.button(w.decline).on_press(answer(Ask::Decline(id.clone())));
+    let yes = look.primary(w.accept).on_press(answer(Ask::Accept(id.clone())));
+    let who = row()
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(look.face(s, &chat.name, chat.picture.as_ref(), 42.0))
+        .child(look.body(w.invites_you(by.as_ref().map(|who| &*who.name))).wrap().shrink());
+    look.sheet("invited-sheet", &chat.name, wide.min(380.0), Some(Window::hide))
+        .child(who)
+        .buttons([no.build(k).key("decline"), yes.build(k).key("accept")])
+        .build(k, over);
 }
 
 fn new_chat(

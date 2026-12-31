@@ -71,7 +71,8 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
             tx.focus("find-chat", false);
         })
         .on_submit(|s: &mut Window, tx| {
-            if let Some(chat) = matching(s).first().map(|i| s.view.chats[*i].clone())
+            if let Some(chat) =
+                matching(s, &s.filter.text, s.archived).first().map(|i| s.view.chats[*i].clone())
                 && chat.standing == Standing::In
             {
                 s.filter = Default::default();
@@ -83,16 +84,18 @@ pub fn view(s: &Window, look: &Rc<Look>, me: &Person, edges: Edges, width: f32) 
         .build(k)
         .key("find-chat");
 
-    let shown = Rc::new(matching(s));
+    // Faces are not looked through, nor is a list with the box for that over it.
+    let words = if faces || s.sheet == Some(Sheet::Find) { "" } else { s.filter.text.trim() };
+    let shown = Rc::new(matching(s, words, s.archived));
     let known = !s.view.chats.is_empty() || s.view.line == Line::Online;
-    let hits = s.hits();
-    let away = put_away(s, look, edges, faces);
+    let hits = if words.is_empty() { &[] } else { s.hits() };
+    let away = put_away(s, look, words, edges, faces);
     let body = if faces && shown.is_empty() && away.is_none() {
         el().key("chats").w_full().grow(1.0)
     } else if shown.is_empty() && hits.is_empty() && away.is_none() {
         let (title, help) = if s.view.chats.is_empty() {
             (w.no_chats, w.no_chats_help)
-        } else if s.archived && s.filter.text.trim().is_empty() {
+        } else if s.archived && words.is_empty() {
             (w.no_archived, "")
         } else {
             (w.nothing_found, "")
@@ -186,12 +189,15 @@ fn tools(s: &Window, look: &Look) -> El {
     let (k, w) = (&look.k, look.w);
     let find = look
         .icon_button(&icons::SEARCH, w.find_chat)
-        .on_press(|s: &mut Window, tx: &mut Tx| {
-            s.whole_sidebar();
-            tx.focus_when_shown("find-chat", false);
-        })
+        .shortcut(if cfg!(target_vendor = "apple") { "⌘K" } else { "Ctrl+K" })
+        .on_press(|s: &mut Window| s.show(Sheet::Find))
         .build(k)
         .key("find");
+    if s.archived {
+        let back = look.icon_button(&icons::BACK, w.back);
+        let back = back.on_press(|s: &mut Window| s.show_archived(false)).build(k);
+        return col().key("tools").w_full().items_center().pb(8.0).child(back.key("archived-back"));
+    }
     let new = look
         .icon_button(&icons::COMPOSE, w.new_chat)
         .on_press(|s: &mut Window| s.new_chat())
@@ -295,14 +301,14 @@ fn around(text: &str, words: &str) -> String {
     }
 }
 
-/// Which chats the words in the field stand for. Without words, those that are not put away, or only
+/// Which chats the words stand for. Without words, those that are not put away, or only
 /// those that are.
-fn matching(s: &Window) -> Vec<usize> {
-    let words = s.filter.text.trim().to_lowercase();
+pub fn matching(s: &Window, words: &str, archived: bool) -> Vec<usize> {
+    let words = words.trim().to_lowercase();
     let chats = s.view.chats.iter().enumerate();
     let mut chats: Vec<_> = chats
         .filter(|(_, chat)| match words.is_empty() {
-            true => chat.archived == s.archived,
+            true => chat.archived == archived,
             false => chat.name.to_lowercase().contains(&words),
         })
         .collect();
@@ -312,11 +318,11 @@ fn matching(s: &Window) -> Vec<usize> {
 }
 
 /// The way to the chats that are put away, on top of the others.
-fn put_away(s: &Window, look: &Look, edges: Edges, faces: bool) -> Option<El> {
+fn put_away(s: &Window, look: &Look, words: &str, edges: Edges, faces: bool) -> Option<El> {
     let away = s.view.chats.iter().filter(|chat| chat.archived);
     let (count, waiting) =
         away.fold((0, 0), |(all, new), chat| (all + 1, new + (chat.unread > 0) as usize));
-    if count == 0 || s.archived || !s.filter.text.trim().is_empty() {
+    if count == 0 || s.archived || !words.is_empty() {
         return None;
     }
     let (k, w, c) = (&look.k, look.w, &look.k.c);
@@ -326,10 +332,8 @@ fn put_away(s: &Window, look: &Look, edges: Edges, faces: bool) -> Option<El> {
         if waiting > 0 { w.unread(waiting as u32) } else { count.to_string() }
     );
     if faces {
-        let button = look.icon_button(&icons::ARCHIVE, &label).on_press(|s: &mut Window| {
-            s.whole_sidebar();
-            s.show_archived(true);
-        });
+        let button = look.icon_button(&icons::ARCHIVE, &label);
+        let button = button.on_press(|s: &mut Window| s.show_archived(true));
         let button = button.build(k).key("archived");
         return Some(el().w_full().pl(edges.left).justify_center().pb(2.0).child(button));
     }
@@ -589,7 +593,7 @@ fn chat(
     if invited && faces {
         // It is answered where there is room for the words.
         let row = row.hover(c.hover).press_on_return();
-        let row = row.on_press(|s: &mut Window| s.whole_sidebar());
+        let row = row.on_press(move |s: &mut Window| s.show(Sheet::Invited(id.clone())));
         return el().pl(8.0 + left).pr(8.0 + right).py(1.0).child(row);
     }
     if !invited {
@@ -630,7 +634,7 @@ fn row_of_two(a: El, b: El) -> El {
     row().gap(8.0).child(a).child(b)
 }
 
-fn badge(look: &Look, chat: &Chat) -> El {
+pub fn badge(look: &Look, chat: &Chat) -> El {
     let c = &look.k.c;
     // A chat that is not to disturb keeps its number, without the colour.
     let (fill, ink) = if chat.muted && !chat.named {

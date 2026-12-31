@@ -245,6 +245,39 @@ pub const ALL: &[(&str, fn(&mut Window))] = &[
         s.set_view(view());
         s.choose_theme(crate::Theme::read("system bilberry plain 304 faces"));
     }),
+    ("find", |s| {
+        let mut view = view();
+        let newest =
+            view.chats.iter().filter_map(|chat| Some(chat.last.as_ref()?.at)).max().unwrap();
+        let hit = |chat: usize, from: &str, days: u64, text: &str| Hit {
+            chat: view.chats[chat].id.clone(),
+            message: format!("${chat}{days}").into(),
+            from: from.into(),
+            mine: false,
+            at: newest - days * 86_400_000,
+            text: text.into(),
+        };
+        let messages =
+            vec![hit(0, "Bjorn", 3, "Anna knows the way"), hit(1, "Dora", 40, "Ask Anna")];
+        view.said = Arc::new(Said { words: "ann".into(), messages });
+        s.set_view(view);
+        s.choose_theme(crate::Theme::read("system bilberry plain 304 faces"));
+        s.show(Sheet::Find);
+        s.filter = rune::TextEdit::new("ann");
+    }),
+    ("find-any", |s| {
+        s.set_view(view());
+        s.choose_theme(crate::Theme::read("system bilberry plain 304 hidden"));
+        s.show(Sheet::Find);
+    }),
+    ("invited", |s| {
+        let view = view();
+        let chat = view.chats.iter().find(|c| matches!(c.standing, Standing::Invited { .. }));
+        let id = chat.unwrap().id.clone();
+        s.set_view(view);
+        s.choose_theme(crate::Theme::read("system bilberry plain 304 faces"));
+        s.show(Sheet::Invited(id));
+    }),
     ("no-list", |s| {
         s.set_view(view());
         s.choose_theme(crate::Theme::read("system bilberry plain 304 hidden"));

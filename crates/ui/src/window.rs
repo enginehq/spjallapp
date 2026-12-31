@@ -15,6 +15,7 @@ use spjallapp_model::*;
 
 use crate::album;
 use crate::call::{CallAsk, Calls, Current, DeviceKind};
+use crate::find;
 use crate::full::{Around, Full, Out};
 use crate::line::Pull;
 use crate::lock::Lock;
@@ -90,6 +91,8 @@ pub struct Window {
     pub(crate) drafts: HashMap<ChatId, Draft>,
     pub(crate) nothing: Draft,
     pub(crate) filter: TextEdit,
+    /// Which of what was found the keys are at.
+    pub(crate) found_at: usize,
     /// The list shows the chats that were put away.
     pub(crate) archived: bool,
     pub(crate) details: bool,
@@ -245,6 +248,10 @@ pub enum Sheet {
     CallLink,
     /// Which microphone, speaker and camera calls use.
     CallDevices,
+    /// The box where chats and messages are looked for.
+    Find,
+    /// Whether to come into a chat.
+    Invited(ChatId),
     JoinLink {
         address: Arc<str>,
         server: Arc<str>,
@@ -413,6 +420,7 @@ impl Window {
             drafts: HashMap::new(),
             nothing: Draft::default(),
             filter: TextEdit::default(),
+            found_at: 0,
             archived: false,
             details: false,
             sheet: None,
@@ -757,6 +765,12 @@ impl Window {
         {
             self.ask(Ask::MyDevices);
         }
+        // It was answered on another device, or taken back.
+        if let Some(Sheet::Invited(chat)) = &self.sheet
+            && self.invites(chat).is_none()
+        {
+            self.hide();
+        }
         self.greet_now();
         self.name_draft();
         self.pictures.refresh(&self.view.media);
@@ -909,6 +923,8 @@ impl Window {
                 faces.extend(self.view.blocked.iter().filter_map(|p| p.picture.clone()));
                 HashSet::new()
             }
+            Some(Sheet::Find) => find::chats(self).map(|chat| &chat.id).collect(),
+            Some(Sheet::Invited(id)) => HashSet::from([id]),
             Some(Sheet::Forward(_)) => self.view.chats.iter().take(60).map(|c| &c.id).collect(),
             _ => HashSet::new(),
         };
@@ -1689,6 +1705,7 @@ impl Window {
         (self.menu, self.emoji) = (None, None);
         (self.chat_menu, self.member_menu, self.attaching) = (None, None, false);
         self.form = Form::default();
+        self.leave_find();
         self.leaving = Leaving::No;
         match &sheet {
             Sheet::NewChat { .. } | Sheet::AddPeople => self.form.find = field(""),
@@ -1703,6 +1720,7 @@ impl Window {
                 self.form.find = field("");
                 self.form.find.focused = !self.touch.get();
             }
+            Sheet::Find => self.filter = field(""),
             Sheet::Calls => self.ask(Ask::CallsSeen),
             Sheet::Starred(_) => self.ask(Ask::Starred),
             Sheet::Shared => self.ask_here(Ask::Shared { more: false }),
@@ -1817,6 +1835,7 @@ impl Window {
         if self.leaving == Leaving::Waiting {
             return;
         }
+        self.leave_find();
         if self.sheet.take() == Some(Sheet::Welcome) {
             self.ask_allow(AllowAsk::Seen);
         }
@@ -1858,6 +1877,10 @@ impl Window {
     }
 
     pub(crate) fn search_typed(&mut self, tx: &mut Tx) {
+        self.found_at = 0;
+        if self.sheet == Some(Sheet::Find) {
+            self.want_faces();
+        }
         self.search = Some(tx.clock() + FIND_AFTER);
         tx.wake_after_key(SEARCH, std::time::Duration::from_secs_f64(FIND_AFTER));
     }
@@ -1872,6 +1895,19 @@ impl Window {
     pub(crate) fn first_hit(&self) -> Option<&Hit> {
         let new = *self.view.said.words == *self.filter.text.trim();
         self.hits().first().filter(|_| new)
+    }
+
+    /// The words in the box are not for the list.
+    fn leave_find(&mut self) {
+        if self.sheet == Some(Sheet::Find) {
+            (self.filter, self.search, self.found_at) = (TextEdit::default(), None, 0);
+        }
+    }
+
+    /// The chat that I am asked into, until I have answered.
+    pub(crate) fn invites(&self, id: &ChatId) -> Option<&Chat> {
+        let asks = |chat: &&Chat| matches!(chat.standing, Standing::Invited { .. });
+        self.view.chats.iter().find(|chat| chat.id == *id).filter(asks)
     }
 
     /// The words that the people on show were found with are not the ones in the field.
@@ -1944,9 +1980,12 @@ impl Window {
             if self.narrow.get() && self.picked.is_some() {
                 self.close();
             }
-            self.whole_sidebar();
-            select_all(&mut self.filter);
-            tx.focus_when_shown("find-chat", false);
+            if self.list_is_small() {
+                self.show(Sheet::Find);
+            } else {
+                select_all(&mut self.filter);
+                tx.focus_when_shown("find-chat", false);
+            }
             true
         } else if key.is_command('n') {
             self.new_chat();

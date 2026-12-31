@@ -15,7 +15,8 @@ what to skip is decided yet. Take a line out when it is done.
   the app. Several photos and videos go in one message (MSC4274), with a page for all of them.
 - **Looks:** light, dark or as the system is, a colour, and what is behind the chat, on each device.
 - **Sidebar:** the list of chats can be hidden (ctrl-cmd-S on a Mac, Ctrl+B elsewhere) or drawn
-  narrower and wider by its edge, down to faces only. Each device keeps its own.
+  narrower and wider by its edge, down to faces only. Each device keeps its own. Without its field,
+  search is a box over the window (cmd-K).
 - **Chats:** private and group chats, invitations, pinning, archiving, search in chats and messages, and
   the photos, files and links of a chat on a page of their own.
 - **Groups:** a picture, a description, admins, and names after an @.

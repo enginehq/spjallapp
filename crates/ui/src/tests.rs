@@ -2478,13 +2478,11 @@ fn the_list_can_be_hidden_and_drawn_narrower() {
     app.press("sidebar");
     app.wait(1.0);
     assert_eq!(wide(&app), crate::sidebar::FACES);
-    // Looking for something takes the words.
-    app.press("find");
+    // Twice on the edge does what drawing does.
+    app.press("sidebar-edge");
+    app.press("sidebar-edge");
     app.wait(1.0);
     assert_eq!(wide(&app), 380.0);
-    assert!(app.rt.find("find-chat").is_some());
-    // Twice on the edge does what drawing does.
-    app.wait(1.0);
     app.press("sidebar-edge");
     app.press("sidebar-edge");
     app.wait(1.0);
@@ -2518,4 +2516,112 @@ fn a_hidden_list_still_says_that_something_waits() {
     app.press("sidebar");
     app.wait(1.0);
     assert!(app.rt.find("list").is_some());
+}
+
+/// With only faces for a list.
+fn with_faces(view: View) -> App {
+    let mut app = App::new(view, (1080.0, 760.0));
+    app.rt.update(|s, _| s.choose_theme(crate::Theme::read("light bilberry plain 304 faces")));
+    app.wait(1.0);
+    app
+}
+
+#[test]
+fn beside_faces_a_box_is_there_to_look_for_something() {
+    let mut app = with_faces(scenes::view());
+    let chats = app.rt.state.view.chats.clone();
+    let before = rect(&app, "chat");
+    app.press("find");
+    let box_at = rect(&app, "find-sheet-dialog");
+    app.write(&chats[2].name);
+    app.wait(0.4);
+    // Nothing behind it has moved, and the faces are all there.
+    assert_eq!(rect(&app, "chat"), before);
+    assert!(app.rt.find(&chats[1].id.0).is_some());
+    assert_eq!(rect(&app, "find-sheet-dialog")[1], box_at[1]);
+    app.asked();
+    app.key(Key::Enter);
+    app.wait(0.5);
+    assert_eq!(app.asked(), [Ask::Open(chats[2].id.clone())]);
+    assert!(app.rt.state.sheet.is_none());
+    assert_eq!(app.rt.state.filter.text, "");
+    // What is written next is for that chat.
+    assert_eq!(rect(&app, "list")[2], crate::sidebar::FACES);
+}
+
+#[test]
+fn the_keys_go_through_what_the_box_found() {
+    let mut app = App::wide();
+    app.press("sidebar");
+    app.wait(1.0);
+    app.command('k');
+    assert!(app.rt.find("find-words").is_some());
+    assert!(app.rt.find("list").is_none());
+    let at = |app: &App| app.rt.state.found_at;
+    app.key(Key::Up);
+    assert!(at(&app) > 0);
+    app.key(Key::Down);
+    app.key(Key::Down);
+    assert_eq!(at(&app), 1);
+    // Other words begin at the first again.
+    app.write("hik");
+    assert_eq!(at(&app), 0);
+    app.wait(0.5);
+    assert_eq!(app.asked(), [Ask::FindMessages("hik".into())]);
+    let chat = app.rt.state.view.chats[1].id.clone();
+    let hit = Hit {
+        chat: chat.clone(),
+        message: "$old".into(),
+        from: "Dora".into(),
+        mine: false,
+        at: 0,
+        text: "Hike or swim?".into(),
+    };
+    app.change(|view| view.said = Arc::new(Said { words: "hik".into(), messages: vec![hit] }));
+    app.key(Key::Enter);
+    app.wait(0.5);
+    let asked = app.asked();
+    assert!(asked.contains(&Ask::Reach { chat, message: "$old".into() }), "{asked:?}");
+    assert!(app.rt.state.sheet.is_none());
+    // Left without choosing anything, it leaves nothing behind.
+    app.command('k');
+    app.write("anna");
+    app.key(Key::Escape);
+    app.wait(0.5);
+    assert!(app.rt.state.sheet.is_none());
+    assert_eq!(app.rt.state.filter.text, "");
+    assert_eq!(app.asked(), []);
+}
+
+#[test]
+fn faces_stay_faces_for_archived_chats_and_invitations() {
+    let mut app = with_faces(scenes::everything());
+    let chats = app.rt.state.view.chats.clone();
+    let away = chats.iter().find(|chat| chat.archived).unwrap().id.clone();
+    let wide = |app: &App| rect(app, "list")[2];
+    app.press("archived");
+    app.wait(0.5);
+    assert!(app.rt.find(&away.0).is_some());
+    assert_eq!(wide(&app), crate::sidebar::FACES);
+    app.press("archived-back");
+    app.wait(0.5);
+    assert!(app.rt.find(&away.0).is_none());
+
+    let mut app = with_faces(scenes::view());
+    let chats = app.rt.state.view.chats.clone();
+    let invited = |chat: &&Chat| matches!(chat.standing, Standing::Invited { .. });
+    let id = chats.iter().find(invited).unwrap().id.clone();
+    app.press(&id.0);
+    assert_eq!(wide(&app), crate::sidebar::FACES);
+    app.press("accept");
+    assert_eq!(app.asked(), [Ask::Accept(id.clone())]);
+    assert!(app.rt.state.sheet.is_none());
+    // Answered somewhere else, there is nothing left to ask.
+    app.press(&id.0);
+    assert!(app.rt.state.sheet.is_some());
+    app.change(|view| {
+        let chat = Arc::make_mut(&mut view.chats).iter_mut().find(|chat| chat.id == id).unwrap();
+        chat.standing = Standing::In;
+    });
+    assert!(app.rt.state.sheet.is_none());
 }

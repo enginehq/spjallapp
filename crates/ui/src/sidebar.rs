@@ -91,18 +91,18 @@ impl Window {
         }
     }
 
-    /// For what is only in a list with words in it.
-    pub(crate) fn whole_sidebar(&mut self) {
-        let whole = Sidebar { faces: false, hidden: false, ..self.theme().sidebar };
-        if !self.narrow.get() && whole != self.theme().sidebar {
-            self.arrange(whole, true);
+    /// For what is only in the list. It is as wide as somebody left it.
+    pub(crate) fn bring_sidebar(&mut self) {
+        if self.theme().sidebar.hidden {
+            self.toggle_sidebar();
         }
     }
 
     fn arrange(&mut self, sidebar: Sidebar, keep: bool) {
-        if (sidebar.faces || sidebar.hidden) && !self.list_is_small() {
-            // There would be no way out of them.
-            self.show_archived(false);
+        let before = self.theme().sidebar;
+        if (sidebar.faces, sidebar.hidden) != (before.faces, before.hidden) {
+            // Not all of them have the field, or the way back from the archived ones.
+            self.show_archived(self.archived && !sidebar.hidden);
         }
         self.set_sidebar(sidebar, keep);
     }
