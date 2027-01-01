@@ -6,6 +6,7 @@
 #
 # Such an app looks for new versions by itself. Raise release/build-number for every release. What
 # each needs is at the top of its own script, scripts/app-*.sh; Linux is built with podman.
+# Windows apps are signed with scripts/sign-windows.sh, which says what that needs.
 # Android only takes a new version that was signed with the same key as the old one, so SPJALLAPP_KEYSTORE
 # has to name a file that is kept, and never lost.
 set -euo pipefail
@@ -36,6 +37,7 @@ for system in "$@"; do
   case "$system" in
     windows)
       scripts/app-windows.sh
+      scripts/sign-windows.sh out/spjallapp.exe
       mv out/spjallapp.exe "$out/$name-windows.exe"; app="$name-windows.exe"
       python3 -I scripts/licences.py "$out/$name-windows.licences.txt" windows ;;
     android)

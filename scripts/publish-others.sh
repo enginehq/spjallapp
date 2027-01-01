@@ -26,6 +26,9 @@ done
 { read -r revision; read -r is; } < "$work/$name-$system.revision"
 [[ "$is" == "$(digest "$work/$app")" ]] || { echo "$app isn't what was built last." >&2; exit 1; }
 is_main "$revision" "$work/$source" scripts/{distribute-others.sh,licences.py,linux.Containerfile} "scripts/app-${system%%-*}.sh"
+if [[ "$system" == windows ]]; then
+  scripts/signed-windows.sh "$work/$app"
+fi
 if [[ "$system" == linux-* ]]; then
   [[ "$(tar -xzOf "$work/$archive" bin/spjallapp | shasum -a 256 | cut -d' ' -f1)" == "$is" ]] || { echo "$archive holds another program than $app." >&2; exit 1; }
 fi

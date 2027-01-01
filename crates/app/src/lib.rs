@@ -26,6 +26,8 @@ mod reader;
 mod ring;
 #[cfg(any(target_os = "ios", test))]
 mod ringing;
+#[cfg(windows)]
+mod room;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod secrets;
 mod tell;
@@ -460,6 +462,16 @@ fn run(mut args: Args) -> Result<()> {
         Some(place) => app
             .accessory()
             .window_options(WindowOptions::default().position(place).click_through(true)),
+        #[cfg(windows)]
+        None => match room::place(spjallapp_ui::spec().size) {
+            Some((position, size)) => {
+                let mut options = WindowOptions::default().position(position);
+                options.physical_size = Some(size);
+                app.window_options(options)
+            }
+            None => app,
+        },
+        #[cfg(not(windows))]
         None => app,
     };
 

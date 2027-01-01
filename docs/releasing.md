@@ -52,12 +52,15 @@ and looks for nothing.
   `SPJALLAPP_KEYSTORE` names the file with that key and `SPJALLAPP_KEYSTORE_PASS` its password. **Without
   them nobody who has the app can ever get an update: keep a copy in a safe place.** Never publish one
   that was signed with the key for trying.
-- **Windows** warns of a program that no certificate has signed, until enough people have it. We have
-  none yet.
+  Engine's is `~/.keys/spjallapp-android.jks`, with the password beside it in
+  `spjallapp-android.properties`.
+- **Windows** programs are signed with Engine's certificate from Certum (`scripts/sign-windows.sh`). Its
+  key is in Certum's cloud: sign in to SimplySign Desktop with the code from your phone before you build.
+  Windows may still warn of a new program until enough people have it.
 - **Linux** gets a `.tar.gz` for `~/.local`, and new versions replace the program in it.
 
-The site has links to all of them. Before one is published for the first time its link leads nowhere, so
-publish first and put the site up afterwards.
+Before one is published for the first time its link leads nowhere: publish first, and put the link on the
+site afterwards.
 
 ## The source goes along
 
